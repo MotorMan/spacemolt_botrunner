@@ -6130,6 +6130,34 @@ function findFrontierPath(
   return null;
 }
 
+/**
+ * Mark a frontier target as unreachable and drop every recorded graph edge that
+ * points at it.
+ *
+ * Frontier systems are only reachable through temporary wormholes. When the
+ * wormhole that led to a system expires, the system stays in the exploration
+ * queue but can no longer be reached. Without this, findFrontierPath keeps
+ * returning no path (or a path through a dead wormhole), the target picker
+ * re-selects the same dead target every cycle, and the ship sits motionless —
+ * often inside a hazard POI — until the environment kills it. Pruning the edges
+ * lets the picker move on to a reachable system; once none remain, the normal
+ * "frontier complete" escape (pathfinder jump / return home) carries the ship
+ * out of the hazard.
+ */
+function markFrontierTargetUnreachable<T extends { connections: Set<string>; wormholeMap: Map<string, string> }>(
+  frontierMemory: Map<string, T>,
+  unreachable: Set<string>,
+  targetSystemId: string,
+): void {
+  unreachable.add(targetSystemId);
+  for (const sys of frontierMemory.values()) {
+    sys.connections.delete(targetSystemId);
+    for (const [poiId, destId] of sys.wormholeMap.entries()) {
+      if (destId === targetSystemId) sys.wormholeMap.set(poiId, "failed");
+    }
+  }
+}
+
 async function* frontierExplorationRoutine(ctx: RoutineContext): AsyncGenerator<string, void, void> {
   const { bot } = ctx;
   const settings = getExplorerSettings(bot.username);
@@ -6152,6 +6180,15 @@ async function* frontierExplorationRoutine(ctx: RoutineContext): AsyncGenerator<
   const frontierMemory = new Map<string, FrontierSystem>();
   const visitedFrontierSystems = new Set<string>();
   const explorationQueue: Array<{ systemId: string; distance: number }> = [];
+  // Targets we've failed to reach (expired/absent wormhole) — excluded from
+  // selection so the loop moves on instead of idling in place (see
+  // markFrontierTargetUnreachable). targetFailures counts consecutive failures.
+  const unreachableTargets = new Set<string>();
+  const targetFailures = new Map<string, number>();
+  // Consecutive navigation failures across targets — a run of these means the
+  // local wormhole pocket is cut off, at which point a pathfinder drive is used
+  // to jump home instead of idling in a hazard.
+  let consecutiveNavFailures = 0;
   const fledFromSystems = new Set<string>();
   const systemPath: string[] = [];
   let entrySystemId: string | null = null;
@@ -6911,7 +6948,7 @@ async function* frontierExplorationRoutine(ctx: RoutineContext): AsyncGenerator<
     const validTargets = explorationQueue
       .filter(q => {
         const sys = frontierMemory.get(q.systemId);
-        return sys && !sys.visited && q.distance <= settings.frontierMaxDepth;
+        return sys && !sys.visited && !unreachableTargets.has(q.systemId) && q.distance <= settings.frontierMaxDepth;
       })
       .sort((a, b) => a.distance - b.distance); // Nearest first (BFS order)
 
@@ -7009,6 +7046,10 @@ await ensureUndocked(ctx);
           const jumpResp = await bot.exec("jump", { target_poi: wormholePoi });
           if (jumpResp.error) {
             ctx.log("error", `Wormhole jump failed: ${jumpResp.error.message}`);
+            // The wormhole is gone or expired — drop this edge so we never route
+            // through it again (otherwise the dead edge keeps luring us back).
+            currentSystemMemory.wormholeMap.set(wormholePoi, "failed");
+            currentSystemMemory.connections.delete(nextSystemId);
             break;
           }
           const r = jumpResp.result as Record<string, unknown> | undefined;
@@ -7061,12 +7102,51 @@ await ensureUndocked(ctx);
     }
     
     if (!arrived) {
-      ctx.log("error", `Could not reach ${target.systemId} — will retry next loop`);
-      await ctx.sleep(10000);
+      // Navigation failed (no frontier path AND no server route). The target is
+      // almost always reachable only via a wormhole that has since expired.
+      // Track consecutive failures and, once it's clearly dead, prune it so the
+      // picker moves on — otherwise we idle here (often in a hazard POI) until
+      // the ship dies.
+      const failures = (targetFailures.get(target.systemId) ?? 0) + 1;
+      targetFailures.set(target.systemId, failures);
+      if (failures >= 2) {
+        ctx.log("warn", `Could not reach ${target.systemId} after ${failures} attempts (wormhole likely expired) — marking unreachable and moving on`);
+        markFrontierTargetUnreachable(frontierMemory, unreachableTargets, target.systemId);
+      } else {
+        ctx.log("error", `Could not reach ${target.systemId} — will retry next loop`);
+      }
+
+      // A run of navigation failures means the local wormhole pocket is cut off.
+      // A ship with a pathfinder drive can jump home under its own power — use it
+      // as a way out instead of sitting in the hazard probing dead targets.
+      consecutiveNavFailures++;
+      if (bot.hasPathfinderDrive && consecutiveNavFailures >= 3) {
+        ctx.log("system", `${consecutiveNavFailures} consecutive navigation failures — using pathfinder drive to return to the main network`);
+        const pathfinderFrontierMemory = new Map(frontierMemory);
+        const returned = await navigateFrontierToMainNetwork(ctx, {
+          maxJumps: 15,
+          fuelThresholdPct: settings.frontierFuelThreshold,
+          hullThresholdPct: 30,
+          scanWaitMinutes: 5,
+          scanDelayTicks: 0,
+          frontierMemory: pathfinderFrontierMemory,
+        });
+        if (returned) {
+          ctx.log("system", "Successfully returned to main network via pathfinder jumps!");
+          setExplorerMode(bot.username, "fixed_route");
+          yield* fixedRouteRoutine(ctx);
+          return;
+        }
+        // Couldn't get out this time — reset and keep trying other targets.
+        consecutiveNavFailures = 0;
+      }
+
+      await ctx.sleep(5000);
       continue;
     }
     
-ctx.log("travel", `Arrived at frontier system ${target.systemId}`);
+    ctx.log("travel", `Arrived at frontier system ${target.systemId}`);
+    consecutiveNavFailures = 0;
     bot.stats.totalSystems++;
     systemPath.push(target.systemId);
 
@@ -7145,6 +7225,15 @@ export async function* frontierSurveyRoutine(ctx: RoutineContext): AsyncGenerato
 
   const frontierMemory = new Map<string, FrontierSystem>();
   const explorationQueue: Array<{ systemId: string; distance: number }> = [];
+  // Targets we've failed to reach (expired/absent wormhole) — excluded from
+  // selection so the loop moves on instead of idling in place (see
+  // markFrontierTargetUnreachable). targetFailures counts consecutive failures.
+  const unreachableTargets = new Set<string>();
+  const targetFailures = new Map<string, number>();
+  // Consecutive navigation failures across targets — a run of these means the
+  // local wormhole pocket is cut off, at which point a pathfinder drive is used
+  // to jump home instead of idling in a hazard.
+  let consecutiveNavFailures = 0;
   const fledFromSystems = new Set<string>();
   const systemPath: string[] = [];
   let entrySystemId: string | null = null;
@@ -7923,7 +8012,7 @@ export async function* frontierSurveyRoutine(ctx: RoutineContext): AsyncGenerato
     const validTargets = explorationQueue
       .filter(q => {
         const sys = frontierMemory.get(q.systemId);
-        return sys && !sys.visited && q.distance <= settings.frontierMaxDepth;
+        return sys && !sys.visited && !unreachableTargets.has(q.systemId) && q.distance <= settings.frontierMaxDepth;
       })
       .sort((a, b) => a.distance - b.distance); // Nearest first (BFS order)
 
@@ -8032,6 +8121,10 @@ export async function* frontierSurveyRoutine(ctx: RoutineContext): AsyncGenerato
           const jumpResp = await bot.exec("jump", { target_poi: wormholePoi });
           if (jumpResp.error) {
             ctx.log("error", `Wormhole jump failed: ${jumpResp.error.message}`);
+            // The wormhole is gone or expired — drop this edge so we never route
+            // through it again (otherwise the dead edge keeps luring us back).
+            currentSystemMemory.wormholeMap.set(wormholePoi, "failed");
+            currentSystemMemory.connections.delete(nextSystemId);
             break;
           }
           const r = jumpResp.result as Record<string, unknown> | undefined;
@@ -8084,12 +8177,51 @@ export async function* frontierSurveyRoutine(ctx: RoutineContext): AsyncGenerato
     }
     
     if (!arrived) {
-      ctx.log("error", `Could not reach ${target.systemId} — will retry next loop`);
-      await ctx.sleep(10000);
+      // Navigation failed (no frontier path AND no server route). The target is
+      // almost always reachable only via a wormhole that has since expired.
+      // Track consecutive failures and, once it's clearly dead, prune it so the
+      // picker moves on — otherwise we idle here (often in a hazard POI) until
+      // the ship dies.
+      const failures = (targetFailures.get(target.systemId) ?? 0) + 1;
+      targetFailures.set(target.systemId, failures);
+      if (failures >= 2) {
+        ctx.log("warn", `Could not reach ${target.systemId} after ${failures} attempts (wormhole likely expired) — marking unreachable and moving on`);
+        markFrontierTargetUnreachable(frontierMemory, unreachableTargets, target.systemId);
+      } else {
+        ctx.log("error", `Could not reach ${target.systemId} — will retry next loop`);
+      }
+
+      // A run of navigation failures means the local wormhole pocket is cut off.
+      // A ship with a pathfinder drive can jump home under its own power — use it
+      // as a way out instead of sitting in the hazard probing dead targets.
+      consecutiveNavFailures++;
+      if (bot.hasPathfinderDrive && consecutiveNavFailures >= 3) {
+        ctx.log("system", `${consecutiveNavFailures} consecutive navigation failures — using pathfinder drive to return to the main network`);
+        const pathfinderFrontierMemory = new Map(frontierMemory);
+        const returned = await navigateFrontierToMainNetwork(ctx, {
+          maxJumps: 15,
+          fuelThresholdPct: settings.frontierFuelThreshold,
+          hullThresholdPct: 30,
+          scanWaitMinutes: 5,
+          scanDelayTicks: 0,
+          frontierMemory: pathfinderFrontierMemory,
+        });
+        if (returned) {
+          ctx.log("system", "Successfully returned to main network via pathfinder jumps!");
+          setExplorerMode(bot.username, "fixed_route");
+          yield* fixedRouteRoutine(ctx);
+          return;
+        }
+        // Couldn't get out this time — reset and keep trying other targets.
+        consecutiveNavFailures = 0;
+      }
+
+      await ctx.sleep(5000);
       continue;
     }
     
-    ctx.log("travel", `Arrived at frontier system ${target.systemId}`);
+ctx.log("travel", `Arrived at frontier system ${target.systemId}`);
+    consecutiveNavFailures = 0;
     bot.stats.totalSystems++;
     systemPath.push(target.systemId);
 

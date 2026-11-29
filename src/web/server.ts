@@ -3638,6 +3638,17 @@ if (!this.settings.fuel_service) {
           });
         }
 
+        // Serve station-keeping-settings.html for the Station Keeping settings route
+        if (url.pathname === "/station-keeping-settings.html") {
+          const skPath = join(import.meta.dir, "station-keeping-settings.html");
+          return new Response(readFileSync(skPath, "utf-8"), {
+            headers: {
+              "Content-Type": "text/html; charset=utf-8",
+              "Cache-Control": "no-store",
+            },
+          });
+        }
+
         // Serve lexSeller.html for the LEx Seller (Local Exchange Seller) UI
         if (url.pathname === "/lexSeller.html") {
           const lexPath = join(import.meta.dir, "lexSeller.html");

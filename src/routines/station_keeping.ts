@@ -98,12 +98,14 @@ export async function getStationKeepingSettings(botName?: string): Promise<Stati
 
 /**
  * Read the configured station's faction storage and, for every watched item
- * whose quantity exceeds its target, withdraw the excess into the ship's cargo
- * and post a sell order for it.
+ * whose quantity exceeds its target, move the excess into the station's own
+ * storage (target "self") and post a sell order for it. Sell orders draw from
+ * station storage, so the goods must be deposited there first (the ship's cargo
+ * hold is too small for bulk quantities).
  *
- * Withdrawing requires the bot to be docked at that station (the normal case:
+ * Depositing requires the bot to be docked at that station (the normal case:
  * a station-keeping bot is stationed at its faction base). A remote station
- * read still works for monitoring, but the withdraw/sell only succeeds when the
+ * read still works for monitoring, but the deposit/sell only succeeds when the
  * bot is actually docked there — failures are logged and skipped.
  */
 async function monitorFactionStorage(
@@ -134,31 +136,28 @@ async function monitorFactionStorage(
 
     const excess = have - w.targetQuantity;
     const label = w.itemName || w.itemId;
-    ctx.log("trade", `Station Keeping: ${label} at ${have} > target ${w.targetQuantity} - withdrawing ${excess} to sell`);
+    ctx.log("trade", `Station Keeping: ${label} at ${have} > target ${w.targetQuantity} - moving ${excess} to station storage to sell`);
 
-    // Withdraw the excess from faction storage into the ship's cargo hold.
-    const wResp = await bot.exec("storage", {
-      action: "withdraw",
-      target: "faction",
+    // Move the excess from faction storage into the station's OWN storage
+    // (target "self"). Sell orders draw from station storage, not the ship's
+    // cargo hold — the hold is far too small for bulk goods (the old
+    // withdraw-to-cargo path failed with cargo_full).
+    const dResp = await bot.exec("storage", {
+      action: "deposit",
+      target: "self",
+      source: "faction",
       item_id: w.itemId,
       quantity: excess,
     });
-    if (wResp.error) {
-      const msg = wResp.error.message || "";
+    if (dResp.error) {
+      const msg = dResp.error.message || "";
       // "must be docked" style errors are expected if the bot isn't at the
       // monitored station; surface them but keep going.
-      ctx.log("warn", `Station Keeping: withdraw ${excess}x ${label} failed: ${msg}`);
+      ctx.log("warn", `Station Keeping: deposit ${excess}x ${label} to station storage failed: ${msg}`);
       continue;
     }
 
-    await bot.refreshCargo();
-    const aboard = (bot.inventory.find(i => i.itemId.toLowerCase() === w.itemId.toLowerCase())?.quantity) ?? 0;
-    const toSell = Math.min(excess, aboard);
-    if (toSell <= 0) {
-      ctx.log("warn", `Station Keeping: withdrew ${label} but none aboard to sell`);
-      continue;
-    }
-
+    const toSell = excess;
     const sResp = await bot.exec("create_sell_order", {
       item_id: w.itemId,
       quantity: toSell,

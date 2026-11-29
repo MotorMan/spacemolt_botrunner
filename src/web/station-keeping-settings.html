@@ -82,7 +82,8 @@
       </div>
     </div>
 
-    <h3 style="margin-top:16px">Watched Items</h3>
+    <h3 style="margin-top:16px">Watched Items<span id="watchCount" style="color:var(--text-dim);font-weight:normal"></span></h3>
+    <div class="hint">Pick any item from the catalog, set the target quantity to keep and the price to sell the excess at.</div>
     <div class="row">
       <select id="itemSelect"><option value="">-- select item --</option></select>
       <input type="number" id="targetQuantity" placeholder="Target qty" min="0" step="1" />
@@ -123,8 +124,11 @@
 
   // The config currently being edited (default template or a specific bot's).
   function cfg() {
-    if (!currentBot) return defaultConfig;
-    if (!perBot[currentBot]) perBot[currentBot] = clone(defaultConfig);
+    if (!currentBot) {
+      if (!defaultConfig) defaultConfig = freshConfig();
+      return defaultConfig;
+    }
+    if (!perBot[currentBot]) perBot[currentBot] = clone(defaultConfig || freshConfig());
     return perBot[currentBot];
   }
 
@@ -142,6 +146,9 @@
       for (const [name, c] of Object.entries(data.perBot)) perBot[name] = normalizeConfig(c);
     }
     crafterLoadouts = Array.isArray(data.crafterLoadouts) ? data.crafterLoadouts : [];
+    // Default to the first bot (per-bot config is the common case) so the view
+    // matches where items are usually saved; fall back to the Default template.
+    if (!currentBot && allBots.length) currentBot = allBots[0].username;
     renderBotSelect();
     renderEditor();
   }
@@ -304,6 +311,8 @@
   function renderWatchItems() {
     const wrap = document.getElementById("watchItemsWrap");
     const items = cfg().watchItems;
+    const countEl = document.getElementById("watchCount");
+    if (countEl) countEl.textContent = items.length ? ` (${items.length})` : "";
     if (!items.length) {
       wrap.innerHTML = '<div class="empty">No watched items configured.</div>';
       return;
@@ -380,6 +389,10 @@
     } catch (e) { console.error(e); mapSystems = []; }
     await loadSettings();
     await loadCatalogItems();
+    // Re-render once everything (bots, map, catalog) is loaded so the selects
+    // and watch list reflect the fully-populated state.
+    renderBotSelect();
+    renderEditor();
   }
 
   init();

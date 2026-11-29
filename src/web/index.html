@@ -14502,8 +14502,13 @@
       }
 
       function renderStationKeepingSettings(panel) {
+        // Idempotent: the settings panel is re-rendered on a ~30s background
+        // timer. Re-creating the iframe each time reloads the page and wipes
+        // every unsaved input, so only build it once. Switching to another tab
+        // replaces the panel content, so switching back re-creates it fresh.
+        if (panel.querySelector("iframe[data-station-keeping]")) return;
         panel.innerHTML =
-          '<iframe src="/station-keeping-settings.html" ' +
+          '<iframe data-station-keeping src="/station-keeping-settings.html" ' +
           'style="width:100%;height:75vh;border:none;display:block"></iframe>';
       }
 

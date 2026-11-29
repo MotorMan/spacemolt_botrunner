@@ -138,6 +138,24 @@
     return res.json();
   }
 
+  // All selectable bot names: currently-known bots PLUS any bot that already
+  // has a saved config (an offline bot's config must still be reachable).
+  function selectorBotNames() {
+    const names = [];
+    const seen = new Set();
+    for (const b of allBots) {
+      if (b.username && !seen.has(b.username)) { seen.add(b.username); names.push(b.username); }
+    }
+    for (const name of Object.keys(perBot)) {
+      if (!seen.has(name)) { seen.add(name); names.push(name); }
+    }
+    return names;
+  }
+
+  function configHasContent(c) {
+    return !!c && ((c.craftQueue && c.craftQueue.length) || (c.watchItems && c.watchItems.length));
+  }
+
   async function loadSettings() {
     const data = await api("/api/station-keeping-settings");
     defaultConfig = normalizeConfig(data.default);
@@ -146,9 +164,19 @@
       for (const [name, c] of Object.entries(data.perBot)) perBot[name] = normalizeConfig(c);
     }
     crafterLoadouts = Array.isArray(data.crafterLoadouts) ? data.crafterLoadouts : [];
-    // Default to the first bot (per-bot config is the common case) so the view
-    // matches where items are usually saved; fall back to the Default template.
-    if (!currentBot && allBots.length) currentBot = allBots[0].username;
+    // Choose an initial view that actually shows saved data:
+    //  1. Default template if it has content, else
+    //  2. the first bot that has a saved config, else
+    //  3. the first known bot, else the Default template.
+    if (!currentBot) {
+      if (configHasContent(defaultConfig)) {
+        currentBot = "";
+      } else {
+        const withConfig = selectorBotNames().find(n => configHasContent(perBot[n]));
+        if (withConfig) currentBot = withConfig;
+        else if (allBots.length) currentBot = allBots[0].username;
+      }
+    }
     renderBotSelect();
     renderEditor();
   }
@@ -180,8 +208,7 @@
   function renderBotSelect() {
     const sel = document.getElementById("botSelect");
     let html = '<option value="">(Default template)</option>';
-    for (const b of allBots) {
-      const name = b.username;
+    for (const name of selectorBotNames()) {
       const own = perBot[name] ? " (custom)" : "";
       html += `<option value="${esc(name)}"${name === currentBot ? " selected" : ""}>${esc(name)}${own}</option>`;
     }
@@ -200,9 +227,11 @@
     document.getElementById("cycleDelaySec").value = c.cycleDelaySec;
     renderLoadoutSelect();
     renderQueue();
-    renderBotSelectForStorage();
-    renderStationSelect();
+    // Render the watch list first and guard the map/bot-dependent selects so a
+    // failure there can never blank the watch list.
     renderWatchItems();
+    try { renderBotSelectForStorage(); } catch (e) { console.error(e); }
+    try { renderStationSelect(); } catch (e) { console.error(e); }
   }
 
   function renderLoadoutSelect() {

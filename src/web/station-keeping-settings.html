@@ -8,7 +8,7 @@
 <style>
   body { background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
   .page-wrap { max-width: 1100px; margin: 0 auto; padding: 24px; }
-  .page-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 24px; gap: 12px; flex-wrap: wrap; }
+  .page-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; gap: 12px; flex-wrap: wrap; }
   .page-header h1 { margin: 0; font-size: 22px; }
   .section { background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-bottom: 16px; }
   .section h2 { margin: 0 0 12px 0; font-size: 16px; color: var(--text-bright); }
@@ -30,6 +30,9 @@
   .queue-list li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; margin-bottom: 6px; background: var(--bg); }
   .queue-list li .q-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+  .bot-select-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+  .bot-select-bar label { font-size: 13px; }
+  #botSelect { min-width: 220px; font-weight: 600; }
 </style>
 </head>
 <body>
@@ -37,6 +40,12 @@
   <div class="page-header">
     <h1>Station Keeping</h1>
     <button class="btn primary" id="saveBtn">Save Settings</button>
+  </div>
+
+  <div class="bot-select-bar">
+    <label>Configure settings for:</label>
+    <select id="botSelect"><option value="">(Default template)</option></select>
+    <span class="hint">Each bot has its own queue and storage monitor. Bots without their own config use the Default template.</span>
   </div>
 
   <div class="section">
@@ -89,16 +98,35 @@
 (function () {
   "use strict";
 
-  let craftQueue = [];
-  let cycleDelaySec = 30;
-  let factionStorageBot = "";
-  let factionStorageStation = "";
-  let watchItems = [];
+  let perBot = {};
+  let defaultConfig = null;
+  let currentBot = ""; // "" = default template
   let crafterLoadouts = [];
   let catalogItems = [];
   let allBots = [];
+  let mapSystems = [];
 
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  const freshConfig = () => ({ craftQueue: [], cycleDelaySec: 30, factionStorageBot: "", factionStorageStation: "", watchItems: [] });
+
+  function normalizeConfig(raw) {
+    const c = raw && typeof raw === "object" ? raw : {};
+    return {
+      craftQueue: Array.isArray(c.craftQueue) ? c.craftQueue.filter(n => typeof n === "string" && n) : [],
+      cycleDelaySec: typeof c.cycleDelaySec === "number" && c.cycleDelaySec >= 0 ? c.cycleDelaySec : 30,
+      factionStorageBot: c.factionStorageBot || "",
+      factionStorageStation: c.factionStorageStation || "",
+      watchItems: Array.isArray(c.watchItems) ? c.watchItems.filter(i => i && i.itemId) : [],
+    };
+  }
+
+  // The config currently being edited (default template or a specific bot's).
+  function cfg() {
+    if (!currentBot) return defaultConfig;
+    if (!perBot[currentBot]) perBot[currentBot] = clone(defaultConfig);
+    return perBot[currentBot];
+  }
 
   async function api(path, opts) {
     const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
@@ -108,27 +136,22 @@
 
   async function loadSettings() {
     const data = await api("/api/station-keeping-settings");
-    craftQueue = Array.isArray(data.craftQueue) ? data.craftQueue.slice() : [];
-    cycleDelaySec = typeof data.cycleDelaySec === "number" ? data.cycleDelaySec : 30;
-    factionStorageBot = data.factionStorageBot || "";
-    factionStorageStation = data.factionStorageStation || "";
-    watchItems = Array.isArray(data.watchItems) ? data.watchItems : [];
+    defaultConfig = normalizeConfig(data.default);
+    perBot = {};
+    if (data.perBot && typeof data.perBot === "object") {
+      for (const [name, c] of Object.entries(data.perBot)) perBot[name] = normalizeConfig(c);
+    }
     crafterLoadouts = Array.isArray(data.crafterLoadouts) ? data.crafterLoadouts : [];
-    document.getElementById("cycleDelaySec").value = cycleDelaySec;
-    renderLoadoutSelect();
-    renderQueue();
     renderBotSelect();
-    renderStationSelect();
-    renderWatchItems();
+    renderEditor();
   }
 
   async function saveSettings() {
-    cycleDelaySec = Math.max(0, parseInt(document.getElementById("cycleDelaySec").value, 10) || 0);
     try {
       const res = await fetch("/api/station-keeping-settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ craftQueue, cycleDelaySec, factionStorageBot, factionStorageStation, watchItems }),
+        body: JSON.stringify({ default: defaultConfig, perBot }),
       });
       if (!res.ok) {
         const txt = await res.text().catch(() => "");
@@ -146,26 +169,56 @@
     }
   }
 
-  // ── Crafting queue ──
+  // ── Bot selector ──
+  function renderBotSelect() {
+    const sel = document.getElementById("botSelect");
+    let html = '<option value="">(Default template)</option>';
+    for (const b of allBots) {
+      const name = b.username;
+      const own = perBot[name] ? " (custom)" : "";
+      html += `<option value="${esc(name)}"${name === currentBot ? " selected" : ""}>${esc(name)}${own}</option>`;
+    }
+    sel.innerHTML = html;
+    sel.value = currentBot;
+  }
+
+  document.getElementById("botSelect").addEventListener("change", (e) => {
+    currentBot = e.target.value;
+    renderEditor();
+  });
+
+  // ── Editor (renders the selected bot's / default's config) ──
+  function renderEditor() {
+    const c = cfg();
+    document.getElementById("cycleDelaySec").value = c.cycleDelaySec;
+    renderLoadoutSelect();
+    renderQueue();
+    renderBotSelectForStorage();
+    renderStationSelect();
+    renderWatchItems();
+  }
+
   function renderLoadoutSelect() {
     const sel = document.getElementById("loadoutSelect");
-    const available = crafterLoadouts.filter(n => !craftQueue.includes(n));
+    const q = cfg().craftQueue;
+    const available = crafterLoadouts.filter(n => !q.includes(n));
     sel.innerHTML = '<option value="">-- select loadout --</option>' +
       available.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
   }
 
   function renderQueue() {
     const list = document.getElementById("queueList");
-    if (!craftQueue.length) {
+    const q = cfg().craftQueue;
+    if (!q.length) {
       list.innerHTML = '<li class="empty">No loadouts queued. Add one above.</li>';
       return;
     }
-    list.innerHTML = craftQueue.map((name, idx) => `
+    list.innerHTML = q.map((name, idx) => `
       <li>
         <span class="q-index" style="color:var(--text-dim)">${idx + 1}.</span>
         <span class="q-name" title="${esc(name)}">${esc(name)}</span>
         <button class="btn sm" data-q-up="${idx}" ${idx === 0 ? "disabled" : ""}>▲</button>
-        <button class="btn sm" data-q-down="${idx}" ${idx === craftQueue.length - 1 ? "disabled" : ""}>▼</button>
+        <button class="btn sm" data-q-down="${idx}" ${idx === q.length - 1 ? "disabled" : ""}>▼</button>
         <button class="btn danger sm" data-q-remove="${idx}">Remove</button>
       </li>`).join("");
   }
@@ -174,38 +227,46 @@
     const sel = document.getElementById("loadoutSelect");
     const name = sel.value;
     if (!name) return;
-    if (!craftQueue.includes(name)) craftQueue.push(name);
+    const q = cfg().craftQueue;
+    if (!q.includes(name)) q.push(name);
     renderLoadoutSelect();
     renderQueue();
   });
 
   document.getElementById("queueList").addEventListener("click", (e) => {
     const t = e.target;
+    const q = cfg().craftQueue;
     if (t.matches("[data-q-remove]")) {
       const idx = parseInt(t.getAttribute("data-q-remove"), 10);
-      if (!isNaN(idx)) { craftQueue.splice(idx, 1); renderLoadoutSelect(); renderQueue(); }
+      if (!isNaN(idx)) { q.splice(idx, 1); renderLoadoutSelect(); renderQueue(); }
     } else if (t.matches("[data-q-up]")) {
       const idx = parseInt(t.getAttribute("data-q-up"), 10);
-      if (!isNaN(idx) && idx > 0) { [craftQueue[idx - 1], craftQueue[idx]] = [craftQueue[idx], craftQueue[idx - 1]]; renderQueue(); }
+      if (!isNaN(idx) && idx > 0) { [q[idx - 1], q[idx]] = [q[idx], q[idx - 1]]; renderQueue(); }
     } else if (t.matches("[data-q-down]")) {
       const idx = parseInt(t.getAttribute("data-q-down"), 10);
-      if (!isNaN(idx) && idx < craftQueue.length - 1) { [craftQueue[idx + 1], craftQueue[idx]] = [craftQueue[idx], craftQueue[idx + 1]]; renderQueue(); }
+      if (!isNaN(idx) && idx < q.length - 1) { [q[idx + 1], q[idx]] = [q[idx], q[idx + 1]]; renderQueue(); }
     }
   });
 
-  // ── Bots & stations ──
-  function renderBotSelect() {
+  document.getElementById("cycleDelaySec").addEventListener("input", (e) => {
+    cfg().cycleDelaySec = Math.max(0, parseInt(e.target.value, 10) || 0);
+  });
+
+  // ── Bots & stations (for the storage monitor) ──
+  function renderBotSelectForStorage() {
     const sel = document.getElementById("factionStorageBot");
+    const cur = cfg().factionStorageBot;
     sel.innerHTML = '<option value="">(select bot)</option>' +
-      allBots.map(b => `<option value="${esc(b.username)}"${b.username === factionStorageBot ? " selected" : ""}>${esc(b.username)}</option>`).join("");
+      allBots.map(b => `<option value="${esc(b.username)}"${b.username === cur ? " selected" : ""}>${esc(b.username)}</option>`).join("");
+    sel.value = cur;
   }
 
   function renderStationSelect() {
     const sel = document.getElementById("factionStorageStation");
+    const cur = cfg().factionStorageStation;
     const opts = ['<option value="">(current docked station)</option>'];
-    // Build from map systems; value is "system|poi".
     const stations = [];
-    for (const sys of window.__mapSystems || []) {
+    for (const sys of mapSystems) {
       const sysId = sys.id || sys.system_id || "";
       const sysName = sys.name || sysId;
       for (const poi of (sys.pois || [])) {
@@ -217,20 +278,20 @@
     }
     stations.sort((a, b) => (a.label + " " + a.sysName).localeCompare(b.label + " " + b.sysName));
     for (const s of stations) {
-      opts.push(`<option value="${esc(s.val)}"${s.val === factionStorageStation ? " selected" : ""}>${esc(s.label)} (${esc(s.sysName)})</option>`);
+      opts.push(`<option value="${esc(s.val)}"${s.val === cur ? " selected" : ""}>${esc(s.label)} (${esc(s.sysName)})</option>`);
     }
-    // Preserve a configured value that isn't in the map list (e.g. a hex id).
-    if (factionStorageStation && !stations.some(s => s.val === factionStorageStation)) {
-      opts.push(`<option value="${esc(factionStorageStation)}" selected>${esc(factionStorageStation)}</option>`);
+    if (cur && !stations.some(s => s.val === cur)) {
+      opts.push(`<option value="${esc(cur)}" selected>${esc(cur)}</option>`);
     }
     sel.innerHTML = opts.join("");
+    sel.value = cur;
   }
 
   document.getElementById("factionStorageBot").addEventListener("change", (e) => {
-    factionStorageBot = e.target.value;
+    cfg().factionStorageBot = e.target.value;
   });
   document.getElementById("factionStorageStation").addEventListener("change", (e) => {
-    factionStorageStation = e.target.value;
+    cfg().factionStorageStation = e.target.value;
   });
 
   // ── Watch items ──
@@ -242,12 +303,13 @@
 
   function renderWatchItems() {
     const wrap = document.getElementById("watchItemsWrap");
-    if (!watchItems.length) {
+    const items = cfg().watchItems;
+    if (!items.length) {
       wrap.innerHTML = '<div class="empty">No watched items configured.</div>';
       return;
     }
     wrap.innerHTML = `<table><thead><tr><th>Item</th><th>Target Qty</th><th>Price Each</th><th></th></tr></thead><tbody>` +
-      watchItems.map((it, idx) => `
+      items.map((it, idx) => `
         <tr>
           <td>${esc(it.itemName || it.itemId)}</td>
           <td><input type="number" value="${it.targetQuantity ?? 0}" data-idx="${idx}" class="wi-target" min="0" step="1" style="width:120px" /></td>
@@ -263,8 +325,9 @@
     const targetQuantity = Math.max(0, parseInt(document.getElementById("targetQuantity").value, 10) || 0);
     const priceEach = Math.max(0, parseInt(document.getElementById("priceEach").value, 10) || 0);
     if (!itemId) return;
-    if (watchItems.some(i => i.itemId === itemId)) { alert("Item already in watch list."); return; }
-    watchItems.push({ itemId, itemName, targetQuantity, priceEach });
+    const items = cfg().watchItems;
+    if (items.some(i => i.itemId === itemId)) { alert("Item already in watch list."); return; }
+    items.push({ itemId, itemName, targetQuantity, priceEach });
     document.getElementById("targetQuantity").value = "";
     document.getElementById("priceEach").value = "";
     renderWatchItems();
@@ -274,16 +337,17 @@
     const t = e.target;
     if (t.matches("[data-wi-remove]")) {
       const idx = parseInt(t.getAttribute("data-wi-remove"), 10);
-      if (!isNaN(idx)) { watchItems.splice(idx, 1); renderWatchItems(); }
+      if (!isNaN(idx)) { cfg().watchItems.splice(idx, 1); renderWatchItems(); }
     }
   });
 
   document.getElementById("watchItemsWrap").addEventListener("input", (e) => {
     const t = e.target;
     const idx = parseInt(t.dataset.idx, 10);
-    if (isNaN(idx) || !watchItems[idx]) return;
-    if (t.classList.contains("wi-target")) watchItems[idx].targetQuantity = Math.max(0, parseInt(t.value, 10) || 0);
-    if (t.classList.contains("wi-price")) watchItems[idx].priceEach = Math.max(0, parseInt(t.value, 10) || 0);
+    const items = cfg().watchItems;
+    if (isNaN(idx) || !items[idx]) return;
+    if (t.classList.contains("wi-target")) items[idx].targetQuantity = Math.max(0, parseInt(t.value, 10) || 0);
+    if (t.classList.contains("wi-price")) items[idx].priceEach = Math.max(0, parseInt(t.value, 10) || 0);
   });
 
   async function loadCatalogItems() {
@@ -312,11 +376,10 @@
     } catch (e) { console.error(e); }
     try {
       const map = await api("/api/map");
-      window.__mapSystems = (map && map.systems) || [];
-    } catch (e) { console.error(e); window.__mapSystems = []; }
+      mapSystems = (map && map.systems) || [];
+    } catch (e) { console.error(e); mapSystems = []; }
     await loadSettings();
     await loadCatalogItems();
-    renderStationSelect();
   }
 
   init();

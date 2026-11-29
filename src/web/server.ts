@@ -1547,11 +1547,8 @@ if (!this.settings.fuel_service) {
         if (url.pathname === "/api/station-keeping-settings") {
           if (req.method === "GET") {
             const sk = (this.settings.station_keeping as Record<string, unknown>) || {};
-            const craftQueue = Array.isArray(sk.craftQueue) ? sk.craftQueue as string[] : [];
-            const cycleDelaySec = typeof sk.cycleDelaySec === "number" ? sk.cycleDelaySec : 30;
-            const factionStorageBot = (sk.factionStorageBot as string) || "";
-            const factionStorageStation = (sk.factionStorageStation as string) || "";
-            const watchItems = Array.isArray(sk.watchItems) ? sk.watchItems as Array<{itemId: string; itemName: string; targetQuantity: number; priceEach: number}> : [];
+            const def = (sk.default as Record<string, unknown>) || sk;
+            const perBot = (sk.perBot as Record<string, Record<string, unknown>>) || {};
             // Crafter loadout names the queue can draw from.
             const crafter = (this.settings.crafter as Record<string, unknown>) || {};
             const crafters = Array.isArray(crafter.crafters)
@@ -1560,22 +1557,16 @@ if (!this.settings.fuel_service) {
             const crafterLoadouts = crafters
               .map(c => (typeof c?.name === "string" ? c.name : ""))
               .filter(n => !!n);
-            return Response.json({ craftQueue, cycleDelaySec, factionStorageBot, factionStorageStation, watchItems, crafterLoadouts });
+            return Response.json({ default: def, perBot, crafterLoadouts });
           }
           if (req.method === "POST") {
             const body = await req.json() as {
-              craftQueue?: string[];
-              cycleDelaySec?: number;
-              factionStorageBot?: string;
-              factionStorageStation?: string;
-              watchItems?: Array<{itemId: string; itemName: string; targetQuantity: number; priceEach: number}>;
+              default?: Record<string, unknown>;
+              perBot?: Record<string, Record<string, unknown>>;
             };
             const sk = (this.settings.station_keeping as Record<string, unknown>) || {};
-            if (Array.isArray(body.craftQueue)) sk.craftQueue = body.craftQueue;
-            if (typeof body.cycleDelaySec === "number") sk.cycleDelaySec = body.cycleDelaySec;
-            if (typeof body.factionStorageBot === "string") sk.factionStorageBot = body.factionStorageBot;
-            if (typeof body.factionStorageStation === "string") sk.factionStorageStation = body.factionStorageStation;
-            if (Array.isArray(body.watchItems)) sk.watchItems = body.watchItems;
+            if (body.default) sk.default = body.default;
+            if (body.perBot) sk.perBot = body.perBot;
             this.settings.station_keeping = sk;
             saveSettings(this.settings);
             return Response.json({ ok: true });

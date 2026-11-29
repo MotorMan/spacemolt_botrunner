@@ -39,29 +39,23 @@ const DEFAULTS: StationKeepingSettings = {
   watchItems: [],
 };
 
-/** Read settings.station_keeping from data/settings.json, normalized. */
-export async function getStationKeepingSettings(): Promise<StationKeepingSettings> {
-  const { join } = require("path");
-  const { readFileSync, existsSync } = require("fs");
-  const file = join(process.cwd(), "data", "settings.json");
-  const text = existsSync(file) ? readFileSync(file, "utf-8") : "";
-  const raw = JSON.parse(text || "{}");
-  const sk = (raw.station_keeping as Record<string, unknown>) || {};
-
-  const craftQueue = Array.isArray(sk.craftQueue)
-    ? (sk.craftQueue as unknown[]).filter((n): n is string => typeof n === "string" && !!n)
+/** Normalize a raw (loosely-shaped) config object into typed settings. */
+function normalizeConfig(sk: Record<string, unknown> | undefined): StationKeepingSettings {
+  const s = sk || {};
+  const craftQueue = Array.isArray(s.craftQueue)
+    ? (s.craftQueue as unknown[]).filter((n): n is string => typeof n === "string" && !!n)
     : [];
 
-  const cycleDelaySec = typeof sk.cycleDelaySec === "number" && sk.cycleDelaySec >= 0
-    ? sk.cycleDelaySec
+  const cycleDelaySec = typeof s.cycleDelaySec === "number" && s.cycleDelaySec >= 0
+    ? s.cycleDelaySec
     : DEFAULTS.cycleDelaySec;
 
-  const factionStorageBot = (sk.factionStorageBot as string) || "";
-  const factionStorageStation = (sk.factionStorageStation as string) || "";
+  const factionStorageBot = (s.factionStorageBot as string) || "";
+  const factionStorageStation = (s.factionStorageStation as string) || "";
 
   const watchItems: StationKeepingWatchItem[] = [];
-  if (Array.isArray(sk.watchItems)) {
-    for (const it of sk.watchItems as Array<Record<string, unknown>>) {
+  if (Array.isArray(s.watchItems)) {
+    for (const it of s.watchItems as Array<Record<string, unknown>>) {
       if (!it || typeof it !== "object") continue;
       const itemId = (it.itemId as string) || "";
       if (!itemId) continue;
@@ -77,6 +71,27 @@ export async function getStationKeepingSettings(): Promise<StationKeepingSetting
   }
 
   return { craftQueue, cycleDelaySec, factionStorageBot, factionStorageStation, watchItems };
+}
+
+/**
+ * Read the Station Keeping config for a specific bot from data/settings.json.
+ *
+ * Settings are stored per-bot under
+ * `settings.station_keeping.perBot[botName]`, with `settings.station_keeping.default`
+ * acting as a template/fallback for bots that have no config of their own.
+ */
+export async function getStationKeepingSettings(botName?: string): Promise<StationKeepingSettings> {
+  const { join } = require("path");
+  const { readFileSync, existsSync } = require("fs");
+  const file = join(process.cwd(), "data", "settings.json");
+  const text = existsSync(file) ? readFileSync(file, "utf-8") : "";
+  const raw = JSON.parse(text || "{}");
+  const sk = (raw.station_keeping as Record<string, unknown>) || {};
+
+  // New per-bot shape: { default, perBot: { botName: config } }.
+  const perBot = (sk.perBot as Record<string, Record<string, unknown>>) || {};
+  const chosen = (botName && perBot[botName]) || (sk.default as Record<string, unknown>) || sk;
+  return normalizeConfig(chosen);
 }
 
 // ── Faction storage monitor ──────────────────────────────────
@@ -173,7 +188,7 @@ export const stationKeepingRoutine: Routine = async function* (ctx: RoutineConte
     await detectAndRecoverFromDeath(ctx);
     if (bot.state !== "running") break;
 
-    const settings = await getStationKeepingSettings();
+    const settings = await getStationKeepingSettings(bot.username);
     const crafterSettings = await getCrafterSettings();
     const delayMs = (settings.cycleDelaySec || 30) * 1000;
 

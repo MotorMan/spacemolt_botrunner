@@ -607,6 +607,12 @@
             <div class="sidebar-item" onclick="switchSettingsTab('crafter')">
               Crafter
             </div>
+            <div
+              class="sidebar-item"
+              onclick="switchSettingsTab('station_keeping')"
+            >
+              Station Keeping
+            </div>
             <div class="sidebar-item" onclick="switchSettingsTab('rescue')">
               FuelRescue
             </div>
@@ -14444,6 +14450,7 @@
           miner_quotas: renderMinerQuotasSettings,
           flock_grouping: renderFlockGroupingSettings,
           crafter: renderCrafterSettings,
+          station_keeping: renderStationKeepingSettings,
           rescue: renderRescueSettings,
           explorer: renderExplorerSettings,
           coordinator: renderCoordinatorSettings,
@@ -14492,6 +14499,12 @@
         } catch (e) {
           showRenderError(e);
         }
+      }
+
+      function renderStationKeepingSettings(panel) {
+        panel.innerHTML =
+          '<iframe src="/station-keeping-settings.html" ' +
+          'style="width:100%;height:75vh;border:none;display:block"></iframe>';
       }
 
       function renderGeneralSettings(panel) {

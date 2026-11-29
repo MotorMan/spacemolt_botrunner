@@ -169,7 +169,7 @@ export interface RecipeTriggerConfig {
   allowDuplicateJobs?: boolean;
 }
 
-interface CrafterProfile {
+export interface CrafterProfile {
   name: string;
   craftLimits: CraftLimit[];
   // Per-recipe material triggers (see RecipeTriggerConfig). Keyed by recipe id.
@@ -2295,58 +2295,60 @@ async function cloakAwareRefuel(ctx: RoutineContext, threshold: number): Promise
 
 // ── Main routine ──────────────────────────────────────────────
 
-export const crafterRoutine: Routine = async function* (ctx: RoutineContext) {
+/**
+ * Run ONE crafting cycle for a specific crafter loadout profile.
+ *
+ * This is the per-cycle body that used to live inline in `crafterRoutine`'s
+ * `while` loop. It is a generator (yields the same state names the crafter
+ * always has) so both the Crafter routine and the Station Keeping routine can
+ * drive it via `yield*`:
+ *   - Crafter loops it with the bot's ASSIGNED profile.
+ *   - Station Keeping loops it once per selected loadout in its queue.
+ *
+ * The caller owns the outer loop, death recovery, and the inter-cycle sleep;
+ * this function does exactly one pass and returns.
+ *
+ * @param assignedCrafterOverride When provided (Station Keeping), this profile
+ *   is crafted instead of the bot's normally-assigned crafter profile.
+ */
+export async function* runCrafterCycle(
+  ctx: RoutineContext,
+  settings: CrafterSettings,
+  assignedCrafterOverride?: CrafterProfile,
+): AsyncGenerator<string, void, void> {
   const { bot } = ctx;
 
-  await bot.refreshLocation();
-  
-  // Initialize the queue tracker for this bot
-  await bot.initCraftQueueTracker();
+  // Facility-only recipes that have been explicitly linked to a facility via
+  // recipeFacilityLinks. These are allowed through isRecipeCraftable even
+  // though their category is "Facility Only" (e.g. breed_plutonium).
+  const allowedFacilityRecipeIds = new Set(Object.keys(settings.recipeFacilityLinks || {}));
 
-  while (bot.state === "running") {
-    // Re-evaluate missing-facility warnings each cycle. The dedupe set is
-    // process-lifetime, so clearing it lets a facility that became available
-    // (e.g. after an upgrade) stop being silently treated as permanently missing.
-    // Per-bot now (bot.notifiedMissingFacilities), so clearing one drone's dedupe
-    // doesn't affect the others.
-    bot.notifiedMissingFacilities.clear();
-    await detectAndRecoverFromDeath(ctx);
-    if (bot.state !== "running") break;
+  yield "scavenge";
 
-    const settings = await getCrafterSettings();
-    const cycleWaitMs = (settings.cycleTimeSec || 30) * 1000;
+  yield "dock";
+  await ensureDocked(ctx);
 
-    // Facility-only recipes that have been explicitly linked to a facility via
-    // recipeFacilityLinks. These are allowed through isRecipeCraftable even
-    // though their category is "Facility Only" (e.g. breed_plutonium).
-    const allowedFacilityRecipeIds = new Set(Object.keys(settings.recipeFacilityLinks || {}));
+  // Refresh home station fuel via get_base so fuel_reserve goals compare against accurate data.
+  // A "@current" home base reads the docked station; a fixed id reads that station; empty leaves
+  // the fuel untouched (preserving prior behavior).
+  if (settings.craftingHomeBase) {
+    await refreshCrafterBaseFuel(bot, settings.craftingHomeBase, ctx.log);
+  }
 
-    yield "scavenge";
+  yield "fetch_recipes";
+  const recipes = await fetchAllRecipes(ctx);
+  ctx.log("craft", `Fetched ${recipes.length} recipes from catalog API`);
+  if (recipes.length === 0) {
+    ctx.log("error", "No recipes available - waiting 60s");
+    await ctx.sleep(60000);
+    return;
+  }
 
-    yield "dock";
-    await ensureDocked(ctx);
+  yield "check_crafting_queue";
+  const tracker = bot.craftQueueTracker!;
+  await syncCraftingQueue(ctx, tracker, recipes);
 
-    // Refresh home station fuel via get_base so fuel_reserve goals compare against accurate data.
-    // A "@current" home base reads the docked station; a fixed id reads that station; empty leaves
-    // the fuel untouched (preserving prior behavior).
-    if (settings.craftingHomeBase) {
-      await refreshCrafterBaseFuel(bot, settings.craftingHomeBase, ctx.log);
-    }
-
-    yield "fetch_recipes";
-    const recipes = await fetchAllRecipes(ctx);
-    ctx.log("craft", `Fetched ${recipes.length} recipes from catalog API`);
-    if (recipes.length === 0) {
-      ctx.log("error", "No recipes available - waiting 60s");
-      await ctx.sleep(60000);
-      continue;
-    }
-
-    yield "check_crafting_queue";
-    const tracker = bot.craftQueueTracker!;
-    await syncCraftingQueue(ctx, tracker, recipes);
-
-    yield "refresh_storage";
+  yield "refresh_storage";
     // Force a LIVE view_faction_storage read every round. The crafter must never
     // plan against a stale snapshot — its own jobs are constantly changing the
     // station's holdings, so a cached read undercounts materials (e.g. steel).
@@ -2366,8 +2368,12 @@ export const crafterRoutine: Routine = async function* (ctx: RoutineContext) {
     const assignedCategories = (settings.categoryAssignments as Record<string, string[]>)[botName];
     const isSpecializedBot = assignedCategories && assignedCategories.length > 0;
 
-    const assignedCrafterName = (settings.botCrafterAssignments as Record<string, string>)[botName] || "Default Crafter";
-    const assignedCrafter = settings.crafters.find(c => c.name === assignedCrafterName) || settings.crafters[0];
+    const assignedCrafterName = assignedCrafterOverride?.name
+      || (settings.botCrafterAssignments as Record<string, string>)[botName]
+      || "Default Crafter";
+    const assignedCrafter = assignedCrafterOverride
+      || settings.crafters.find(c => c.name === assignedCrafterName)
+      || settings.crafters[0];
 
     ctx.log("craft", `crafter bot=${botName} assignment=${assignedCrafterName} profileFound=${!!assignedCrafter} craftersCount=${settings.crafters.length}`);
     ctx.log("craft", `crafter craftLimits_raw type=${typeof assignedCrafter.craftLimits} isArray=${Array.isArray(assignedCrafter.craftLimits)} length=${(assignedCrafter.craftLimits as any).length}`);
@@ -2523,8 +2529,7 @@ export const crafterRoutine: Routine = async function* (ctx: RoutineContext) {
       } else {
         ctx.log("info", "No materials available for enabled categories");
       }
-       await ctx.sleep(cycleWaitMs);
-      continue;
+      return;
     }
 
     if (goalItems.length === 0 && isSpecializedBot) {
@@ -2537,14 +2542,12 @@ export const crafterRoutine: Routine = async function* (ctx: RoutineContext) {
       } else {
         ctx.log("info", "No materials available for assigned categories");
       }
-      await ctx.sleep(cycleWaitMs);
-      continue;
+      return;
     }
 
     if (goalItems.length === 0) {
       ctx.log("info", "No crafting goals to execute");
-      await ctx.sleep(cycleWaitMs);
-      continue;
+      return;
     }
 
     ctx.log("craft", `Executing active queue-based plan (${settings.goalProcessingMode} mode)`);
@@ -2584,8 +2587,31 @@ export const crafterRoutine: Routine = async function* (ctx: RoutineContext) {
     await cloakAwareRefuel(ctx, settings.refuelThreshold);
     yield "repair";
     await repairShip(ctx);
+}
+
+export const crafterRoutine: Routine = async function* (ctx: RoutineContext) {
+  const { bot } = ctx;
+
+  await bot.refreshLocation();
+
+  // Initialize the queue tracker for this bot
+  await bot.initCraftQueueTracker();
+
+  while (bot.state === "running") {
+    // Re-evaluate missing-facility warnings each cycle. The dedupe set is
+    // process-lifetime, so clearing it lets a facility that became available
+    // (e.g. after an upgrade) stop being silently treated as permanently missing.
+    // Per-bot now (bot.notifiedMissingFacilities), so clearing one drone's dedupe
+    // doesn't affect the others.
+    bot.notifiedMissingFacilities.clear();
+    await detectAndRecoverFromDeath(ctx);
+    if (bot.state !== "running") break;
+
+    const settings = await getCrafterSettings();
+
+    yield* runCrafterCycle(ctx, settings);
 
     ctx.log("info", `Waiting ${settings.cycleTimeSec}s before next crafting cycle...`);
-    await ctx.sleep(cycleWaitMs);
+    await ctx.sleep((settings.cycleTimeSec || 30) * 1000);
   }
 };

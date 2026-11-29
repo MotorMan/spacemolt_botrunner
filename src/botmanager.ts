@@ -5,6 +5,7 @@ import { minerRoutine } from "./routines/miner.js";
 import { glassMinerRoutine } from "./routines/glass_miner.js";
 import { explorerRoutine, fixedRouteRoutine } from "./routines/explorer.js";
 import { crafterRoutine } from "./routines/crafter.js";
+import { stationKeepingRoutine } from "./routines/station_keeping.js";
 import { rescueRoutine } from "./routines/rescue.js";
 import { coordinatorRoutine } from "./routines/coordinator.js";
 import { traderRoutine } from "./routines/trader.js";
@@ -524,6 +525,7 @@ const ROUTINES: Record<string, { name: string; fn: Routine }> = {
   explorer: { name: "Explorer", fn: explorerRoutine },
   fixed_route: { name: "Explorer (Fixed Route)", fn: fixedRouteRoutine },
   crafter: { name: "Crafter", fn: crafterRoutine },
+  station_keeping: { name: "Station Keeping", fn: stationKeepingRoutine },
   rescue: { name: "FuelRescue", fn: rescueRoutine },
   coordinator: { name: "Coordinator", fn: coordinatorRoutine },
   trader: { name: "Trader", fn: traderRoutine },

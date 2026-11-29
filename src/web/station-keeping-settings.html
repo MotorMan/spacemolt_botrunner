@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Station Keeping Settings</title>
+<link rel="stylesheet" href="/index.css" />
+<style>
+  body { background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+  .page-wrap { max-width: 1100px; margin: 0 auto; padding: 24px; }
+  .page-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 24px; gap: 12px; flex-wrap: wrap; }
+  .page-header h1 { margin: 0; font-size: 22px; }
+  .section { background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+  .section h2 { margin: 0 0 12px 0; font-size: 16px; color: var(--text-bright); }
+  .section h3 { margin: 0 0 8px 0; font-size: 14px; color: var(--text-bright); }
+  .row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+  select, input { padding: 6px 8px; border-radius: 4px; border: 1px solid var(--border); background: var(--bg-input); color: var(--text); font-size: 13px; }
+  input[type="number"] { width: 110px; }
+  .btn { padding: 6px 12px; border-radius: 4px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text); cursor: pointer; font-size: 13px; }
+  .btn:hover { background: var(--bg-row-hover); }
+  .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn.danger { background: var(--red); color: #fff; border-color: var(--red); }
+  .btn.sm { padding: 4px 8px; font-size: 12px; }
+  .hint { font-size: 12px; color: var(--text-dim); margin-top: 4px; }
+  .empty { color: var(--text-dim); font-size: 13px; padding: 8px 0; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); font-size: 13px; vertical-align: middle; }
+  th { color: var(--text-dim); font-weight: 500; }
+  .queue-list { list-style: none; margin: 0; padding: 0; }
+  .queue-list li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; margin-bottom: 6px; background: var(--bg); }
+  .queue-list li .q-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+</style>
+</head>
+<body>
+<div class="page-wrap">
+  <div class="page-header">
+    <h1>Station Keeping</h1>
+    <button class="btn primary" id="saveBtn">Save Settings</button>
+  </div>
+
+  <div class="section">
+    <h2>Crafting Queue</h2>
+    <div class="hint">Select crafter loadouts to run in order. The queue loops back to the start after the last loadout, just like the Crafter.</div>
+    <div class="row" style="margin-top:8px">
+      <label style="font-size:13px">Delay between loadouts (seconds)</label>
+      <input type="number" id="cycleDelaySec" min="0" step="1" style="width:120px" />
+    </div>
+    <div class="row" style="margin-top:12px">
+      <select id="loadoutSelect"><option value="">-- select loadout --</option></select>
+      <button class="btn" id="addLoadoutBtn">Add to Queue</button>
+    </div>
+    <ul class="queue-list" id="queueList" style="margin-top:12px"></ul>
+  </div>
+
+  <div class="section">
+    <h2>Faction Storage Monitor</h2>
+    <div class="hint">Between crafting passes the bot reads this station's faction storage. Any watched item above its target quantity is withdrawn and listed for sale at the configured price.</div>
+    <div class="grid2" style="margin-top:8px">
+      <div>
+        <div class="row">
+          <label style="font-size:13px;min-width:120px">Source bot</label>
+          <select id="factionStorageBot"><option value="">(select bot)</option></select>
+        </div>
+        <div class="hint">The bot whose faction storage is monitored (used on multi-station setups).</div>
+      </div>
+      <div>
+        <div class="row">
+          <label style="font-size:13px;min-width:120px">Station</label>
+          <select id="factionStorageStation"><option value="">(current docked station)</option></select>
+        </div>
+        <div class="hint">Leave on "(current docked station)" for a station-keeping bot stationed at its base.</div>
+      </div>
+    </div>
+
+    <h3 style="margin-top:16px">Watched Items</h3>
+    <div class="row">
+      <select id="itemSelect"><option value="">-- select item --</option></select>
+      <input type="number" id="targetQuantity" placeholder="Target qty" min="0" step="1" />
+      <input type="number" id="priceEach" placeholder="Price each" min="0" step="1" />
+      <button class="btn" id="addItemBtn">Add Item</button>
+      <button class="btn sm" id="loadCatalogBtn">Load Catalog Items</button>
+    </div>
+    <div id="watchItemsWrap" style="margin-top:8px"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  let craftQueue = [];
+  let cycleDelaySec = 30;
+  let factionStorageBot = "";
+  let factionStorageStation = "";
+  let watchItems = [];
+  let crafterLoadouts = [];
+  let catalogItems = [];
+  let allBots = [];
+
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  async function api(path, opts) {
+    const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  }
+
+  async function loadSettings() {
+    const data = await api("/api/station-keeping-settings");
+    craftQueue = Array.isArray(data.craftQueue) ? data.craftQueue.slice() : [];
+    cycleDelaySec = typeof data.cycleDelaySec === "number" ? data.cycleDelaySec : 30;
+    factionStorageBot = data.factionStorageBot || "";
+    factionStorageStation = data.factionStorageStation || "";
+    watchItems = Array.isArray(data.watchItems) ? data.watchItems : [];
+    crafterLoadouts = Array.isArray(data.crafterLoadouts) ? data.crafterLoadouts : [];
+    document.getElementById("cycleDelaySec").value = cycleDelaySec;
+    renderLoadoutSelect();
+    renderQueue();
+    renderBotSelect();
+    renderStationSelect();
+    renderWatchItems();
+  }
+
+  async function saveSettings() {
+    cycleDelaySec = Math.max(0, parseInt(document.getElementById("cycleDelaySec").value, 10) || 0);
+    try {
+      const res = await fetch("/api/station-keeping-settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ craftQueue, cycleDelaySec, factionStorageBot, factionStorageStation, watchItems }),
+      });
+      if (!res.ok) {
+        const txt = await res.text().catch(() => "");
+        throw new Error(`HTTP ${res.status}${txt ? ": " + txt : ""}`);
+      }
+      const btn = document.getElementById("saveBtn");
+      btn.textContent = "Saved!";
+      setTimeout(() => { btn.textContent = "Save Settings"; }, 1500);
+    } catch (e) {
+      console.error("Failed to save station keeping settings:", e);
+      alert("Failed to save settings: " + (e instanceof Error ? e.message : String(e)));
+      const btn = document.getElementById("saveBtn");
+      btn.textContent = "Save Failed";
+      setTimeout(() => { btn.textContent = "Save Settings"; }, 1500);
+    }
+  }
+
+  // ── Crafting queue ──
+  function renderLoadoutSelect() {
+    const sel = document.getElementById("loadoutSelect");
+    const available = crafterLoadouts.filter(n => !craftQueue.includes(n));
+    sel.innerHTML = '<option value="">-- select loadout --</option>' +
+      available.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+  }
+
+  function renderQueue() {
+    const list = document.getElementById("queueList");
+    if (!craftQueue.length) {
+      list.innerHTML = '<li class="empty">No loadouts queued. Add one above.</li>';
+      return;
+    }
+    list.innerHTML = craftQueue.map((name, idx) => `
+      <li>
+        <span class="q-index" style="color:var(--text-dim)">${idx + 1}.</span>
+        <span class="q-name" title="${esc(name)}">${esc(name)}</span>
+        <button class="btn sm" data-q-up="${idx}" ${idx === 0 ? "disabled" : ""}>▲</button>
+        <button class="btn sm" data-q-down="${idx}" ${idx === craftQueue.length - 1 ? "disabled" : ""}>▼</button>
+        <button class="btn danger sm" data-q-remove="${idx}">Remove</button>
+      </li>`).join("");
+  }
+
+  document.getElementById("addLoadoutBtn").addEventListener("click", () => {
+    const sel = document.getElementById("loadoutSelect");
+    const name = sel.value;
+    if (!name) return;
+    if (!craftQueue.includes(name)) craftQueue.push(name);
+    renderLoadoutSelect();
+    renderQueue();
+  });
+
+  document.getElementById("queueList").addEventListener("click", (e) => {
+    const t = e.target;
+    if (t.matches("[data-q-remove]")) {
+      const idx = parseInt(t.getAttribute("data-q-remove"), 10);
+      if (!isNaN(idx)) { craftQueue.splice(idx, 1); renderLoadoutSelect(); renderQueue(); }
+    } else if (t.matches("[data-q-up]")) {
+      const idx = parseInt(t.getAttribute("data-q-up"), 10);
+      if (!isNaN(idx) && idx > 0) { [craftQueue[idx - 1], craftQueue[idx]] = [craftQueue[idx], craftQueue[idx - 1]]; renderQueue(); }
+    } else if (t.matches("[data-q-down]")) {
+      const idx = parseInt(t.getAttribute("data-q-down"), 10);
+      if (!isNaN(idx) && idx < craftQueue.length - 1) { [craftQueue[idx + 1], craftQueue[idx]] = [craftQueue[idx], craftQueue[idx + 1]]; renderQueue(); }
+    }
+  });
+
+  // ── Bots & stations ──
+  function renderBotSelect() {
+    const sel = document.getElementById("factionStorageBot");
+    sel.innerHTML = '<option value="">(select bot)</option>' +
+      allBots.map(b => `<option value="${esc(b.username)}"${b.username === factionStorageBot ? " selected" : ""}>${esc(b.username)}</option>`).join("");
+  }
+
+  function renderStationSelect() {
+    const sel = document.getElementById("factionStorageStation");
+    const opts = ['<option value="">(current docked station)</option>'];
+    // Build from map systems; value is "system|poi".
+    const stations = [];
+    for (const sys of window.__mapSystems || []) {
+      const sysId = sys.id || sys.system_id || "";
+      const sysName = sys.name || sysId;
+      for (const poi of (sys.pois || [])) {
+        if (!(poi.has_base || poi.base_id)) continue;
+        const val = sysId + "|" + (poi.id || "");
+        const label = poi.base_name || poi.name || poi.id || "";
+        stations.push({ val, label, sysName });
+      }
+    }
+    stations.sort((a, b) => (a.label + " " + a.sysName).localeCompare(b.label + " " + b.sysName));
+    for (const s of stations) {
+      opts.push(`<option value="${esc(s.val)}"${s.val === factionStorageStation ? " selected" : ""}>${esc(s.label)} (${esc(s.sysName)})</option>`);
+    }
+    // Preserve a configured value that isn't in the map list (e.g. a hex id).
+    if (factionStorageStation && !stations.some(s => s.val === factionStorageStation)) {
+      opts.push(`<option value="${esc(factionStorageStation)}" selected>${esc(factionStorageStation)}</option>`);
+    }
+    sel.innerHTML = opts.join("");
+  }
+
+  document.getElementById("factionStorageBot").addEventListener("change", (e) => {
+    factionStorageBot = e.target.value;
+  });
+  document.getElementById("factionStorageStation").addEventListener("change", (e) => {
+    factionStorageStation = e.target.value;
+  });
+
+  // ── Watch items ──
+  function populateItemSelect() {
+    const sel = document.getElementById("itemSelect");
+    sel.innerHTML = '<option value="">-- select item --</option>' +
+      catalogItems.map(i => `<option value="${esc(i.itemId)}" data-name="${esc(i.itemName)}">${esc(i.itemName)}</option>`).join("");
+  }
+
+  function renderWatchItems() {
+    const wrap = document.getElementById("watchItemsWrap");
+    if (!watchItems.length) {
+      wrap.innerHTML = '<div class="empty">No watched items configured.</div>';
+      return;
+    }
+    wrap.innerHTML = `<table><thead><tr><th>Item</th><th>Target Qty</th><th>Price Each</th><th></th></tr></thead><tbody>` +
+      watchItems.map((it, idx) => `
+        <tr>
+          <td>${esc(it.itemName || it.itemId)}</td>
+          <td><input type="number" value="${it.targetQuantity ?? 0}" data-idx="${idx}" class="wi-target" min="0" step="1" style="width:120px" /></td>
+          <td><input type="number" value="${it.priceEach ?? 0}" data-idx="${idx}" class="wi-price" min="0" step="1" style="width:110px" /></td>
+          <td><button class="btn danger sm" data-wi-remove="${idx}">Remove</button></td>
+        </tr>`).join("") + `</tbody></table>`;
+  }
+
+  document.getElementById("addItemBtn").addEventListener("click", () => {
+    const sel = document.getElementById("itemSelect");
+    const itemId = sel.value;
+    const itemName = sel.options[sel.selectedIndex]?.dataset?.name || itemId;
+    const targetQuantity = Math.max(0, parseInt(document.getElementById("targetQuantity").value, 10) || 0);
+    const priceEach = Math.max(0, parseInt(document.getElementById("priceEach").value, 10) || 0);
+    if (!itemId) return;
+    if (watchItems.some(i => i.itemId === itemId)) { alert("Item already in watch list."); return; }
+    watchItems.push({ itemId, itemName, targetQuantity, priceEach });
+    document.getElementById("targetQuantity").value = "";
+    document.getElementById("priceEach").value = "";
+    renderWatchItems();
+  });
+
+  document.getElementById("watchItemsWrap").addEventListener("click", (e) => {
+    const t = e.target;
+    if (t.matches("[data-wi-remove]")) {
+      const idx = parseInt(t.getAttribute("data-wi-remove"), 10);
+      if (!isNaN(idx)) { watchItems.splice(idx, 1); renderWatchItems(); }
+    }
+  });
+
+  document.getElementById("watchItemsWrap").addEventListener("input", (e) => {
+    const t = e.target;
+    const idx = parseInt(t.dataset.idx, 10);
+    if (isNaN(idx) || !watchItems[idx]) return;
+    if (t.classList.contains("wi-target")) watchItems[idx].targetQuantity = Math.max(0, parseInt(t.value, 10) || 0);
+    if (t.classList.contains("wi-price")) watchItems[idx].priceEach = Math.max(0, parseInt(t.value, 10) || 0);
+  });
+
+  async function loadCatalogItems() {
+    try {
+      const data = await api("/api/catalog");
+      const items = data.items || {};
+      catalogItems = Object.values(items)
+        .filter(i => i.tradeable !== false)
+        .map(i => ({ itemId: i.id || "", itemName: i.name || i.id || "" }))
+        .filter(i => i.itemId)
+        .sort((a, b) => a.itemName.localeCompare(b.itemName));
+      populateItemSelect();
+    } catch (e) {
+      console.error(e);
+      alert("Failed to load catalog: " + (e instanceof Error ? e.message : String(e)));
+    }
+  }
+
+  document.getElementById("loadCatalogBtn").addEventListener("click", loadCatalogItems);
+  document.getElementById("saveBtn").addEventListener("click", saveSettings);
+
+  async function init() {
+    try {
+      const bots = await api("/api/bots");
+      allBots = Array.isArray(bots) ? bots : [];
+    } catch (e) { console.error(e); }
+    try {
+      const map = await api("/api/map");
+      window.__mapSystems = (map && map.systems) || [];
+    } catch (e) { console.error(e); window.__mapSystems = []; }
+    await loadSettings();
+    await loadCatalogItems();
+    renderStationSelect();
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>

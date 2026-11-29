@@ -852,6 +852,11 @@ if (!this.settings.fuel_service) {
       mr.creditDepositIntervalSec = 300;
       saveSettings(this.settings);
     }
+    // Initialize station_keeping defaults
+    if (!this.settings.station_keeping) {
+      this.settings.station_keeping = {};
+      saveSettings(this.settings);
+    }
     this.statsData = loadStats();
     const mainLogs = loadMainLogs();
     this.activityLog = mainLogs.activity.slice(-MAX_LOG_BUFFER);
@@ -1535,6 +1540,43 @@ if (!this.settings.fuel_service) {
                 }
               }
             }
+            saveSettings(this.settings);
+            return Response.json({ ok: true });
+          }
+        }
+        if (url.pathname === "/api/station-keeping-settings") {
+          if (req.method === "GET") {
+            const sk = (this.settings.station_keeping as Record<string, unknown>) || {};
+            const craftQueue = Array.isArray(sk.craftQueue) ? sk.craftQueue as string[] : [];
+            const cycleDelaySec = typeof sk.cycleDelaySec === "number" ? sk.cycleDelaySec : 30;
+            const factionStorageBot = (sk.factionStorageBot as string) || "";
+            const factionStorageStation = (sk.factionStorageStation as string) || "";
+            const watchItems = Array.isArray(sk.watchItems) ? sk.watchItems as Array<{itemId: string; itemName: string; targetQuantity: number; priceEach: number}> : [];
+            // Crafter loadout names the queue can draw from.
+            const crafter = (this.settings.crafter as Record<string, unknown>) || {};
+            const crafters = Array.isArray(crafter.crafters)
+              ? (crafter.crafters as Array<{ name?: string }>)
+              : [];
+            const crafterLoadouts = crafters
+              .map(c => (typeof c?.name === "string" ? c.name : ""))
+              .filter(n => !!n);
+            return Response.json({ craftQueue, cycleDelaySec, factionStorageBot, factionStorageStation, watchItems, crafterLoadouts });
+          }
+          if (req.method === "POST") {
+            const body = await req.json() as {
+              craftQueue?: string[];
+              cycleDelaySec?: number;
+              factionStorageBot?: string;
+              factionStorageStation?: string;
+              watchItems?: Array<{itemId: string; itemName: string; targetQuantity: number; priceEach: number}>;
+            };
+            const sk = (this.settings.station_keeping as Record<string, unknown>) || {};
+            if (Array.isArray(body.craftQueue)) sk.craftQueue = body.craftQueue;
+            if (typeof body.cycleDelaySec === "number") sk.cycleDelaySec = body.cycleDelaySec;
+            if (typeof body.factionStorageBot === "string") sk.factionStorageBot = body.factionStorageBot;
+            if (typeof body.factionStorageStation === "string") sk.factionStorageStation = body.factionStorageStation;
+            if (Array.isArray(body.watchItems)) sk.watchItems = body.watchItems;
+            this.settings.station_keeping = sk;
             saveSettings(this.settings);
             return Response.json({ ok: true });
           }

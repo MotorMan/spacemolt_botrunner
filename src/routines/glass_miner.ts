@@ -43,6 +43,7 @@ import {
   checkAndFleeFromBattle,
   getBattleStatus as getBattleStatusCommon,
   fleeFromBattle,
+  checkHullAndRepair,
 } from "./common.js";
 import {
   calculateBearingToTarget,
@@ -1524,31 +1525,59 @@ async function checkAndHandleNearbyThreats(
   return false;
 }
 
+/**
+ * Full-time shield/hull monitoring, run every loop iteration (including while
+ * mining).
+ *
+ * Returns `true` when the hull has dropped to the flee threshold and the routine
+ * must abandon the current target (the caller breaks out and lets the outer loop
+ * navigate home / pick a new target). Returns `false` otherwise.
+ *
+ * CRITICAL: environmental damage (radiation, hazard zones, etc.) is NOT a battle.
+ * The old code called `emergencyFleeSpam` for the hull-critical case, but that
+ * helper bails out immediately when there is no battle — so a glass miner sitting
+ * in a radiation field just kept mining while its hull was eaten away, until the
+ * Emergency Warp Stabilizer fired at critical hull. We now only use the battle
+ * flee when actually in battle; otherwise we return home and repair.
+ */
 async function fullTimeShieldMonitor(
   ctx: RoutineContext,
   settings: GlassMinerSettings,
-): Promise<void> {
-  if (!settings.enableFullTimeShieldMonitor) return;
+): Promise<boolean> {
+  if (!settings.enableFullTimeShieldMonitor) return false;
 
   const { bot } = ctx;
   await bot.refreshShip();
-  
-  if (!bot.maxShield || bot.maxShield <= 0) return;
 
-  const shieldPct = bot.shield / bot.maxShield;
+  // Hull is checked regardless of shields. A ship with no shield generator
+  // (maxShield <= 0) must still flee/repair on low hull — the old code returned
+  // early here and never checked the hull at all.
   const hullPct = bot.maxHull > 0 ? bot.hull / bot.maxHull : 1;
-  
+  const shieldPct = bot.maxShield > 0 ? bot.shield / bot.maxShield : 1;
+
   const shieldThreshold = settings.shieldMonitorThresholdPct / 100;
   const repairThreshold = settings.repairKitThresholdPct / 100;
   const fleeThreshold = settings.fleeSystemThresholdPct / 100;
 
   if (hullPct <= fleeThreshold) {
-    ctx.log("combat", `🚨 Hull at ${Math.round(hullPct * 100)}% ≤ flee threshold (${settings.fleeSystemThresholdPct}%) — FLEEING SYSTEM!`);
-    await emergencyFleeSpam(ctx, `hull critical ${Math.round(hullPct * 100)}%`);
-    return;
+    const hullRounded = Math.round(hullPct * 100);
+    if (bot.isInBattle()) {
+      ctx.log("combat", `🚨 Hull at ${hullRounded}% ≤ flee threshold (${settings.fleeSystemThresholdPct}%) — FLEEING BATTLE!`);
+      await emergencyFleeSpam(ctx, `hull critical ${hullRounded}%`);
+      return true;
+    }
+    // No battle (environmental / hazard / radiation damage): actually leave the
+    // system and repair instead of no-op fleeing.
+    ctx.log("combat", `🚨 Hull at ${hullRounded}% ≤ flee threshold (${settings.fleeSystemThresholdPct}%) — LEAVING HAZARD / RETURNING HOME!`);
+    await checkHullAndRepair(ctx, {
+      hullThresholdPct: settings.fleeSystemThresholdPct,
+      logPrefix: "glass_miner",
+      autoReturnHome: true,
+    });
+    return true;
   }
 
-  if (shieldPct <= shieldThreshold) {
+  if (bot.maxShield > 0 && shieldPct <= shieldThreshold) {
     ctx.log("combat", `🛡️ Shields at ${Math.round(shieldPct * 100)}% ≤ monitor threshold (${settings.shieldMonitorThresholdPct}%) — recharging`);
     await topUpShields(ctx, settings.shieldRechargePct / 100);
   }
@@ -1557,6 +1586,8 @@ async function fullTimeShieldMonitor(
     ctx.log("combat", `🛠️ Hull at ${Math.round(hullPct * 100)}% ≤ repair threshold (${settings.repairKitThresholdPct}%) — using repair kits`);
     await useRepairKits(ctx);
   }
+
+  return false;
 }
 
 // ── Resupply ──────────────────────────────────────────────────
@@ -1940,7 +1971,12 @@ export const glassMinerRoutine: Routine = async function* (ctx: RoutineContext) 
     if (!alive) { await ctx.sleep(30000); continue; }
 
     // Full-time shield monitoring - ALWAYS active, even while mining
-    await fullTimeShieldMonitor(ctx, settings);
+    if (await fullTimeShieldMonitor(ctx, settings)) {
+      // Hull critical — the monitor already returned home / fled. Re-evaluate
+      // from the top (fuel, cargo, target) instead of mining the hazard again.
+      await ctx.sleep(2000);
+      continue;
+    }
 
     // Check for nearby threats (repeaters) - this runs continuously
     const threatHandled = await checkAndHandleNearbyThreats(ctx, settings);
@@ -2072,7 +2108,10 @@ export const glassMinerRoutine: Routine = async function* (ctx: RoutineContext) 
       const mineOnlyTarget = getCurrentSeamGlassTarget(settings, bot);
       if (!mineOnlyTarget) {
         ctx.log("system", "Mine-only mode enabled — not in a seam_glass POI; holding position");
-        await fullTimeShieldMonitor(ctx, settings);
+        if (await fullTimeShieldMonitor(ctx, settings)) {
+          await ctx.sleep(2000);
+          continue;
+        }
         await ctx.sleep(15000);
         continue;
       }
@@ -2305,7 +2344,10 @@ export const glassMinerRoutine: Routine = async function* (ctx: RoutineContext) 
       miningCycle++;
       
       // Full-time shield monitoring during mining
-      await fullTimeShieldMonitor(ctx, settings);
+      if (await fullTimeShieldMonitor(ctx, settings)) {
+        ctx.log("combat", "Hull critical during mining — ending session to return home / flee");
+        break;
+      }
 
       // Check for threats
       const threatHandled = await checkAndHandleNearbyThreats(ctx, settings);

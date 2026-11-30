@@ -33468,14 +33468,6 @@ async function fetchPersonalFacilityTypes(username) {
 
       <div class="setting-row">
         <div>
-          <div class="setting-label">Repair Threshold %</div>
-          <div class="setting-hint">Return for repairs when hull drops below this percentage.</div>
-        </div>
-        <input type="number" id="set-glass_miner-repairThreshold" value="${repairThreshold}" min="5" max="100">
-      </div>
-
-      <div class="setting-row">
-        <div>
           <div class="setting-label">Home System</div>
           <div class="setting-hint">System to return to for depositing and resupply.</div>
         </div>
@@ -33652,7 +33644,7 @@ async function fetchPersonalFacilityTypes(username) {
       <div class="setting-row">
         <div>
           <div class="setting-label">Flee System Threshold %</div>
-          <div class="setting-hint">Flee the entire system when hull drops below this percentage.</div>
+          <div class="setting-hint">Leave the system and return home for repairs when hull drops below this percentage (applies to hazard/radiation damage too, not just combat).</div>
         </div>
         <input type="number" id="set-glass_miner-fleeSystemThresholdPct" value="${fleeSystemThresholdPct}" min="5" max="90">
       </div>
@@ -34019,7 +34011,6 @@ async function fetchPersonalFacilityTypes(username) {
             depositFallback: document.getElementById("set-glass_miner-depositFallback").value,
             cargoThreshold: parseInt(document.getElementById("set-glass_miner-cargoThreshold").value) || 80,
             refuelThreshold: parseInt(document.getElementById("set-glass_miner-refuelThreshold").value) || 50,
-            repairThreshold: parseInt(document.getElementById("set-glass_miner-repairThreshold").value) || 40,
             homeSystem: document.getElementById("set-glass_miner-homeSystem").value,
             systemOre: document.getElementById("set-glass_miner-systemOre")?.value || "",
             systemGas: document.getElementById("set-glass_miner-systemGas")?.value || "",

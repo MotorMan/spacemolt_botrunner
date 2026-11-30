@@ -759,11 +759,17 @@ docked = false;
           if (shouldLogGateClosed()) {
             const serverDelayMs = parseServerDelayMs(message);
             const serverNote = serverDelayMs !== null
-              ? ` (server said retry in ${Math.round(serverDelayMs / 1000)}s)`
+              ? ` — server asked for ${Math.round(serverDelayMs / 1000)}s`
               : "";
+            // IMPORTANT: this is the single, unmistakable temp-ban notice for the
+            // WHOLE runner. doSend is the one chokepoint every command (exec /
+            // libExec / sendAll / sendCommand) funnels through, so this fires for
+            // every routine. It is logged at the moment the gate closes (t=0), not
+            // deferred to when the command finally throws — so we never end up
+            // blaming the game devs for a block that was our own command rate.
             this.log(
-              "warn",
-              `⏳ Rate limit hit — pausing ALL commands for ${Math.round(penalty / 1000)}s${serverNote} to let the IP block lapse`,
+              "error",
+              `🚫 TEMPORARY IP BAN: the server has blocked this IP for ~${Math.round(penalty / 1000)}s${serverNote}. ALL commands from ALL bots/routines are now parked until the block clears (first triggered by ${tool}/${action}). This is OUR command rate — not a game bug.`,
             );
           }
           if (++rateLimitHits > 2) throw err;

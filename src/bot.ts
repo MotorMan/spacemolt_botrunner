@@ -347,6 +347,17 @@ docked = false;
    */
   private _readGate = new ReadGate();
 
+  /** Proactive per-bot send pacing. The server blocks an IP for "excessive rate
+   *  limit violations" at roughly >5 commands/second. A single routine can fire
+   *  a burst far above that — e.g. the glass miner's shield-recharge cycle issues
+   *  ~8 commands back-to-back (refreshShip + topUpShields' refreshShip/refreshCargo/
+   *  use_item/refreshShip + get_nearby + refreshCargo + mine) with no throttle,
+   *  only a 2s sleep AFTER the burst. This reserves the next send slot so every
+   *  command is spaced at least MIN_COMMAND_INTERVAL_MS apart; concurrent callers
+   *  (Promise.all batches) each reserve their own slot, so fan-out is paced too. */
+  private _nextSendAt = 0;
+  private static readonly MIN_COMMAND_INTERVAL_MS = 250;
+
   /** Whether the bot is currently towing a wreck. */
   towingWreck = false;
 
@@ -683,6 +694,18 @@ docked = false;
     // error so the routine can end cleanly.
     let rateLimitHits = 0;
     let readRepeatHits = 0;
+
+    // Proactive per-bot pacing (see _nextSendAt): reserve the next send slot so a
+    // burst of commands from one routine can never exceed the server's ~5/sec/IP
+    // limit. Concurrent callers each reserve a distinct slot, so Promise.all
+    // fan-out is serialized to the same cadence instead of firing all at once.
+    {
+      const earliest = this._nextSendAt;
+      const waitMs = earliest - Date.now();
+      if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+      this._nextSendAt = Math.max(Date.now(), earliest) + Bot.MIN_COMMAND_INTERVAL_MS;
+    }
+
     for (;;) {
       // Global IP-block gate (see ratelimitgate.ts): the server blocks the
       // whole IP, so when any bot trips a block EVERY outbound command from

@@ -2971,6 +2971,14 @@ async function ensureFueledCore(
         ctx.log("system", "Cargo fuel cells exhausted — refuel from cargo done");
         break;
       }
+      // The server applies one action per tick; firing `refuel` back-to-back
+      // makes every call after the first fail with "action is already pending",
+      // so only ONE military_fuel_cell was ever consumed and the ship stayed
+      // under-fuelled. Wait a beat and retry instead of giving up.
+      if (msg.includes("pending") || msg.includes("busy") || msg.includes("try again")) {
+        await ctx.sleep(2000);
+        continue;
+      }
       ctx.log("error", `Cargo refuel error: ${resp.error.message}`);
       break;
     }
@@ -2982,6 +2990,8 @@ async function ensureFueledCore(
       ctx.log("system", `Refueled from cargo fuel cells — fuel now ${fuelPct}%`);
       return true;
     }
+    // Give the server a tick to clear the action before the next cell.
+    await ctx.sleep(1000);
   }
 
   if (fuelPct >= thresholdPct) {
@@ -3882,14 +3892,24 @@ export async function navigateToSystem(
     // Hull check — repair immediately if <= 40%
     const hullPct = bot.maxHull > 0 ? Math.round((bot.hull / bot.maxHull) * 100) : 100;
     if (hullPct <= 40) {
-      ctx.log("system", `Hull critical (${hullPct}%) — finding station for repair`);
-      const docked = await ensureDocked(ctx);
-      if (docked) {
-        await repairShip(ctx);
-        await ensureUndocked(ctx);
-      } else if (hullPct === 0) {
-        ctx.log("error", "Hull at 0% and no station found — cannot continue safely");
-        return false;
+      ctx.log("system", `Hull critical (${hullPct}%) — repairing before continuing`);
+      // Prefer free cargo repair kits (advanced_repair_kit / repair_kit) while
+      // undocked. Docking to use the credits-based `repair` command deadlocks
+      // when the wallet is empty (0 credits): dock → repair fails → undock →
+      // jump fails → repeat forever. A hold full of repair kits must be used.
+      let repaired = false;
+      if (!bot.docked) {
+        repaired = await useRepairKits(ctx);
+      }
+      if (!repaired) {
+        const docked = await ensureDocked(ctx);
+        if (docked) {
+          await repairShip(ctx);
+          await ensureUndocked(ctx);
+        } else if (hullPct === 0) {
+          ctx.log("error", "Hull at 0% and no station found — cannot continue safely");
+          return false;
+        }
       }
     }
 

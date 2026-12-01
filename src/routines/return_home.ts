@@ -12,7 +12,9 @@ import {
   checkAndFleeFromBattle,
   repairShip,
   waitForTransitCompletion,
+  relearnLocation,
 } from "./common.js";
+import { fleetStatus, isFleetLeader } from "./fleet.js";
 
 async function hasCloakingModule(ctx: RoutineContext, cachedModules?: unknown[]): Promise<boolean> {
   const { bot } = ctx;
@@ -158,6 +160,26 @@ export const returnHomeRoutine: Routine = async function* (ctx: RoutineContext) 
   const { bot } = ctx;
 
   const routineParams = (bot as unknown as Record<string, unknown>).routineParams as Record<string, unknown> | undefined;
+
+  // ── Fleet membership guard ───────────────────────────────────────────────
+  // A non-leader member of a multi-bot fleet cannot move the ship — only the
+  // leader's jump/travel commands move the fleet. Attempting to navigate from a
+  // follower just fails (and can spam). Being in a fleet by yourself is fine
+  // (you are the leader); we only stop when we're a follower in a fleet that
+  // has other members.
+  try {
+    const status = await fleetStatus(ctx);
+    if (status?.in_fleet && !isFleetLeader(status, bot.username)) {
+      const leader = status.leader || "another member";
+      const memberCount = Array.isArray(status.members) ? status.members.length : 0;
+      ctx.log("system", `⛔ Return Home stopped — ${bot.username} is a follower in fleet "${status.fleet_id || "?"}" (${memberCount} member${memberCount !== 1 ? "s" : ""}) led by ${leader}. Only the fleet leader can move the ship, so this bot cannot return home on its own.`);
+      return; // Cancel routine
+    }
+  } catch (err: unknown) {
+    // Fleet status is best-effort — if it can't be read, don't block the routine.
+    const msg = err instanceof Error ? err.message : String(err);
+    ctx.log("debug", `Fleet status check failed (${msg}) — proceeding with return home`);
+  }
 
   // Wait for any pending action from previous routine to clear
   // This is especially important for emergency return home scenarios
@@ -380,7 +402,13 @@ export const returnHomeRoutine: Routine = async function* (ctx: RoutineContext) 
 
   // Navigate to home system with retry logic for API timeouts
   yield "navigate";
-  await bot.refreshStatus();
+  // Re-learn where we actually are before routing. After an EWS warp the cached
+  // `bot.system` can be stale (library-backed bots only update it from push
+  // events / a throttled get_status), which made find_route return routes that
+  // do not start from the real system and the loop spammed "no route from
+  // <old system>" thousands of times. get_status + get_poi + get_system give
+  // the authoritative current system so we route from there.
+  await relearnLocation(ctx);
   if (bot.system !== homeSystem) {
     ctx.log("travel", `Navigating to ${homeSystem}...`);
 
@@ -390,7 +418,11 @@ export const returnHomeRoutine: Routine = async function* (ctx: RoutineContext) 
       return; // Cancel routine
     }
 
-    const MAX_NAV_ATTEMPTS = 9999;
+    // Bounded attempts with backoff. The old 9999-attempt tight loop could
+    // hammer find_route thousands of times per minute when routing from a
+    // stale system; a small cap + growing delay keeps the server safe while
+    // still allowing plenty of retries for transient timeouts.
+    const MAX_NAV_ATTEMPTS = 60;
     let navAttempts = 0;
     // Final battle check before navigation
     if (await checkAndFleeFromBattle(ctx, "return_home")) {
@@ -402,6 +434,14 @@ export const returnHomeRoutine: Routine = async function* (ctx: RoutineContext) 
 
     while (navAttempts < MAX_NAV_ATTEMPTS && bot.state === "running") {
       navAttempts++;
+      // Re-learn position every attempt so an EWS warp / relocation mid-loop is
+      // picked up immediately instead of routing from the old system.
+      await relearnLocation(ctx);
+      if (bot.system === homeSystem) {
+        ctx.log("travel", `Position re-learned: already in ${homeSystem}`);
+        arrived = true;
+        break;
+      }
       try {
         arrived = await navigateToSystem(ctx, homeSystem, {
           fuelThresholdPct: refuelThreshold,
@@ -436,18 +476,18 @@ export const returnHomeRoutine: Routine = async function* (ctx: RoutineContext) 
           ctx.log("error", `Failed to reach ${homeSystem} — routine cancelled`);
           return;
         }
+      }
 
-// Timeout error - wait and retry
-         if (navAttempts < MAX_NAV_ATTEMPTS) {
-           const waitTime = 10000 * navAttempts; // 10s, 20s, 30s
-           ctx.log("travel", `API timeout detected - waiting ${waitTime/1000}s before retry...`);
-           await ctx.sleep(waitTime);
-           await bot.refreshLocation();
-         }
-       }
-     }
+      if (!arrived && navAttempts < MAX_NAV_ATTEMPTS) {
+        // Backoff (2s, 4s, 6s ... capped at 30s) so a persistent failure can
+        // never turn into a tight spam loop against the server.
+        const waitTime = Math.min(30000, 2000 * navAttempts);
+        ctx.log("travel", `Waiting ${waitTime / 1000}s before retry...`);
+        await ctx.sleep(waitTime);
+      }
+    }
 
-     if (!arrived) {
+    if (!arrived) {
       ctx.log("error", `Failed to reach ${homeSystem} after ${MAX_NAV_ATTEMPTS} attempts — routine cancelled`);
       return; // Cancel routine
     }

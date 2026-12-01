@@ -540,6 +540,27 @@ export async function getSystemInfo(ctx: RoutineContext): Promise<SystemInfo> {
   return { pois: [], connections: [], systemId: bot.system };
 }
 
+/**
+ * Re-learn the bot's authoritative current location from the server.
+ *
+ * Library-backed bots keep `bot.system`/`bot.poi` updated only from push
+ * events and a throttled `get_status` cache, so after an Emergency Warp
+ * Stabilizer fires (or any server-side relocation happens) the cached system
+ * can stay stale for several seconds. Routing from that stale system makes
+ * `find_route` return a route that does not start from the real location, and
+ * the caller retries forever ("no route from <old system>" spam).
+ *
+ * This forces a fresh `get_status`, `get_poi` and `get_system` so the caller
+ * routes from where the ship actually is. Best-effort: a failed refresh must
+ * never throw into the navigation loop.
+ */
+export async function relearnLocation(ctx: RoutineContext): Promise<void> {
+  const { bot } = ctx;
+  try { await bot.refreshStatus(true); } catch { /* best-effort */ }
+  try { await bot.refreshPOI(); } catch { /* best-effort */ }
+  try { await getSystemInfo(ctx); } catch { /* best-effort */ }
+}
+
 // ── Ore parsing ──────────────────────────────────────────────
 
 /** Extract ore id and name from a mine response result. */
@@ -3749,6 +3770,12 @@ export async function navigateToSystem(
       const reconnected = await waitForReconnect(ctx);
       if (!reconnected) return false;
     }
+    // Re-learn authoritative position each iteration. Library-backed bots can
+    // hold a stale `bot.system` after an EWS warp / server relocation; routing
+    // from it makes find_route return a route that does not start here, which
+    // the caller then retries forever. get_poi is a single authoritative call
+    // that refreshes system/poi/transit, so we always route from where we are.
+    try { await bot.refreshPOI(); } catch { /* best-effort */ }
     // Check position directly (position-changed notices are the source of truth).
     if (normalizeSystemName(bot.system) === normalizeSystemName(targetSystemId)) {
       ctx.log("travel", `Already at ${targetSystemId} (normalized: "${normalizeSystemName(bot.system)}" === "${normalizeSystemName(targetSystemId)}")`);

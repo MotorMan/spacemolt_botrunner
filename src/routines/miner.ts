@@ -2353,11 +2353,22 @@ async function dumpCargo(ctx: RoutineContext, settings: Awaited<ReturnType<typeo
         await bot.commands.spacemolt_storage.deposit({ item_id: item.itemId, quantity: item.quantity, target: "faction" });
       } catch (err) {
         ctx.log("warn", `Faction deposit failed for ${item.name}: ${err instanceof Error ? err.message : String(err)} — falling back to personal storage`);
-        await bot.commands.spacemolt_storage.deposit({ item_id: item.itemId, quantity: item.quantity });
-        hadFallback = true;
+        try {
+          await bot.commands.spacemolt_storage.deposit({ item_id: item.itemId, quantity: item.quantity });
+          hadFallback = true;
+        } catch (fallbackErr) {
+          // The bot is not actually docked (e.g. a stop landed mid-dock). Do not
+          // throw — a deposit failure during shutdown must never flip the bot to
+          // a red error state. The cargo stays aboard and is retried next cycle.
+          ctx.log("warn", `Personal storage fallback also failed for ${item.name}: ${fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr)} — keeping cargo aboard`);
+        }
       }
     } else {
-      await bot.commands.spacemolt_storage.deposit({ item_id: item.itemId, quantity: item.quantity });
+      try {
+        await bot.commands.spacemolt_storage.deposit({ item_id: item.itemId, quantity: item.quantity });
+      } catch (err) {
+        ctx.log("warn", `Deposit failed for ${item.name}: ${err instanceof Error ? err.message : String(err)} — keeping cargo aboard`);
+      }
     }
   }
   const names = cargoItems.map(i => `${i.quantity}x ${i.name}`).join(", ");
@@ -8715,6 +8726,10 @@ const allPois = miningType === "ice" ? pois.filter(p => isIceFieldPoi(p.type)) :
     }
 
     // ── Dock ──
+    // A stop may have landed while we were returning home / traveling to the
+    // station. Bail before attempting to dock and deposit: docking a bot that
+    // is no longer running only produces spurious `not_docked` errors.
+    if (bot.state !== "running") break;
     yield "dock";
 
     // Signal escorts that we're docking (they should stay on patrol)
@@ -8800,27 +8815,45 @@ const allPois = miningType === "ice" ? pois.filter(p => isIceFieldPoi(p.type)) :
             await bot.commands.spacemolt.sell({ id: itemId, quantity });
           } catch (err) {
             ctx.log("warn", `Market sell failed for ${displayName} — falling back to personal storage`);
-            await bot.commands.spacemolt_storage.deposit({ item_id: itemId, quantity });
-            hadFallback = true;
+            try {
+              await bot.commands.spacemolt_storage.deposit({ item_id: itemId, quantity });
+              hadFallback = true;
+            } catch (fallbackErr) {
+              ctx.log("warn", `Personal storage fallback also failed for ${displayName}: ${fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr)} — keeping cargo aboard`);
+            }
           }
         } else if (settings.depositMode === "faction") {
           try {
             await bot.commands.spacemolt_storage.deposit({ item_id: itemId, quantity, target: "faction" });
           } catch (err) {
             ctx.log("warn", `Faction deposit failed for ${displayName}: ${err instanceof Error ? err.message : String(err)} — falling back to personal storage`);
-            await bot.commands.spacemolt_storage.deposit({ item_id: itemId, quantity });
-            hadFallback = true;
+            try {
+              await bot.commands.spacemolt_storage.deposit({ item_id: itemId, quantity });
+              hadFallback = true;
+            } catch (fallbackErr) {
+              // Not actually docked (e.g. a stop landed mid-dock) — never throw a
+              // deposit failure during shutdown; keep the cargo and retry next cycle.
+              ctx.log("warn", `Personal storage fallback also failed for ${displayName}: ${fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr)} — keeping cargo aboard`);
+            }
           }
         } else if (settings.depositBot) {
           try {
             await bot.commands.spacemolt_storage.withdraw({ item_id: itemId, quantity, target: settings.depositBot });
           } catch (err) {
             ctx.log("warn", `Gift to ${settings.depositBot} failed for ${displayName}: ${err instanceof Error ? err.message : String(err)} — falling back to personal storage`);
-            await bot.commands.spacemolt_storage.deposit({ item_id: itemId, quantity });
-            hadFallback = true;
+            try {
+              await bot.commands.spacemolt_storage.deposit({ item_id: itemId, quantity });
+              hadFallback = true;
+            } catch (fallbackErr) {
+              ctx.log("warn", `Personal storage fallback also failed for ${displayName}: ${fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr)} — keeping cargo aboard`);
+            }
           }
         } else {
-          await bot.commands.spacemolt_storage.deposit({ item_id: itemId, quantity });
+          try {
+            await bot.commands.spacemolt_storage.deposit({ item_id: itemId, quantity });
+          } catch (err) {
+            ctx.log("warn", `Deposit failed for ${displayName}: ${err instanceof Error ? err.message : String(err)} — keeping cargo aboard`);
+          }
         }
         unloadedItems.push(`${quantity}x ${displayName}`);
         yield "unloading";

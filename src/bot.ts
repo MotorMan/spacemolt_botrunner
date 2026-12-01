@@ -3168,6 +3168,17 @@ this.shield = (ship.shield as number) ?? (ship.shields as number) ?? this.shield
         }
         if (err instanceof Error && err.name === "AbortError") {
           this.log("system", "Routine stopped by abort signal");
+        } else if ((this._state as BotState) === "stopping") {
+          // A user-requested stop (or emergency stop) landed while this action
+          // was in flight. The routine then unwinds through cleanup paths
+          // (dock / deposit / refuel) that can throw server errors such as
+          // `not_docked` because the bot never actually completed docking. The
+          // user asked us to STOP, so those errors are moot: end cleanly as
+          // idle instead of flipping to a red error state. A red error state
+          // strands the bot out of "Start All Idle" (which only starts idle
+          // bots) and demands manual per-bot intervention.
+          const msg = err instanceof Error ? err.message : String(err);
+          this.log("system", `Routine stopped after stop request — ignoring cleanup error: ${msg}`);
         } else {
           const msg = err instanceof Error ? err.message : String(err);
           this._error = msg;

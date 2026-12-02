@@ -30,6 +30,7 @@ import {
   type FacilityTransferLoadout,
 } from "./fuelTransferTracking.js";
 import { getFactionStorageCacheByStationOnly } from "../factionStorageCache.js";
+import { travelToFrontierViaWormhole } from "./frontierTravel.js";
 import {
   cleanupStaleLocks as cleanupFtStaleLocks,
   cleanupStaleInTransit as cleanupFtStaleInTransit,
@@ -171,6 +172,8 @@ interface FuelTransportSettings {
   refuelThreshold: number;
   repairThreshold: number;
   autoCloak: boolean;
+  /** Use known frontier wormholes to reach/supply frontier-system stations. */
+  useFrontierWormholes?: boolean;
   homeSystem?: string;
   homeStation?: string;
 }
@@ -249,6 +252,7 @@ function getFuelTransportSettings(username?: string): FuelTransportSettings {
     refuelThreshold: (t.refuelThreshold as number) || 35,
     repairThreshold: (t.repairThreshold as number) || 40,
     autoCloak: (t.autoCloak as boolean) ?? false,
+    useFrontierWormholes: (t.useFrontierWormholes as boolean) ?? false,
     homeSystem: (botOverrides.homeSystem as string) || (general.factionStorageSystem as string) || "",
     homeStation: (botOverrides.homeStation as string) || (general.factionStorageStation as string) || "",
   };
@@ -636,6 +640,33 @@ async function depositCargoAtHome(
   await bot.refreshCargo();
 }
 
+interface SafetyOpts {
+  fuelThresholdPct: number;
+  hullThresholdPct: number;
+  autoCloak?: boolean;
+  useFrontierWormholes?: boolean;
+  [key: string]: unknown;
+}
+
+/**
+ * Navigate to `target`, transparently using frontier wormholes when the caller
+ * opted in and either endpoint is a Frontier system. Falls back to plain
+ * jump-gate navigation otherwise.
+ */
+async function navigateToTarget(
+  ctx: RoutineContext,
+  target: string,
+  safetyOpts: SafetyOpts
+): Promise<boolean> {
+  const { bot } = ctx;
+  const inFrontier = mapStore.isFrontierSystem(bot.system);
+  const targetFrontier = mapStore.isFrontierSystem(target);
+  if (safetyOpts.useFrontierWormholes && (inFrontier || targetFrontier)) {
+    return travelToFrontierViaWormhole(ctx, target, safetyOpts);
+  }
+  return navigateToSystem(ctx, target, safetyOpts);
+}
+
 export const fuelTransportRoutine: Routine = async function* (ctx: RoutineContext) {
   const { bot } = ctx;
 
@@ -671,6 +702,7 @@ export const fuelTransportRoutine: Routine = async function* (ctx: RoutineContex
       fuelThresholdPct: settings.refuelThreshold,
       hullThresholdPct: settings.repairThreshold,
       autoCloak: settings.autoCloak,
+      useFrontierWormholes: settings.useFrontierWormholes,
     };
 
     const homeStationRaw = settings.homeStation || "";
@@ -766,7 +798,7 @@ export const fuelTransportRoutine: Routine = async function* (ctx: RoutineContex
           if (bot.state !== "running") { ctx.log("system", "Stopping"); return; }
           const fueled = await ensureFueled(ctx, safetyOpts.fuelThresholdPct);
           if (!fueled) { await ctx.sleep(30000); continue; }
-          const arrived = await navigateToSystem(ctx, homeSystem, safetyOpts);
+          const arrived = await navigateToTarget(ctx, homeSystem, safetyOpts);
           if (!arrived || bot.state !== "running") {
             if (bot.state !== "running") { ctx.log("system", "Stopping"); return; }
             await ctx.sleep(30000); continue;
@@ -973,7 +1005,7 @@ async function deliverBatchToStation(
   destSystem: string,
   homeSystem: string,
   homeStation: string,
-  safetyOpts: { fuelThresholdPct: number; hullThresholdPct: number },
+  safetyOpts: SafetyOpts,
   stationConfig: FuelTransportStationConfig
 ): Promise<Array<{ deposited: boolean; itemId: string; qty: number }>> {
   const results: Array<{ deposited: boolean; itemId: string; qty: number }> = [];
@@ -986,7 +1018,7 @@ async function deliverBatchToStation(
       if (bot.state !== "running") return results;
       const fueled = await ensureFueled(ctx, safetyOpts.fuelThresholdPct);
       if (!fueled) { await ctx.sleep(30000); return results; }
-      const arrived = await navigateToSystem(ctx, homeSystem, safetyOpts);
+      const arrived = await navigateToTarget(ctx, homeSystem, safetyOpts);
       if (!arrived || bot.state !== "running") {
         if (bot.state !== "running") return results;
         await ctx.sleep(30000); return results;
@@ -1218,7 +1250,7 @@ async function deliverBatchToStation(
 
   ctx.log("fuel", `Heading to ${destSystem} with ${actualLoad.length} item types...`);
   if (bot.system !== destSystem) {
-    const arrived = await navigateToSystem(ctx, destSystem, safetyOpts);
+    const arrived = await navigateToTarget(ctx, destSystem, safetyOpts);
     if (!arrived || bot.state !== "running") {
       ctx.log("error", `Failed to reach ${destSystem} — returning items to co-op tracking`);
       for (const plan of actualLoad) {

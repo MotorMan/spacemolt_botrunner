@@ -38666,6 +38666,7 @@ ignoreBlacklist: document.getElementById(
         const useLoadouts = ft.useLoadouts ?? false;
         const selectedLoadout = ft.selectedLoadout ?? "";
         const autoCloak = ft.autoCloak ?? false;
+        const useFrontierWormholes = ft.useFrontierWormholes ?? false;
         const ftHomeSystem = ft.homeSystem || "";
         const ftHomeStation = ft.homeStation || "";
 
@@ -38988,6 +38989,14 @@ ignoreBlacklist: document.getElementById(
         <input type="checkbox" id="set-ft-autoCloak" ${autoCloak ? "checked" : ""}>
       </div>
 
+      <div class="setting-row">
+        <div>
+          <div class="setting-label">Use Frontier Wormholes</div>
+          <div class="setting-hint">Allow bots to use known frontier wormholes to reach and supply stations in Frontier systems. The bot travels to the wormhole entrance POI and jumps through. Falls back to a Pathfinder crossing when no wormhole route is known.</div>
+        </div>
+        <input type="checkbox" id="set-ft-useFrontierWormholes" ${useFrontierWormholes ? "checked" : ""}>
+      </div>
+
       <div class="settings-save-bar">
         <button class="sm" onclick="loadFuelTransferLoadouts(); rerenderCurrentSettings()">Refresh</button>
         <button class="primary" onclick="saveFuelTransportSettings()">Save Settings</button>
@@ -39161,6 +39170,8 @@ ignoreBlacklist: document.getElementById(
               document.getElementById("set-ft-repairThreshold")?.value,
             ) || 40,
           autoCloak: document.getElementById("set-ft-autoCloak")?.checked || false,
+          useFrontierWormholes:
+            document.getElementById("set-ft-useFrontierWormholes")?.checked || false,
           homeSystem:
             (document.getElementById("set-ft-homeSystem")?.value || "").trim() ||
             "",

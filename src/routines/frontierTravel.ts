@@ -3,6 +3,7 @@ import { mapStore } from "../mapstore.js";
 import { navigateToSystem, ensureUndocked, ensureFueled } from "./common.js";
 import {
   planFrontierRoute,
+  buildFrontierTravelConfig,
   type FrontierTravelConfig,
   type FrontierRoutePlan,
 } from "./frontierPlanner.js";
@@ -22,6 +23,132 @@ export interface FrontierNavOpts {
   /** Systems that must not be transited (frontier already removed when unlocked). */
   blacklist?: string[];
   [key: string]: unknown;
+}
+
+/** One hop across a frontier wormhole: jump the entrance POI in `fromSystem` to reach `toSystem`. */
+export interface WormholeHop {
+  poiId: string;
+  fromSystem: string;
+  toSystem: string;
+}
+
+/**
+ * Find a directed chain of frontier wormholes from `from` to `to` using the
+ * wormhole records explorers persist in the map.
+ *
+ * Each stored record lives on the system the wormhole POI is in
+ * (`exit_system_id`) and points at the far side (`destination_system_id`); the
+ * POI to jump is `exit_poi_id`. Records are directed, so a two-way wormhole
+ * only yields a path in a given direction when a record exists for that side.
+ * Returns null when no chain is known.
+ */
+export function findWormholePath(from: string, to: string): WormholeHop[] | null {
+  const fromKey = (from || "").toLowerCase();
+  const toKey = (to || "").toLowerCase();
+  if (!fromKey || !toKey || fromKey === toKey) return null;
+
+  // Build adjacency: fromSystem -> list of hops.
+  const adjacency = new Map<string, WormholeHop[]>();
+  for (const wh of mapStore.getActiveWormholes()) {
+    const fromSys = (wh.exit_system_id || "").toLowerCase();
+    const toSys = (wh.destination_system_id || "").toLowerCase();
+    const poiId = wh.exit_poi_id;
+    if (!fromSys || !toSys || !poiId) continue;
+    if (fromSys === toSys) continue;
+    const list = adjacency.get(fromSys) || [];
+    list.push({ poiId, fromSystem: wh.exit_system_id, toSystem: wh.destination_system_id });
+    adjacency.set(fromSys, list);
+  }
+
+  const visited = new Set<string>([fromKey]);
+  const queue: Array<{ system: string; path: WormholeHop[] }> = [{ system: fromKey, path: [] }];
+  while (queue.length > 0) {
+    const { system, path } = queue.shift()!;
+    for (const hop of adjacency.get(system) || []) {
+      const nextKey = hop.toSystem.toLowerCase();
+      if (visited.has(nextKey)) continue;
+      const nextPath = [...path, hop];
+      if (nextKey === toKey) return nextPath;
+      visited.add(nextKey);
+      queue.push({ system: nextKey, path: nextPath });
+    }
+  }
+  return null;
+}
+
+/**
+ * Traverse a chain of frontier wormholes (travel to each `wh_` POI, then jump it).
+ * Returns true when the ship ends up in `target`.
+ */
+async function hopWormholePath(
+  ctx: RoutineContext,
+  path: WormholeHop[],
+  opts: FrontierNavOpts,
+): Promise<boolean> {
+  const { bot } = ctx;
+  for (const hop of path) {
+    if (bot.state !== "running") return false;
+    await bot.refreshLocation();
+    if ((bot.system || "").toLowerCase() === hop.toSystem.toLowerCase()) continue;
+
+    const fueled = await ensureFueled(ctx, opts.fuelThresholdPct, { skipBlacklist: opts.skipBlacklist });
+    if (!fueled) {
+      ctx.log("error", `[frontier] Cannot secure fuel for wormhole jump to ${hop.toSystem}`);
+      return false;
+    }
+
+    await ensureUndocked(ctx);
+    ctx.log("travel", `[frontier] Wormhole ${hop.fromSystem} -> ${hop.toSystem} via ${hop.poiId}`);
+    const travelResp = await bot.exec("travel", { target_poi: hop.poiId });
+    if (travelResp.error && !travelResp.error.message.toLowerCase().includes("already")) {
+      ctx.log("error", `[frontier] Failed to reach wormhole ${hop.poiId}: ${travelResp.error.message}`);
+      return false;
+    }
+    const jumpResp = await bot.exec("jump", { target_poi: hop.poiId });
+    if (jumpResp.error) {
+      ctx.log("error", `[frontier] Wormhole jump ${hop.poiId} failed: ${jumpResp.error.message}`);
+      return false;
+    }
+    await bot.refreshLocation();
+    if ((bot.system || "").toLowerCase() !== hop.toSystem.toLowerCase()) {
+      ctx.log(
+        "error",
+        `[frontier] Wormhole jump landed in ${bot.system || "unknown"}, expected ${hop.toSystem}`,
+      );
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Navigate to `target`, preferring a frontier wormhole chain when one is known
+ * and falling back to {@link travelToSystemSmart} (Pathfinder crossing / normal
+ * navigation) otherwise. Use this when the caller has opted into frontier
+ * wormhole travel.
+ */
+export async function travelToFrontierViaWormhole(
+  ctx: RoutineContext,
+  target: string,
+  opts: FrontierNavOpts,
+): Promise<boolean> {
+  const { bot } = ctx;
+  if (!target) return false;
+
+  await bot.refreshLocation();
+  if ((bot.system || "").toLowerCase() === target.toLowerCase()) return true;
+
+  const path = findWormholePath(bot.system || "", target);
+  if (path && path.length > 0) {
+    ctx.log("travel", `[frontier] Using frontier wormhole chain to ${target} (${path.length} hop(s))`);
+    if (await hopWormholePath(ctx, path, opts)) return true;
+    ctx.log("warn", "[frontier] Wormhole chain failed — falling back to smart frontier travel");
+    await bot.refreshLocation();
+    if ((bot.system || "").toLowerCase() === target.toLowerCase()) return true;
+  }
+
+  const cfg = buildFrontierTravelConfig(undefined, bot.hasPathfinderDrive);
+  return travelToSystemSmart(ctx, target, opts, cfg);
 }
 
 /** Jump along a pre-computed list of systems (skipping the first, assumed current). */

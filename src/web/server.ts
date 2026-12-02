@@ -464,7 +464,12 @@ export function getEffectiveSystemBlacklist(bot: { routineName: string | null; u
   const combatExempt = TEMP_BLACKLIST_EXEMPT_ROUTINES.has(routine);
   const tempBlacklist = combatExempt ? [] : getTempBlacklist();
   const combatFleetBlacklist = combatExempt ? [] : getCombatFleetBlacklist();
-  if (routine === "explorer" || routine === "pathfinder") {
+  // Explorer/pathfinder roam the frontier by design. return_home/goto are
+  // manually-initiated "go exactly where I say" routines — the user may name a
+  // frontier home/destination that is only reachable via a wormhole, so the
+  // frontier blanket blacklist must not block them. All of these still honor the
+  // explicit/temp/combat bans above.
+  if (routine === "explorer" || routine === "pathfinder" || routine === "return_home" || routine === "goto") {
     return [...systemBlacklist, ...tempBlacklist, ...combatFleetBlacklist];
   }
 

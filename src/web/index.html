@@ -38667,6 +38667,9 @@ ignoreBlacklist: document.getElementById(
         const selectedLoadout = ft.selectedLoadout ?? "";
         const autoCloak = ft.autoCloak ?? false;
         const useFrontierWormholes = ft.useFrontierWormholes ?? false;
+        const pfJumpThreshold = ft.pathfinderFrontierJumpThreshold ?? 15;
+        const pfMaxJumps = ft.pathfinderFrontierMaxJumps ?? 10;
+        const pfJumpTimeLimitMin = ft.pathfinderJumpTimeLimitMin ?? 15;
         const ftHomeSystem = ft.homeSystem || "";
         const ftHomeStation = ft.homeStation || "";
 
@@ -38997,6 +39000,30 @@ ignoreBlacklist: document.getElementById(
         <input type="checkbox" id="set-ft-useFrontierWormholes" ${useFrontierWormholes ? "checked" : ""}>
       </div>
 
+      <div class="setting-row">
+        <div>
+          <div class="setting-label">Frontier Wormhole Jump Threshold</div>
+          <div class="setting-hint">If a frontier wormhole route is at most this many jumps, it is preferred over a Pathfinder crossing. Higher = prefer wormholes more. Default 15.</div>
+        </div>
+        <input type="number" id="set-ft-pfJumpThreshold" min="1" max="100" value="${pfJumpThreshold}">
+      </div>
+
+      <div class="setting-row">
+        <div>
+          <div class="setting-label">Pathfinder Frontier Max Jumps</div>
+          <div class="setting-hint">Max total jumps for a Pathfinder frontier trip (main jumps + 1 pathfinder jump + frontier jumps). Targets beyond this are skipped. Default 10.</div>
+        </div>
+        <input type="number" id="set-ft-pfMaxJumps" min="1" max="100" value="${pfMaxJumps}">
+      </div>
+
+      <div class="setting-row">
+        <div>
+          <div class="setting-label">Pathfinder Jump Time Limit (min)</div>
+          <div class="setting-hint">Reject a Pathfinder jump whose flight would take longer than this many minutes (most are 5-10). Default 15.</div>
+        </div>
+        <input type="number" id="set-ft-pfJumpTimeLimitMin" min="1" max="120" value="${pfJumpTimeLimitMin}">
+      </div>
+
       <div class="settings-save-bar">
         <button class="sm" onclick="loadFuelTransferLoadouts(); rerenderCurrentSettings()">Refresh</button>
         <button class="primary" onclick="saveFuelTransportSettings()">Save Settings</button>
@@ -39172,6 +39199,12 @@ ignoreBlacklist: document.getElementById(
           autoCloak: document.getElementById("set-ft-autoCloak")?.checked || false,
           useFrontierWormholes:
             document.getElementById("set-ft-useFrontierWormholes")?.checked || false,
+          pathfinderFrontierJumpThreshold:
+            parseInt(document.getElementById("set-ft-pfJumpThreshold")?.value) || 15,
+          pathfinderFrontierMaxJumps:
+            parseInt(document.getElementById("set-ft-pfMaxJumps")?.value) || 10,
+          pathfinderJumpTimeLimitMin:
+            parseInt(document.getElementById("set-ft-pfJumpTimeLimitMin")?.value) || 15,
           homeSystem:
             (document.getElementById("set-ft-homeSystem")?.value || "").trim() ||
             "",

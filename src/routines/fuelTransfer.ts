@@ -30,7 +30,7 @@ import {
   type FacilityTransferLoadout,
 } from "./fuelTransferTracking.js";
 import { getFactionStorageCacheByStationOnly } from "../factionStorageCache.js";
-import { travelToFrontierViaWormhole } from "./frontierTravel.js";
+import { travelToFrontierSmart, buildFrontierTravelConfig } from "./frontierTravel.js";
 import {
   cleanupStaleLocks as cleanupFtStaleLocks,
   cleanupStaleInTransit as cleanupFtStaleInTransit,
@@ -174,6 +174,12 @@ interface FuelTransportSettings {
   autoCloak: boolean;
   /** Use known frontier wormholes to reach/supply frontier-system stations. */
   useFrontierWormholes?: boolean;
+  /** If a frontier wormhole route is at most this many jumps, prefer it over a Pathfinder crossing. */
+  pathfinderFrontierJumpThreshold?: number;
+  /** Max jumps for a Pathfinder frontier trip (main + 1 pathfinder + frontier). */
+  pathfinderFrontierMaxJumps?: number;
+  /** Reject a Pathfinder jump whose flight would take longer than this many minutes. */
+  pathfinderJumpTimeLimitMin?: number;
   homeSystem?: string;
   homeStation?: string;
 }
@@ -253,6 +259,9 @@ function getFuelTransportSettings(username?: string): FuelTransportSettings {
     repairThreshold: (t.repairThreshold as number) || 40,
     autoCloak: (t.autoCloak as boolean) ?? false,
     useFrontierWormholes: (t.useFrontierWormholes as boolean) ?? false,
+    pathfinderFrontierJumpThreshold: (t.pathfinderFrontierJumpThreshold as number) ?? 15,
+    pathfinderFrontierMaxJumps: (t.pathfinderFrontierMaxJumps as number) ?? 10,
+    pathfinderJumpTimeLimitMin: (t.pathfinderJumpTimeLimitMin as number) ?? 15,
     homeSystem: (botOverrides.homeSystem as string) || (general.factionStorageSystem as string) || "",
     homeStation: (botOverrides.homeStation as string) || (general.factionStorageStation as string) || "",
   };
@@ -645,13 +654,17 @@ interface SafetyOpts {
   hullThresholdPct: number;
   autoCloak?: boolean;
   useFrontierWormholes?: boolean;
+  pathfinderFrontierJumpThreshold?: number;
+  pathfinderFrontierMaxJumps?: number;
+  pathfinderJumpTimeLimitMin?: number;
   [key: string]: unknown;
 }
 
 /**
- * Navigate to `target`, transparently using frontier wormholes when the caller
- * opted in and either endpoint is a Frontier system. Falls back to plain
- * jump-gate navigation otherwise.
+ * Navigate to `target`, transparently using frontier wormholes and/or a
+ * Pathfinder Drive crossing (whichever is faster) when the caller has opted in
+ * and either endpoint is a Frontier system. Falls back to plain jump-gate
+ * navigation otherwise.
  */
 async function navigateToTarget(
   ctx: RoutineContext,
@@ -662,7 +675,8 @@ async function navigateToTarget(
   const inFrontier = mapStore.isFrontierSystem(bot.system);
   const targetFrontier = mapStore.isFrontierSystem(target);
   if (safetyOpts.useFrontierWormholes && (inFrontier || targetFrontier)) {
-    return travelToFrontierViaWormhole(ctx, target, safetyOpts);
+    const cfg = buildFrontierTravelConfig(safetyOpts, bot.hasPathfinderDrive);
+    return travelToFrontierSmart(ctx, target, safetyOpts, cfg);
   }
   return navigateToSystem(ctx, target, safetyOpts);
 }
@@ -703,6 +717,9 @@ export const fuelTransportRoutine: Routine = async function* (ctx: RoutineContex
       hullThresholdPct: settings.repairThreshold,
       autoCloak: settings.autoCloak,
       useFrontierWormholes: settings.useFrontierWormholes,
+      pathfinderFrontierJumpThreshold: settings.pathfinderFrontierJumpThreshold,
+      pathfinderFrontierMaxJumps: settings.pathfinderFrontierMaxJumps,
+      pathfinderJumpTimeLimitMin: settings.pathfinderJumpTimeLimitMin,
     };
 
     const homeStationRaw = settings.homeStation || "";

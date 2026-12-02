@@ -3,7 +3,6 @@ import { mapStore } from "../mapstore.js";
 import { navigateToSystem, ensureUndocked, ensureFueled } from "./common.js";
 import {
   planFrontierRoute,
-  buildFrontierTravelConfig,
   type FrontierTravelConfig,
   type FrontierRoutePlan,
 } from "./frontierPlanner.js";
@@ -121,16 +120,42 @@ async function hopWormholePath(
   return true;
 }
 
+/** Rough seconds charged per frontier-wormhole hop when comparing route times. */
+const WORMHOLE_HOP_SECONDS = 120;
+
+/** Estimated travel time (seconds) for a {@link FrontierRoutePlan}. */
+function planSeconds(
+  plan: FrontierRoutePlan,
+  from: string,
+  to: string,
+  blacklist: string[],
+): number {
+  if (plan.kind === "pathfinder") {
+    return plan.mainJumps * 60 + plan.jumpSeconds + plan.frontierJumps * 60;
+  }
+  if (plan.kind === "wormhole") {
+    return Math.max(1, plan.route.length - 1) * 60;
+  }
+  if (plan.kind === "normal") {
+    const route = mapStore.findRoute(from, to, blacklist);
+    return route && route.length > 1 ? (route.length - 1) * 60 : 0;
+  }
+  return Number.POSITIVE_INFINITY;
+}
+
 /**
- * Navigate to `target`, preferring a frontier wormhole chain when one is known
- * and falling back to {@link travelToSystemSmart} (Pathfinder crossing / normal
- * navigation) otherwise. Use this when the caller has opted into frontier
- * wormhole travel.
+ * Navigate to `target` across the frontier gap, picking the lowest-time option
+ * between a known frontier-wormhole chain and the Pathfinder/gate route, with
+ * automatic fallback to the other when the chosen one fails (e.g. a wormhole
+ * that collapsed mid-trip). Same-side travel is delegated straight to
+ * {@link travelToSystemSmart}. Use this when the caller has opted into frontier
+ * travel.
  */
-export async function travelToFrontierViaWormhole(
+export async function travelToFrontierSmart(
   ctx: RoutineContext,
   target: string,
   opts: FrontierNavOpts,
+  cfg: FrontierTravelConfig,
 ): Promise<boolean> {
   const { bot } = ctx;
   if (!target) return false;
@@ -138,17 +163,52 @@ export async function travelToFrontierViaWormhole(
   await bot.refreshLocation();
   if ((bot.system || "").toLowerCase() === target.toLowerCase()) return true;
 
-  const path = findWormholePath(bot.system || "", target);
-  if (path && path.length > 0) {
-    ctx.log("travel", `[frontier] Using frontier wormhole chain to ${target} (${path.length} hop(s))`);
-    if (await hopWormholePath(ctx, path, opts)) return true;
-    ctx.log("warn", "[frontier] Wormhole chain failed — falling back to smart frontier travel");
-    await bot.refreshLocation();
-    if ((bot.system || "").toLowerCase() === target.toLowerCase()) return true;
+  const blacklist = Array.isArray(opts.blacklist) ? opts.blacklist : [];
+  const from = bot.system || "";
+
+  // Same side of the main/frontier gap — no crossing needed.
+  if (mapStore.isFrontierSystem(from) === mapStore.isFrontierSystem(target)) {
+    return travelToSystemSmart(ctx, target, opts, cfg);
   }
 
-  const cfg = buildFrontierTravelConfig(undefined, bot.hasPathfinderDrive);
-  return travelToSystemSmart(ctx, target, opts, cfg);
+  const wormholePath = findWormholePath(from, target);
+  const pfPlan = planFrontierRoute(from, target, blacklist, cfg);
+  const pfSeconds = planSeconds(pfPlan, from, target, blacklist);
+  const whSeconds =
+    wormholePath && wormholePath.length > 0
+      ? wormholePath.length * WORMHOLE_HOP_SECONDS
+      : Number.POSITIVE_INFINITY;
+
+  const preferWormhole =
+    !!wormholePath && wormholePath.length > 0 && whSeconds <= pfSeconds;
+
+  if (preferWormhole) {
+    ctx.log(
+      "travel",
+      `[frontier] Wormhole chain (~${whSeconds}s) beats pathfinder/gate (~${Number.isFinite(pfSeconds) ? pfSeconds + "s" : "n/a"}) — using wormhole`,
+    );
+    if (await hopWormholePath(ctx, wormholePath, opts)) return true;
+    ctx.log("warn", "[frontier] Wormhole chain failed (collapsed?) — falling back to pathfinder/gate route");
+    await bot.refreshLocation();
+    if ((bot.system || "").toLowerCase() === target.toLowerCase()) return true;
+    return travelToSystemSmart(ctx, target, opts, cfg);
+  }
+
+  ctx.log(
+    "travel",
+    `[frontier] Pathfinder/gate route (~${Number.isFinite(pfSeconds) ? pfSeconds + "s" : "n/a"}) beats wormhole (~${Number.isFinite(whSeconds) ? whSeconds + "s" : "n/a"})`,
+  );
+  if (await travelToSystemSmart(ctx, target, opts, cfg)) return true;
+
+  // Escape hatch: the wormhole may still be open even though the Pathfinder
+  // plan could not be flown (e.g. no drive, or the crossing exceeded limits).
+  if (wormholePath && wormholePath.length > 0) {
+    ctx.log("warn", "[frontier] Smart route failed — trying frontier wormhole chain as a fallback");
+    await bot.refreshLocation();
+    if ((bot.system || "").toLowerCase() === target.toLowerCase()) return true;
+    if (await hopWormholePath(ctx, wormholePath, opts)) return true;
+  }
+  return false;
 }
 
 /** Jump along a pre-computed list of systems (skipping the first, assumed current). */

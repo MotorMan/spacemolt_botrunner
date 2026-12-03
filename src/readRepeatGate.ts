@@ -122,6 +122,24 @@ export function isReadRepeatError(err: unknown): boolean {
   return /read_repeat_limited|more than once per tick|read it at most once per tick/i.test(message);
 }
 
+/**
+ * True when an error is the server's "one mutation per tick" refusal (patch:
+ * "you used this command more than 1 per tick, stop it"). Distinct from the
+ * read-repeat limit: this fires when a routine queues several state-changing
+ * commands (withdraw/deposit/gift) inside one tick. The command is rejected
+ * WITHOUT executing, so waiting out the current tick and retrying is safe.
+ */
+export function isMutationRepeatError(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null | undefined)?.code;
+  if (typeof code === "string" && /mutation_repeat|action_repeat|command_repeat|once_per_tick|one_per_tick/i.test(code)) {
+    return true;
+  }
+  const message = err instanceof Error ? err.message : String(err ?? "");
+  return /more than 1 per tick|more than one (command|action|mutation) per tick|one (command|action|mutation) per tick|at most one .* per tick|1 per tick/i.test(
+    message,
+  );
+}
+
 /** Whether a cache map has grown past the safety valve and should be dropped. */
 export function shouldDropReadCache(size: number): boolean {
   return size > READ_CACHE_MAX_ENTRIES;

@@ -17,6 +17,7 @@ import {
   cargoUsedFromInventory,
   estimateRouteFuel,
   ensureFuelCellReserve,
+  verifyCargoDelta,
   type BattleState,
 } from "./common.js";
 import {
@@ -31,6 +32,7 @@ import {
 } from "./fuelTransferTracking.js";
 import { getFactionStorageCacheByStationOnly } from "../factionStorageCache.js";
 import { travelToFrontierSmart, buildFrontierTravelConfig } from "./frontierTravel.js";
+import { estimateJumpSeconds } from "./jumpTime.js";
 import {
   cleanupStaleLocks as cleanupFtStaleLocks,
   cleanupStaleInTransit as cleanupFtStaleInTransit,
@@ -412,17 +414,9 @@ async function withdrawFromHomePersonalStorage(
     return { success: false, withdrawnQty: 0 };
   }
 
-  for (let attempt = 0; attempt < 5; attempt++) {
-    await ctx.sleep(1000);
-    const afterQty = bot.inventory.find((i) => i.itemId === itemId)?.quantity || 0;
-    const withdrawn = Math.max(0, afterQty - beforeQty);
-    if (withdrawn > 0) return { success: true, withdrawnQty: withdrawn };
-  }
-
-  await bot.refreshCargo();
-  const afterQty = bot.inventory.find((i) => i.itemId === itemId)?.quantity || 0;
-  const withdrawn = Math.max(0, afterQty - beforeQty);
-  if (withdrawn > 0) return { success: true, withdrawnQty: withdrawn };
+  const verified = await verifyCargoDelta(ctx, bot, itemId, beforeQty);
+  const withdrawn = Math.max(0, verified.afterQty - beforeQty);
+  if (verified.ok && withdrawn > 0) return { success: true, withdrawnQty: withdrawn };
 
   ctx.log("warn", `Personal storage withdraw returned success but no items in cargo (${itemId}) — may be cached`);
   return { success: false, withdrawnQty: 0 };
@@ -453,19 +447,9 @@ async function withdrawFromHomeFaction(
     return { success: false, withdrawnQty: 0 };
   }
 
-  for (let attempt = 0; attempt < 5; attempt++) {
-    await ctx.sleep(1000);
-    const afterQty = bot.inventory.find((i) => i.itemId === itemId)?.quantity || 0;
-    const withdrawn = Math.max(0, afterQty - beforeQty);
-    if (withdrawn > 0) {
-      return { success: true, withdrawnQty: withdrawn };
-    }
-  }
-
-  await bot.refreshCargo();
-  const afterQty = bot.inventory.find((i) => i.itemId === itemId)?.quantity || 0;
-  const withdrawn = Math.max(0, afterQty - beforeQty);
-  if (withdrawn > 0) {
+  const verified = await verifyCargoDelta(ctx, bot, itemId, beforeQty);
+  const withdrawn = Math.max(0, verified.afterQty - beforeQty);
+  if (verified.ok && withdrawn > 0) {
     return { success: true, withdrawnQty: withdrawn };
   }
 
@@ -496,8 +480,8 @@ async function depositToRemoteStation(
         quantity: qty,
         recipient: giftBot,
       });
-      await bot.refreshCargo();
-      const cargoAfter = bot.inventory.find((i) => i.itemId === itemId)?.quantity || 0;
+      const verified = await verifyCargoDelta(ctx, bot, itemId, cargoBefore);
+      const cargoAfter = verified.afterQty;
       const actuallySent = Math.max(0, cargoBefore - cargoAfter);
 
       if (!sResp.error && actuallySent > 0) {
@@ -519,19 +503,9 @@ async function depositToRemoteStation(
   if (deliveryMode === "personal") {
     const personalResp = await bot.exec("deposit_items", { item_id: itemId, quantity: qty, station_id: remoteStationId });
     if (!personalResp.error) {
-      for (let attempt = 0; attempt < 5; attempt++) {
-        await ctx.sleep(1000);
-        const afterQty = bot.inventory.find((i) => i.itemId === itemId)?.quantity || 0;
-        const deposited = Math.max(0, beforeQty - afterQty);
-        if (deposited > 0) {
-          ctx.log("cargo", `Deposited to personal storage at ${remoteStationId}: ${deposited}x ${itemName}`);
-          return { success: true, depositedQty: deposited, mode: "personal" };
-        }
-      }
-      await bot.refreshCargo();
-      const afterQty = bot.inventory.find((i) => i.itemId === itemId)?.quantity || 0;
-      const deposited = Math.max(0, beforeQty - afterQty);
-      if (deposited > 0) {
+      const verified = await verifyCargoDelta(ctx, bot, itemId, beforeQty);
+      const deposited = Math.max(0, beforeQty - verified.afterQty);
+      if (verified.ok && deposited > 0) {
         ctx.log("cargo", `Deposited to personal storage at ${remoteStationId}: ${deposited}x ${itemName}`);
         return { success: true, depositedQty: deposited, mode: "personal" };
       }
@@ -544,20 +518,9 @@ async function depositToRemoteStation(
 
   const factionResp = await bot.exec("faction_deposit_items", { item_id: itemId, quantity: qty, station_id: remoteStationId });
   if (!factionResp.error) {
-    for (let attempt = 0; attempt < 5; attempt++) {
-      await ctx.sleep(1000);
-      const afterQty = bot.inventory.find((i) => i.itemId === itemId)?.quantity || 0;
-      const deposited = Math.max(0, beforeQty - afterQty);
-      if (deposited > 0) {
-        logFactionActivity(ctx, "deposit", `Deposited ${deposited}x ${itemName} to ${remoteStationId} (fuel transport)`);
-        updateFactionStorageFromDeposit(remoteStationId, bot.faction || "", itemId, deposited, itemName);
-        return { success: true, depositedQty: deposited, mode: "faction" };
-      }
-    }
-    await bot.refreshCargo();
-    const afterQty = bot.inventory.find((i) => i.itemId === itemId)?.quantity || 0;
-    const deposited = Math.max(0, beforeQty - afterQty);
-    if (deposited > 0) {
+    const verified = await verifyCargoDelta(ctx, bot, itemId, beforeQty);
+    const deposited = Math.max(0, beforeQty - verified.afterQty);
+    if (verified.ok && deposited > 0) {
       logFactionActivity(ctx, "deposit", `Deposited ${deposited}x ${itemName} to ${remoteStationId} (fuel transport)`);
       updateFactionStorageFromDeposit(remoteStationId, bot.faction || "", itemId, deposited, itemName);
       return { success: true, depositedQty: deposited, mode: "faction" };
@@ -568,19 +531,9 @@ async function depositToRemoteStation(
   ctx.log("warn", `Faction deposit failed for ${itemName} to ${remoteStationId}: ${factionResp.error?.message} — trying personal storage`);
   const personalResp = await bot.exec("deposit_items", { item_id: itemId, quantity: qty, station_id: remoteStationId });
   if (!personalResp.error) {
-    for (let attempt = 0; attempt < 5; attempt++) {
-      await ctx.sleep(1000);
-      const afterQty = bot.inventory.find((i) => i.itemId === itemId)?.quantity || 0;
-      const deposited = Math.max(0, beforeQty - afterQty);
-      if (deposited > 0) {
-        ctx.log("cargo", `Deposited to personal storage at ${remoteStationId}: ${deposited}x ${itemName}`);
-        return { success: true, depositedQty: deposited, mode: "personal" };
-      }
-    }
-    await bot.refreshCargo();
-    const afterQty = bot.inventory.find((i) => i.itemId === itemId)?.quantity || 0;
-    const deposited = Math.max(0, beforeQty - afterQty);
-    if (deposited > 0) {
+    const verified = await verifyCargoDelta(ctx, bot, itemId, beforeQty);
+    const deposited = Math.max(0, beforeQty - verified.afterQty);
+    if (verified.ok && deposited > 0) {
       ctx.log("cargo", `Deposited to personal storage at ${remoteStationId}: ${deposited}x ${itemName}`);
       return { success: true, depositedQty: deposited, mode: "personal" };
     }
@@ -675,7 +628,7 @@ async function navigateToTarget(
   const inFrontier = mapStore.isFrontierSystem(bot.system);
   const targetFrontier = mapStore.isFrontierSystem(target);
   if (safetyOpts.useFrontierWormholes && (inFrontier || targetFrontier)) {
-    const cfg = buildFrontierTravelConfig(safetyOpts, bot.hasPathfinderDrive);
+    const cfg = buildFrontierTravelConfig(safetyOpts, bot.hasPathfinderDrive, estimateJumpSeconds(bot));
     return travelToFrontierSmart(ctx, target, safetyOpts, cfg);
   }
   return navigateToSystem(ctx, target, safetyOpts);

@@ -35,6 +35,12 @@ export interface FrontierTravelConfig {
    * is a waste. Defaults to 15.
    */
   maxJumpMinutes: number;
+  /**
+   * Estimated seconds per regular jump-gate jump for this ship. Derived from
+   * ship speed, the Navigation skill, and recent observed jump times. Defaults
+   * to 60 when not supplied.
+   */
+  jumpSeconds?: number;
 }
 
 export type FrontierRoutePlan =
@@ -67,6 +73,7 @@ export type FrontierRoutePlan =
 const DEFAULT_JUMP_THRESHOLD = 15;
 const DEFAULT_MAX_JUMPS = 10;
 const DEFAULT_MAX_JUMP_MINUTES = 15;
+const DEFAULT_JUMP_SECONDS = 60;
 
 export function buildFrontierTravelConfig(
   settings:
@@ -77,6 +84,7 @@ export function buildFrontierTravelConfig(
       }
     | undefined,
   hasPathfinderDrive: boolean | undefined,
+  jumpSeconds?: number,
 ): FrontierTravelConfig {
   const threshold =
     typeof settings?.pathfinderFrontierJumpThreshold === "number" &&
@@ -93,11 +101,16 @@ export function buildFrontierTravelConfig(
     !isNaN(settings.pathfinderJumpTimeLimitMin)
       ? settings.pathfinderJumpTimeLimitMin
       : DEFAULT_MAX_JUMP_MINUTES;
+  const jumpSecs =
+    typeof jumpSeconds === "number" && !isNaN(jumpSeconds) && jumpSeconds > 0
+      ? jumpSeconds
+      : DEFAULT_JUMP_SECONDS;
   return {
     enabled: hasPathfinderDrive === true,
     jumpThreshold: threshold,
     maxJumps,
     maxJumpMinutes,
+    jumpSeconds: jumpSecs,
   };
 }
 
@@ -295,13 +308,16 @@ export function planFrontierRoute(
       const totalJumps = mainJumps + frontierJumps + 1;
       if (totalJumps > cfg.maxJumps) continue;
 
-      // Approximate travel time in seconds: ~60s per jump-gate jump, ~1s per GU of
-      // pathfinder flight (10 GU per tick, ~10s per tick), ~60s per frontier jump.
-      // This favours a hub with a SHORT pathfinder hop over one that is merely a
-      // few jumps closer — a long pathfinder flight is what actually makes the
-      // trip slow (e.g. 17 jumps to a hub that then needs a 189-tick hop).
+      // Approximate travel time in seconds: the ship's actual seconds per
+      // jump-gate jump (speed + Navigation skill + observed history) for the
+      // main/frontier legs, plus ~1s per GU of pathfinder flight (10 GU per
+      // tick, ~10s per tick). This favours a hub with a SHORT pathfinder hop
+      // over one that is merely a few jumps closer — a long pathfinder flight
+      // is what actually makes the trip slow (e.g. 17 jumps to a hub that then
+      // needs a 189-tick hop).
+      const jumpSecs = cfg.jumpSeconds ?? DEFAULT_JUMP_SECONDS;
       const serviceBonus = systemHasStation(hub.id) ? 120 : 0;
-      const cost = mainJumps * 60 + hub.distance + frontierJumps * 60 - serviceBonus;
+      const cost = mainJumps * jumpSecs + hub.distance + frontierJumps * jumpSecs - serviceBonus;
 
       if (!best || cost < best.cost) {
         best = {

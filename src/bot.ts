@@ -26,7 +26,7 @@ import { ensureInsured } from "./routines/common.js";
 import { type Account, type Commands, type TypedNotificationType, TYPED_NOTIFICATION_TYPES, type RawFrame } from "@spacemolt/lib";
 import { isConnectionError, isStalePositionError } from "./connection.js";
 import { isRateLimitError, parseServerDelayMs, reportCleanSend, reportRateLimitHit, shouldLogGateClosed, waitForGate } from "./ratelimitgate.js";
-import { GAME_TICK_MS, READ_REPEAT_MAX_RETRIES, ReadGate, isReadRepeatError, isStateChanging, limitedReadKey } from "./readRepeatGate.js";
+import { GAME_TICK_MS, READ_REPEAT_MAX_RETRIES, ReadGate, isMutationRepeatError, isReadRepeatError, isStateChanging, limitedReadKey } from "./readRepeatGate.js";
 
 /** A login() promise older than this (ms) is treated as wedged and reset, so a
  *  dead socket can never permanently park the routine on an unresolved promise. */
@@ -694,6 +694,7 @@ docked = false;
     // error so the routine can end cleanly.
     let rateLimitHits = 0;
     let readRepeatHits = 0;
+    let mutationRepeatHits = 0;
 
     // Proactive per-bot pacing (see _nextSendAt): reserve the next send slot so a
     // burst of commands from one routine can never exceed the server's ~5/sec/IP
@@ -790,6 +791,21 @@ docked = false;
             throw err;
           }
           this.log("warn", `Read ${tool}/${action} limited to once per tick — waiting for the next tick before retrying...`);
+          await new Promise((r) => setTimeout(r, GAME_TICK_MS));
+          if (this.state !== "running") throw err;
+          continue;
+        }
+        if (isMutationRepeatError(err)) {
+          // The server refused a second state-changing command inside one tick
+          // ("you used this command more than 1 per tick, stop it"). The command
+          // was rejected WITHOUT executing, so waiting out the tick and resending
+          // is safe. The read cache was already invalidated by sendResilient, so
+          // the post-retry read reflects the applied mutation.
+          if (++mutationRepeatHits > READ_REPEAT_MAX_RETRIES) throw err;
+          if (this.state === "stopping" || this._abortController?.signal.aborted) {
+            throw err;
+          }
+          this.log("warn", `Mutation ${tool}/${action} limited to once per tick — waiting for the next tick before retrying...`);
           await new Promise((r) => setTimeout(r, GAME_TICK_MS));
           if (this.state !== "running") throw err;
           continue;
@@ -2650,6 +2666,20 @@ this.shield = (ship.shield as number) ?? (ship.shields as number) ?? this.shield
       if (typeof creditsValue === "number") this.credits = creditsValue;
     }
     this.notifyStateChanged();
+  }
+
+  /**
+   * Drop the per-tick read cache so the next limited read (get_cargo /
+   * view_storage / get_ship / get_state) is a fresh server fetch.
+   *
+   * A queued mutation (withdraw/deposit/gift) only settles on the next ~10s
+   * server tick, but the library reports it as success immediately. Calling
+   * this after waiting for the tick to advance guarantees the following read
+   * reflects the post-mutation state instead of a stale pre-settlement result
+   * the ReadGate may have cached (see readRepeatGate.ts).
+   */
+  invalidateReads(): void {
+    this._readGate.clear();
   }
 
   /**

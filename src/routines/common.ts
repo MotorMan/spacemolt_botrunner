@@ -22,6 +22,7 @@ import {
   getBotCustomsStats,
 } from "../customs.js";
 import { join } from "path";
+import { GAME_TICK_MS } from "../readRepeatGate.js";
 
 // ── Emergency Warp Stabilizer ────────────────────────────────
 
@@ -92,6 +93,79 @@ export async function refreshNotifications(ctx: RoutineContext): Promise<unknown
     return { notifications: [] };
   }
   return resp.result || { notifications: [] };
+}
+
+// ── Mutation settlement ──────────────────────────────────────
+
+/**
+ * Wait for a queued mutation (withdraw / deposit / gift) to actually settle.
+ *
+ * The library reports a queued mutation as success before the server applies
+ * it; mutations only take effect on the next ~10s game tick. Waiting for the
+ * tick to advance (and then invalidating the per-tick read cache) means the
+ * next `get_cargo` / `view_storage` is a fresh post-settlement read instead of
+ * a stale pre-settlement result the ReadGate may have cached for ~9.9s.
+ *
+ * `maxTicks` bounds the wait (default 2) so a mutation that never seems to
+ * land cannot strand the routine. Best-effort: a stop request or an unknown
+ * tick simply falls through to the cache invalidation.
+ */
+export async function waitForMutationSettle(
+  ctx: RoutineContext,
+  bot: Bot,
+  maxTicks: number = 2,
+): Promise<void> {
+  for (let i = 0; i < Math.max(1, maxTicks); i++) {
+    if (bot.state !== "running") break;
+    const before = await bot.pollCurrentTick();
+    if (before === null) {
+      // No tick source yet — fall back to a single tick-length sleep.
+      await ctx.sleep(GAME_TICK_MS);
+      break;
+    }
+    // Wait up to ~1.5 ticks for the server tick to advance. Bounded so a
+    // stalled tick source (no push events) can never hang the routine.
+    const deadline = Date.now() + Math.ceil(GAME_TICK_MS * 1.5);
+    let advanced = false;
+    while (Date.now() < deadline && bot.state === "running") {
+      await ctx.sleep(1000);
+      const now = await bot.pollCurrentTick();
+      if (now !== null && now > before) {
+        advanced = true;
+        break;
+      }
+    }
+    if (!advanced) break;
+  }
+  bot.invalidateReads();
+}
+
+/**
+ * Verify that a mutation changed the bot's cargo by the expected direction.
+ *
+ * Waits for the mutation to settle, refreshes cargo, and compares against
+ * `beforeQty`. Returns `{ ok, afterQty }` as soon as the quantity differs;
+ * retries across up to `maxTicks` ticks before giving up. `ok` is true when
+ * the delta is observed (either sign — callers apply their own direction).
+ */
+export async function verifyCargoDelta(
+  ctx: RoutineContext,
+  bot: Bot,
+  itemId: string,
+  beforeQty: number,
+  opts: { maxTicks?: number } = {},
+): Promise<{ ok: boolean; afterQty: number }> {
+  const maxTicks = Math.max(1, opts.maxTicks ?? 2);
+  let afterQty = beforeQty;
+  for (let attempt = 0; attempt < maxTicks; attempt++) {
+    if (bot.state !== "running") break;
+    await waitForMutationSettle(ctx, bot, 1);
+    if (bot.state !== "running") break;
+    await bot.refreshCargo();
+    afterQty = bot.inventory.find((i) => i.itemId === itemId)?.quantity || 0;
+    if (afterQty !== beforeQty) return { ok: true, afterQty };
+  }
+  return { ok: false, afterQty };
 }
 
 // ── Types ────────────────────────────────────────────────────
@@ -4008,6 +4082,7 @@ export async function navigateToSystem(
     let jumpSuccess = false;
     let retries = 0;
     let inBattleDuringJump = false;
+    let jumpStart = 0;
     while (!jumpSuccess && retries < MAX_RETRIES_PER_JUMP && bot.state === "running") {
       retries++;
       // Call onBeforeJump callback before jumping (pre-jump setup that is
@@ -4026,6 +4101,7 @@ export async function navigateToSystem(
         opts.onPreJump(nextSystem, attempt + 1);
       }
       ctx.log("travel", `Jumping to ${nextSystem} from ${bot.system}... (attempt ${retries}/${MAX_RETRIES_PER_JUMP})`);
+      jumpStart = Date.now();
       const jumpResp = await bot.exec("jump", { target_system: nextSystem });
 
       // Track if we handled a battle interrupt to avoid double error handling
@@ -4274,7 +4350,8 @@ export async function navigateToSystem(
       if (!shouldContinue) return false;
     }
 
-    ctx.log("travel", `Arrived in ${bot.system}`);
+    const jumpTookSecs = jumpStart > 0 ? Math.max(1, Math.round((Date.now() - jumpStart) / 1000)) : 0;
+    ctx.log("travel", `Arrived in ${bot.system}${jumpTookSecs > 0 ? ` (jump took ${jumpTookSecs}s)` : ""}`);
     if (bot.system.toLowerCase() === targetSystemId.toLowerCase()) {
       await sleep(1000);
       return true;

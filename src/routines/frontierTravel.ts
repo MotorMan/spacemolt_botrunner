@@ -129,16 +129,17 @@ function planSeconds(
   from: string,
   to: string,
   blacklist: string[],
+  jumpSeconds: number = 60,
 ): number {
   if (plan.kind === "pathfinder") {
-    return plan.mainJumps * 60 + plan.jumpSeconds + plan.frontierJumps * 60;
+    return plan.mainJumps * jumpSeconds + plan.jumpSeconds + plan.frontierJumps * jumpSeconds;
   }
   if (plan.kind === "wormhole") {
-    return Math.max(1, plan.route.length - 1) * 60;
+    return Math.max(1, plan.route.length - 1) * WORMHOLE_HOP_SECONDS;
   }
   if (plan.kind === "normal") {
     const route = mapStore.findRoute(from, to, blacklist);
-    return route && route.length > 1 ? (route.length - 1) * 60 : 0;
+    return route && route.length > 1 ? (route.length - 1) * jumpSeconds : 0;
   }
   return Number.POSITIVE_INFINITY;
 }
@@ -173,7 +174,8 @@ export async function travelToFrontierSmart(
 
   const wormholePath = findWormholePath(from, target);
   const pfPlan = planFrontierRoute(from, target, blacklist, cfg);
-  const pfSeconds = planSeconds(pfPlan, from, target, blacklist);
+  const jumpSeconds = cfg.jumpSeconds ?? 60;
+  const pfSeconds = planSeconds(pfPlan, from, target, blacklist, jumpSeconds);
   const whSeconds =
     wormholePath && wormholePath.length > 0
       ? wormholePath.length * WORMHOLE_HOP_SECONDS

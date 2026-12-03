@@ -1996,24 +1996,60 @@ async function runBulkMovePhase(
   const bulkHasOrphanCargo = bot.inventory.some(
     (i) => i.quantity > 0 && !isBulkSkipItem(i.itemId, settings),
   );
-  if (bot.inventory.length > 0 && (bulkFullness >= 0.9 || bulkHasOrphanCargo)) {
+  // Run the dump loop UNCONDITIONALLY (it self-terminates on the first pass with
+  // nothing to empty). We deliberately do NOT gate it on `bulkFullness`/
+  // `bulkHasOrphanCargo`: those read the same possibly-stale cached `bot.cargo`/
+  // `bot.inventory`, so a genuinely-full hold whose cached snapshot looks empty
+  // would skip the dump entirely and wedge the mover. Running it always is cheap
+  // (one cached read when the hold is already empty) and cannot touch the
+  // operational fuel reserve when `bulkMoveFuelCells` is false, because
+  // `isBulkSkipItem` filters fuel out of `toDump` below.
+  if (bulkFullness >= 0.9 || bulkHasOrphanCargo) {
     ctx.log("cargo", `🧹 Bulk move startup: hold ${Math.round(bulkFullness * 100)}% full (orphan cargo present: ${bulkHasOrphanCargo}) — emptying to storage before loading`);
-    for (const item of [...bot.inventory]) {
-      if (item.quantity <= 0) continue;
-      if (isBulkSkipItem(item.itemId, settings)) continue;
-      const dResp = await bot.exec("faction_deposit_items", { item_id: item.itemId, quantity: item.quantity });
-      if (!dResp.error) {
-        ctx.log("cargo", `🧹 Bulk startup: emptied ${item.quantity}x ${item.name} to faction storage`);
-      } else if (dResp.error.message.toLowerCase().includes("storage_cap_exceeded") || dResp.error.message.toLowerCase().includes("cap reached") || dResp.error.message.toLowerCase().includes("too many") || dResp.error.message.toLowerCase().includes("maximum") || dResp.error.message.toLowerCase().includes("full")) {
-        const fb = await bot.exec("deposit_items", { item_id: item.itemId, quantity: item.quantity });
-        if (!fb.error) ctx.log("cargo", `🧹 Bulk startup: emptied ${item.quantity}x ${item.name} to personal storage`);
-        else ctx.log("error", `Bulk startup: could not empty ${item.name}: ${fb.error.message}`);
-      } else {
-        ctx.log("error", `Bulk startup: failed to empty ${item.name}: ${dResp.error.message}`);
+  }
+  // Loop until the hold is GENUINELY empty (or a pass makes no progress). A
+    // single pass is not enough: the first `bot.inventory` read can be served
+    // from the per-tick read cache (so a full hold looks nearly empty), and a
+    // faction per-item cap can bounce part of a stack to personal storage. Every
+    // deposit below is a state-changing command, which invalidates the read
+    // cache — so the NEXT pass's `refreshCargo` is a live read and the loop
+    // converges on the true hold contents instead of trusting one stale
+    // snapshot. Without this the mover wedges in the "could not load anything"
+    // loop: it thinks the hold is empty, the load batch cargo_fulls on the
+    // actually-full hold, nothing moves, and it retries every 60s forever.
+    for (let dumpPass = 0; dumpPass < 10; dumpPass++) {
+      await bot.refreshCargo();
+      const toDump = bot.inventory.filter(
+        (i) => i.quantity > 0 && !isBulkSkipItem(i.itemId, settings),
+      );
+      if (toDump.length === 0) break;
+      let dumpedThisPass = 0;
+      for (const item of toDump) {
+        const dResp = await bot.exec("faction_deposit_items", { item_id: item.itemId, quantity: item.quantity });
+        if (!dResp.error) {
+          dumpedThisPass++;
+          ctx.log("cargo", `🧹 Bulk startup: emptied ${item.quantity}x ${item.name} to faction storage`);
+        } else if (dResp.error.message.toLowerCase().includes("storage_cap_exceeded") || dResp.error.message.toLowerCase().includes("cap reached") || dResp.error.message.toLowerCase().includes("too many") || dResp.error.message.toLowerCase().includes("maximum") || dResp.error.message.toLowerCase().includes("full")) {
+          const fb = await bot.exec("deposit_items", { item_id: item.itemId, quantity: item.quantity });
+          if (!fb.error) {
+            dumpedThisPass++;
+            ctx.log("cargo", `🧹 Bulk startup: emptied ${item.quantity}x ${item.name} to personal storage`);
+          } else {
+            ctx.log("error", `Bulk startup: could not empty ${item.name}: ${fb.error.message}`);
+          }
+        } else {
+          ctx.log("error", `Bulk startup: failed to empty ${item.name}: ${dResp.error.message}`);
+        }
+      }
+      // No progress this pass — stop instead of spinning. A cap error on every
+      // item means the hold cannot be emptied automatically (faction + personal
+      // storage both full); surface it loudly so it can be cleared manually.
+      if (dumpedThisPass === 0) {
+        ctx.log("error", `⚠️ Bulk startup: could not empty ${toDump.length} item type(s) from the hold (faction/personal storage full?) — loading will be blocked until the hold is cleared`);
+        break;
       }
     }
     await bot.refreshCargo();
-  }
 
   // ── Re-check REMOTE destination faction storage ───────────
   // Read the destination's faction storage so we can see what it already has

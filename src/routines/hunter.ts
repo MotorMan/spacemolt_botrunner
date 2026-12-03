@@ -143,6 +143,7 @@ import type { Bot } from "../bot.js";
 import { fleetStatus, fleetDock, fleetUndock } from "./fleet.js";
 import type { PirateTier, NearbyEntity } from "./battle.js";
 import type { PrizeInfo } from "../types/game.js";
+import { executePathfinderJumpToBearing } from "./pathfinder.js";
 import {
   parseNearby,
   isPirateTarget,
@@ -623,6 +624,40 @@ export interface HunterPatrolProfile {
   creatureFarmPatrolRadius?: number;
 }
 
+/**
+ * One step of a repeater-hunter route segment (entrance or exit).
+ *
+ * A step is executed as: normal-jump to `system` (auto-routed via find_route
+ * from wherever we currently are), then — if `degree` is set — perform a
+ * Pathfinder Drive jump at that absolute bearing FROM that system (the drift
+ * lands us in a new, usually uncharted system). Finally, if `dock` is true we
+ * dock at a station in the current system, and if `refuel` is true we refuel
+ * there (requires being docked). This mirrors the civilian-transport isolated
+ * route step, trimmed to what a combat hunter needs.
+ */
+export interface RepeaterRouteStep {
+  system: string;
+  degree: number | null;
+  dock: boolean;
+  refuel: boolean;
+}
+
+/**
+ * A full segmented repeater-hunter route.
+ *
+ *   entrance   — steps taken to get from home out to the hunting loop.
+ *   loopSystems — the whole systems hunted repeatedly (each swept once per
+ *                 loop pass, in order, cycling back to the first).
+ *   exit       — steps taken to get back home to deposit + replenish. When the
+ *                user leaves this empty it is auto-derived as the reverse of
+ *                `entrance` (same systems, reverse order, negated bearings).
+ */
+export interface RepeaterHunterRoute {
+  entrance: RepeaterRouteStep[];
+  loopSystems: string[];
+  exit: RepeaterRouteStep[];
+}
+
 function seededRandom(seed: number): () => number {
   let state = seed;
   return () => {
@@ -646,6 +681,34 @@ function resolveCoordinationMode(
   const mode = typeof rawMode === "string" ? rawMode.toLowerCase().trim() : "";
   if (mode === "assist" || mode === "avoid" || mode === "off") return mode;
   return legacyCoordinateHunts ? "avoid" : "off";
+}
+
+/** Parse and normalize a persisted repeater-hunter route from settings. */
+function parseRepeaterHunterRoute(raw: unknown): RepeaterHunterRoute {
+  const empty: RepeaterHunterRoute = { entrance: [], loopSystems: [], exit: [] };
+  if (!raw || typeof raw !== "object") return empty;
+  const r = raw as Record<string, unknown>;
+  const parseSteps = (v: unknown): RepeaterRouteStep[] =>
+    Array.isArray(v)
+      ? v
+          .filter((s): s is Record<string, unknown> => !!s && typeof s === "object")
+          .map((s) => ({
+            system: String((s.system as string) || ""),
+            degree:
+              typeof (s.degree as number) === "number" && !isNaN(s.degree as number)
+                ? (s.degree as number)
+                : null,
+            dock: (s.dock as boolean) === true,
+            refuel: (s.refuel as boolean) === true,
+          }))
+      : [];
+  return {
+    entrance: parseSteps(r.entrance),
+    loopSystems: Array.isArray(r.loopSystems)
+      ? (r.loopSystems as unknown[]).map((s) => String(s || "")).filter((s) => s.length > 0)
+      : [],
+    exit: parseSteps(r.exit),
+  };
 }
 
 export function getHunterSettings(username?: string): {
@@ -718,6 +781,10 @@ export function getHunterSettings(username?: string): {
   ambushPoi: string;
   ambushLootPoi: string;
   ambushCargoFullPct: number;
+  repeaterHunterRoute: RepeaterHunterRoute;
+  repeaterDesiredAmmo: number;
+  repeaterDesiredShieldCharges: number;
+  repeaterDesiredFuelCells: number;
 } {
   const all = readSettings();
   const h = all.hunter || {};
@@ -825,6 +892,12 @@ export function getHunterSettings(username?: string): {
     ambushPoi: (botOverrides.ambushPoi as string) ?? (h.ambushPoi as string) ?? "",
     ambushLootPoi: (botOverrides.ambushLootPoi as string) ?? (h.ambushLootPoi as string) ?? "",
     ambushCargoFullPct: (botOverrides.ambushCargoFullPct as number) ?? (h.ambushCargoFullPct as number) ?? 90,
+    repeaterHunterRoute: parseRepeaterHunterRoute(h.repeaterHunterRoute),
+    // Repeater-specific consumable targets. 0 = unconfigured (the mode refuses
+    // to run until the user sets all three explicitly).
+    repeaterDesiredAmmo: (h.repeaterDesiredAmmo as number) ?? 0,
+    repeaterDesiredShieldCharges: (h.repeaterDesiredShieldCharges as number) ?? 0,
+    repeaterDesiredFuelCells: (h.repeaterDesiredFuelCells as number) ?? 0,
   };
 }
 
@@ -2643,7 +2716,7 @@ export const hunterRoutine: Routine = async function* (ctx: RoutineContext) {
     }
 
     if (initialSettings.mode === "repeater_hunter") {
-      yield* repeaterHunterRoutine(ctx);
+      yield* repeaterHunterRouteRoutine(ctx);
       return;
     }
 
@@ -3940,6 +4013,588 @@ async function* repeaterHunterRoutine(ctx: RoutineContext): AsyncGenerator<strin
     if (settings.singleLoop && wasLastSystem) {
       ctx.log("system", "Single loop mode — returning to faction home base for resupply...");
       await returnToCreatureFarmHome(ctx, settings, homeSystem, homeStation);
+    }
+  }
+}
+
+// ─── Repeater Hunter Route Driver ─────────────────────────────
+//
+// The repeater hunter uses an explicit three-segment route (route required):
+//   entrance -> loopSystems (hunted repeatedly) -> exit -> resupply at home.
+// The exit segment defaults to the reverse of the entrance when left empty.
+// Repeater-specific consumable targets (ammo / shield charges / fuel cells)
+// must be configured explicitly; the mode refuses to run otherwise.
+
+/** Reverse a segment's steps (used to auto-derive the exit from the entrance). */
+function reverseRepeaterSteps(steps: RepeaterRouteStep[]): RepeaterRouteStep[] {
+  return [...steps].reverse().map((s) => ({
+    ...s,
+    degree: s.degree === null ? null : ((-s.degree % 360) + 360) % 360,
+  }));
+}
+
+/**
+ * Validate a repeater-hunter route plus its explicit consumable targets.
+ * Returns a list of human-readable problems; empty means ready to run.
+ */
+function validateRepeaterRoute(
+  route: RepeaterHunterRoute,
+  settings: ReturnType<typeof getHunterSettings>,
+): string[] {
+  const errors: string[] = [];
+  if (route.loopSystems.length === 0) {
+    errors.push("route has no loop systems (configure at least one hunting system)");
+  }
+  if (settings.repeaterDesiredAmmo <= 0) {
+    errors.push("repeaterDesiredAmmo is not set (must be > 0)");
+  }
+  if (settings.repeaterDesiredShieldCharges <= 0) {
+    errors.push("repeaterDesiredShieldCharges is not set (must be > 0)");
+  }
+  if (settings.repeaterDesiredFuelCells <= 0) {
+    errors.push("repeaterDesiredFuelCells is not set (must be > 0)");
+  }
+  return errors;
+}
+
+/**
+ * Execute one route step: normal-jump to `system`, optional Pathfinder jump at
+ * `degree`, optional dock, optional refuel. Mirrors the civilian-transport
+ * isolated step, trimmed for a combat hunter.
+ */
+async function* executeRepeaterRouteStep(
+  ctx: RoutineContext,
+  settings: ReturnType<typeof getHunterSettings>,
+  step: RepeaterRouteStep,
+  label: string,
+): AsyncGenerator<string, "advance" | "stopped", void> {
+  const { bot } = ctx;
+
+  // 1. Normal-jump to step.system (auto-routed).
+  if (step.system) {
+    await bot.refreshLocation();
+    await bot.refreshStatus();
+    const sysNow = (bot.system || "").toLowerCase();
+    const sysTarget = step.system.toLowerCase();
+    if (sysNow !== sysTarget) {
+      ctx.log("travel", `Repeater route ${label}: navigating to ${step.system}`);
+      const ok = await navigateToSystem(ctx, step.system, {
+        fuelThresholdPct: settings.refuelThreshold,
+        hullThresholdPct: settings.repairThreshold,
+        autoCloak: settings.autoCloak,
+        skipBlacklist: true,
+        isCombatBot: true,
+        joinBattles: true,
+      });
+      if (!ok) {
+        ctx.log("error", `Repeater route ${label}: failed to navigate to ${step.system}`);
+        return "stopped";
+      }
+      await bot.refreshLocation();
+      await bot.refreshStatus();
+      if ((bot.system || "").toLowerCase() !== sysTarget) {
+        ctx.log("error", `Repeater route ${label}: still not at ${step.system} (at ${bot.system}) - aborting`);
+        return "stopped";
+      }
+      await resubscribeObservationAfterMove(bot);
+    }
+  }
+
+  // 2. Optional Pathfinder jump at the configured absolute bearing.
+  if (step.degree !== null && step.degree !== undefined) {
+    if (!bot.hasPathfinderDrive) await bot.refreshShipMods();
+    if (!bot.hasPathfinderDrive) {
+      ctx.log("error", `Repeater route ${label}: pathfinder jump requested but no Pathfinder Drive fitted`);
+      return "stopped";
+    }
+    ctx.log("travel", `Repeater route ${label}: pathfinder jump at bearing ${step.degree} deg from ${bot.system}`);
+    const originSys = mapStore.getSystem(bot.system || "");
+    const originPos = originSys?.position ? { x: originSys.position.x, y: originSys.position.y } : null;
+    const jump = await executePathfinderJumpToBearing(ctx, step.degree, originPos, { waitForCompletion: true });
+    if (!jump.success) {
+      ctx.log("error", `Repeater route ${label}: pathfinder jump at ${step.degree} deg failed`);
+      return "stopped";
+    }
+    await bot.refreshLocation();
+    await bot.refreshStatus();
+    await resubscribeObservationAfterMove(bot);
+    ctx.log("travel", `Repeater route ${label}: landed in ${bot.system} after pathfinder jump`);
+  }
+
+  // 3. Optional dock (a station in the current system).
+  if (step.dock && !bot.docked) {
+    ctx.log("travel", `Repeater route ${label}: docking at a station in ${bot.system}`);
+    const ok = await ensureDocked(ctx);
+    if (!ok) {
+      ctx.log("error", `Repeater route ${label}: could not dock in ${bot.system}`);
+      return "stopped";
+    }
+    await bot.refreshStatus();
+  }
+
+  // 4. Optional refuel (requires being docked).
+  if (step.refuel) {
+    if (!bot.docked) {
+      const docked = await ensureDocked(ctx);
+      if (!docked) {
+        ctx.log("warn", `Repeater route ${label}: could not dock to refuel - skipping refuel`);
+      } else {
+        await bot.refreshStatus();
+      }
+    }
+    if (bot.docked) {
+      await bot.refreshShip();
+      const beforePct = bot.maxFuel > 0 ? Math.round((bot.fuel / bot.maxFuel) * 100) : 0;
+      ctx.log("travel", `Repeater route ${label}: refueling (fuel at ${beforePct}%)`);
+      await tryRefuel(ctx, { homeSystem: settings.homeSystem, skipApprovedCheck: true });
+      await bot.refreshShip();
+      const afterPct = bot.maxFuel > 0 ? Math.round((bot.fuel / bot.maxFuel) * 100) : 0;
+      ctx.log("travel", `Repeater route ${label}: fuel after refuel: ${afterPct}%`);
+    }
+  }
+
+  return "advance";
+}
+
+/** Run a whole segment (ordered list of steps). */
+async function* runRepeaterRouteSegment(
+  ctx: RoutineContext,
+  settings: ReturnType<typeof getHunterSettings>,
+  steps: RepeaterRouteStep[],
+  label: string,
+): AsyncGenerator<string, "advance" | "stopped", void> {
+  for (let i = 0; i < steps.length; i++) {
+    if (ctx.bot.state !== "running") return "stopped";
+    const r = yield* executeRepeaterRouteStep(ctx, settings, steps[i], `${label} ${i + 1}/${steps.length}`);
+    if (r === "stopped") return "stopped";
+  }
+  return "advance";
+}
+
+/**
+ * Pre-hunt safety check shared by the route driver. Returns:
+ *   "ok"       - safe to keep hunting
+ *   "resupply" - head home (exit segment) to deposit and replenish
+ *   "stopped"  - bot was stopped (caller should return)
+ * A non-"fueled" fuel outcome that is really a live battle is handled inline
+ * and reported as "ok" so the caller re-loops immediately.
+ */
+async function checkRepeaterSafety(
+  ctx: RoutineContext,
+  settings: ReturnType<typeof getHunterSettings>,
+  justResupplied: boolean,
+): Promise<"ok" | "resupply" | "stopped"> {
+  const { bot } = ctx;
+  const homeSystem = settings.homeSystem || "";
+  const homeStation = settings.homeStation || "";
+  const cargoFullPct = settings.creatureFarmCargoFullPct > 0 ? settings.creatureFarmCargoFullPct : 0.95;
+
+  // Fuel.
+  const fueled = await ensureFueledEx(ctx, settings.refuelThreshold, { homeSystem, homeStation, skipBlacklist: true, skipFleeCheck: true });
+  if (fueled !== "fueled") {
+    await handleFuelCheckFailure(ctx, settings, fueled);
+    return "ok";
+  }
+
+  // Hull.
+  await bot.refreshShip();
+  const hullPct = bot.maxHull > 0 ? Math.round((bot.hull / bot.maxHull) * 100) : 100;
+  if (hullPct <= settings.repairThreshold) {
+    ctx.log("system", `Hull at ${hullPct}% - returning home to repair`);
+    return "resupply";
+  }
+
+  // Low fuel cells.
+  await bot.refreshCargo();
+  const fuelCellCount = countFuelCellsInInventory(bot.inventory);
+  if (settings.returnHomeOnFuelCellsRemaining > 0 && fuelCellCount <= settings.returnHomeOnFuelCellsRemaining) {
+    if (await canReachHomeWithFuel(ctx, settings)) {
+      ctx.log("system", `Only ${fuelCellCount} fuel cell(s) remaining but can reach home - returning to resupply`);
+      return "resupply";
+    }
+    ctx.log("system", `Only ${fuelCellCount} fuel cell(s) remaining and cannot reach home - proceeding anyway`);
+  }
+
+  // Cargo full.
+  const cargoPct0 = bot.cargoMax > 0 ? bot.cargo / bot.cargoMax : 0;
+  if (cargoPct0 >= cargoFullPct) {
+    ctx.log("system", `Cargo ${Math.round(cargoPct0 * 100)}% - returning home to deposit loot and restock ammo`);
+    return "resupply";
+  }
+
+  // Ammo.
+  const hasAmmo = await ensureAmmoLoaded(ctx, settings.ammoThreshold, settings.maxReloadAttempts, settings.ammoReloadAbsoluteThreshold, settings.ammoReloadPercentThreshold);
+  if (!hasAmmo && !settings.meatShield) {
+    ctx.log("combat", "Out of ammo - returning home to restock");
+    return "resupply";
+  }
+
+  // Field consumables (guarded so a failed resupply does not loop forever).
+  if (isLowOnFieldConsumables(bot.inventory, 1, 0) && !justResupplied) {
+    ctx.log("combat", "Low on repair kits - returning home to resupply");
+    return "resupply";
+  }
+
+  return "ok";
+}
+
+interface RepeaterSweepResult {
+  cargoFull: boolean;
+  kills: number;
+  stopped: boolean;
+}
+
+/**
+ * Sweep one system's POIs once for repeaters. Extracted from the legacy
+ * repeater routine so both the legacy path and the route driver share it.
+ */
+async function* sweepRepeaterSystemOnce(
+  ctx: RoutineContext,
+  settings: ReturnType<typeof getHunterSettings>,
+  targetSystem: string,
+  targetPois: string[],
+  loopCap: number,
+  cargoFullPct: number,
+  maxPasses: number,
+  disableWreckSalvaging: boolean,
+  justResupplied: boolean,
+  totalKillsRef: { value: number },
+): AsyncGenerator<string, RepeaterSweepResult, void> {
+  const { bot } = ctx;
+  let sweeps = 0;
+  let cargoFull = false;
+  let sweepKills = 0;
+
+  while (bot.state === "running" && sweeps < loopCap && !cargoFull) {
+    sweeps++;
+    yield "scan_system";
+    const { pois } = await getSystemInfo(ctx);
+    let patrolPois = pois.filter((p) => !isStationPoi(p));
+    if (targetPois.length > 0) {
+      patrolPois = patrolPois.filter((p) => targetPois.includes(p.id) || targetPois.includes(p.name));
+    }
+    const currentPoiIdx = patrolPois.findIndex((p) => p.id === bot.poi || p.name === bot.poi);
+    if (currentPoiIdx > 0) {
+      const [currentPoi] = patrolPois.splice(currentPoiIdx, 1);
+      patrolPois.unshift(currentPoi);
+      ctx.log("info", `Repeater hunter: starting sweep at current POI ${currentPoi.name} before travelling the route`);
+    }
+    if (patrolPois.length === 0) {
+      ctx.log("info", "Repeater hunter: no non-station POIs in target system - waiting 30s");
+      await ctx.sleep(30000);
+      break;
+    }
+
+    ctx.log("info", `Repeater hunter sweep ${sweeps}/${loopCap} - ${patrolPois.length} POI(s) in ${targetSystem}`);
+    let wreckHuntPending = false;
+    let wreckHuntsThisSweep = 0;
+    const WRECK_HUNTS_PER_SWEEP = 1;
+
+    for (let poiIdx = 0; poiIdx < patrolPois.length; poiIdx++) {
+      const poi = patrolPois[poiIdx];
+      if (bot.state !== "running") break;
+
+      await bot.refreshShip();
+      const midHull = bot.maxHull > 0 ? Math.round((bot.hull / bot.maxHull) * 100) : 100;
+      if (midHull <= settings.repairThreshold) {
+        ctx.log("system", "Hull low - aborting sweep to return home");
+        break;
+      }
+      await bot.refreshCargo();
+      const midCargo = bot.cargoMax > 0 ? bot.cargo / bot.cargoMax : 0;
+      if (midCargo >= cargoFullPct) { cargoFull = true; break; }
+      const midAmmo = await ensureAmmoLoaded(ctx, settings.ammoThreshold, settings.maxReloadAttempts, settings.ammoReloadAbsoluteThreshold, settings.ammoReloadPercentThreshold);
+      if (!midAmmo && !settings.meatShield) {
+        ctx.log("combat", "Out of ammo mid-hunt - aborting sweep to home");
+        break;
+      }
+
+      const carriedInfo: UnexpectedBattleInfo = { handled: false, involvesRepeater: false };
+      await checkAndHandleExistingBattle(ctx, settings, carriedInfo);
+      if (carriedInfo.handled && carriedInfo.involvesRepeater) {
+        let localLoot = 0;
+        if (!disableWreckSalvaging && bot.state === "running" && !bot.docked) {
+          localLoot = await sweepWrecksAtPoi(ctx);
+        }
+        if (localLoot > 0) {
+          ctx.log("combat", `Recovered ${localLoot} item(s) from the local repeater wreck - continuing route`);
+        } else if (!disableWreckSalvaging && bot.state === "running" && !bot.docked && wreckHuntsThisSweep < WRECK_HUNTS_PER_SWEEP) {
+          wreckHuntsThisSweep++;
+          const localPoiIdx = patrolPois.findIndex((p) => p.id === bot.poi || p.name === bot.poi);
+          ctx.log("combat", `No repeater wrecks at local POI - roaming ${patrolPois.length} POI(s) in ${targetSystem} for the repeater wrecks`);
+          const roam = await roamPoisForRepeaterWrecks(ctx, patrolPois, localPoiIdx >= 0 ? localPoiIdx : poiIdx);
+          if (roam === "found") {
+            ctx.log("combat", "Repeater wrecks recovered - resuming route");
+          } else if (roam === "empty") {
+            ctx.log("combat", `No repeater wrecks found in ${targetSystem} - resuming route`);
+          }
+        }
+        wreckHuntPending = false;
+      }
+
+      yield "travel_to_poi";
+      ctx.log("travel", `Repeater hunter: travelling to ${poi.name}...`);
+      const travelResp = await bot.exec("travel", { target_poi: poi.id });
+      if (travelResp.error && !travelResp.error.message.includes("already")) {
+        ctx.log("error", `Travel to ${poi.name} failed: ${travelResp.error.message}`);
+        continue;
+      }
+      bot.poi = poi.id;
+      bot.clearObservationState();
+      await ctx.sleep(1000);
+
+      let engagedRepeaterHere = false;
+      let passes = 0;
+      while (bot.state === "running" && passes < maxPasses && !cargoFull) {
+        passes++;
+        yield "scan_for_targets";
+        const obsResult = await getObservationOrNearby(bot);
+        const nearbyData = obsResult.result;
+        if (!nearbyData) {
+          ctx.log("error", `No nearby data at ${poi.name}`);
+          break;
+        }
+        bot.trackNearbyPlayers(nearbyData);
+        bot.trackWildlife(nearbyData); bot.trackRepeaters(nearbyData);
+
+        const battleBefore = await getBattleStatus(ctx);
+        if (battleBefore && !engagedRepeaterHere && await recentBattleInvolvesRepeater(ctx)) {
+          wreckHuntPending = true;
+        }
+        const battleInfo: UnexpectedBattleInfo = { handled: false, involvesRepeater: false };
+        await handleUnexpectedBattle(ctx, settings.maxAttackTier, settings.minPiratesToFlee, settings.fleeThreshold, settings.fleeFromTier, settings.repairThreshold, settings.onlyNPCs, settings.boardingEnabled, settings.boardingShieldThreshold, settings.boardingMarines, settings.shieldRechargePct, settings.cloakOnStart, battleInfo);
+        if (battleInfo.handled && battleInfo.involvesRepeater && !engagedRepeaterHere) {
+          wreckHuntPending = true;
+        }
+
+        const afterBattleResp = await getObservationOrNearby(bot);
+        const afterBattleData = afterBattleResp.result;
+        if (!afterBattleData) {
+          ctx.log("error", `No nearby data at ${poi.name} after battle check`);
+          break;
+        }
+        bot.trackNearbyPlayers(afterBattleData);
+        bot.trackWildlife(afterBattleData); bot.trackRepeaters(afterBattleData);
+
+        const entities = parseNearby(afterBattleData);
+        const repeaters = pickRepeaterTargets(entities, settings.maxCreaturesPerScan);
+        if (repeaters.length === 0) {
+          break;
+        }
+
+        ctx.log("combat", `Found ${repeaters.length} repeater(s) at ${poi.name} (pass ${passes}/${maxPasses})`);
+
+        for (const target of repeaters) {
+          if (bot.state !== "running") break;
+
+          await bot.refreshShip();
+          const preHull = bot.maxHull > 0 ? Math.round((bot.hull / bot.maxHull) * 100) : 100;
+          if (preHull <= settings.repairThreshold) break;
+
+          await useRepairKits(ctx);
+          const ammo = await ensureAmmoLoaded(ctx, settings.ammoThreshold, settings.maxReloadAttempts, settings.ammoReloadAbsoluteThreshold, settings.ammoReloadPercentThreshold);
+          if (!ammo && !settings.meatShield) {
+            ctx.log("combat", "Out of ammo mid-hunt - aborting");
+            break;
+          }
+
+          yield "engage";
+
+          const freshScanResp = await bot.exec("get_nearby");
+          let freshEntities: NearbyEntity[] = [];
+          if (!freshScanResp.error && freshScanResp.result) {
+            bot.trackNearbyPlayers(freshScanResp.result);
+            bot.trackWildlife(freshScanResp.result); bot.trackRepeaters(freshScanResp.result);
+            freshEntities = parseNearby(freshScanResp.result);
+          }
+          const stillPresent = freshEntities.find((e) => e.id === target.id || e.name === target.name);
+          if (!stillPresent) {
+            ctx.log("combat", `${target.name} is no longer at this POI - skipping to next target`);
+            continue;
+          }
+
+          const won = await hunterEngage(ctx, target, settings.fleeThreshold, settings.fleeFromTier, settings.minPiratesToFlee, settings.maxAttackTier, undefined, settings.disableScanCommandForPirates, settings.repairThreshold, settings.onlyNPCs, settings.cloakOnStart);
+          if (won) {
+            totalKillsRef.value++;
+            sweepKills++;
+            engagedRepeaterHere = true;
+            ctx.log("combat", `Kill #${totalKillsRef.value} (${target.name}) - looting before next...`);
+            if (!disableWreckSalvaging) await sweepWrecksAtPoi(ctx);
+            const cset = getHunterSettings(bot.username);
+            await topUpShields(ctx, (cset.shieldRechargePct ?? 80) / 100);
+            await useRepairKits(ctx);
+            await bot.refreshCargo();
+            if (isLowOnFieldConsumables(bot.inventory, 1, 0) && !justResupplied) {
+              ctx.log("combat", "Low on consumables - ending sweep to resupply");
+              break;
+            }
+            const cp = bot.cargoMax > 0 ? bot.cargo / bot.cargoMax : 0;
+            if (cp >= cargoFullPct) { cargoFull = true; break; }
+          }
+        }
+        if (cargoFull) break;
+        await ctx.sleep(1500);
+      }
+      if (cargoFull) break;
+
+      let lootedAtThisPoi = 0;
+      if (!disableWreckSalvaging && bot.state === "running" && !bot.docked) {
+        lootedAtThisPoi = await sweepWrecksAtPoi(ctx);
+      }
+
+      if (lootedAtThisPoi > 0) {
+        wreckHuntPending = false;
+      }
+      if (wreckHuntPending && !disableWreckSalvaging && bot.state === "running" && !bot.docked) {
+        if (wreckHuntsThisSweep >= WRECK_HUNTS_PER_SWEEP) {
+          wreckHuntPending = false;
+          ctx.log("combat", `Wreck hunt limit (${WRECK_HUNTS_PER_SWEEP}) reached for this sweep - resuming route`);
+        } else {
+          wreckHuntPending = false;
+          wreckHuntsThisSweep++;
+          ctx.log("combat", `Attacked without engaging a local repeater - roaming ${patrolPois.length} POI(s) in ${targetSystem} for the repeater wrecks`);
+          const roam = await roamPoisForRepeaterWrecks(ctx, patrolPois, poiIdx);
+          if (roam === "found") {
+            ctx.log("combat", "Repeater wrecks recovered - resuming route");
+          } else if (roam === "empty") {
+            ctx.log("combat", `No repeater wrecks found in ${targetSystem} - resuming route`);
+          }
+        }
+      }
+    }
+
+    if (cargoFull) {
+      await bot.refreshCargo();
+      break;
+    }
+    if (sweepKills === 0) {
+      ctx.log("info", "Sweep found no repeaters - waiting for respawns...");
+      await ctx.sleep(10000);
+    }
+  }
+
+  return { cargoFull, kills: sweepKills, stopped: bot.state !== "running" };
+}
+
+/**
+ * Route-driven repeater hunter. Requires a configured route (entrance / loop
+ * systems / exit) and explicit repeater consumable targets. Runs the entrance
+ * segment, hunts the loop systems repeatedly, and on any resupply need runs the
+ * exit segment, restocks at home, then re-runs the entrance to head back out.
+ */
+async function* repeaterHunterRouteRoutine(ctx: RoutineContext): AsyncGenerator<string, void, void> {
+  const { bot } = ctx;
+
+  await ensureHunterCoordListener(bot.username);
+  await bot.refreshLocation();
+
+  const totalKillsRef = { value: 0 };
+  let justResupplied = false;
+
+  while (bot.state === "running") {
+    const settings = getHunterSettings(bot.username);
+    const route = settings.repeaterHunterRoute;
+
+    // Route + consumables are REQUIRED for this mode.
+    const errors = validateRepeaterRoute(route, settings);
+    if (errors.length > 0) {
+      for (const e of errors) ctx.log("error", `repeater_hunter: ${e}`);
+      ctx.log("error", "repeater_hunter mode requires a configured route (entrance/loop/exit) and explicit consumable targets. Waiting 60s...");
+      await ctx.sleep(60000);
+      continue;
+    }
+
+    const homeSystem = settings.homeSystem || "";
+    const homeStation = settings.homeStation || "";
+    const exitSteps = route.exit.length > 0 ? route.exit : reverseRepeaterSteps(route.entrance);
+    const cargoFullPct = settings.creatureFarmCargoFullPct > 0 ? settings.creatureFarmCargoFullPct : 0.95;
+    const maxPasses = settings.creatureFarmMaxPassesPerPoi > 0 ? settings.creatureFarmMaxPassesPerPoi : 6;
+    const maxSweeps = settings.creatureFarmMaxSystemSweeps > 0 ? settings.creatureFarmMaxSystemSweeps : 40;
+    const loopCap = Math.min(1, maxSweeps);
+    const disableWreckSalvaging = settings.disableWreckSalvaging === true;
+    const targetPois = getHunterPatrolProfile(bot.username)?.targetPois || [];
+
+    // Death recovery.
+    const death = await handleDeath(ctx, settings);
+    if (death === "stop") return;
+    if (death === "wait") continue;
+
+    // Status.
+    yield "get_status";
+    await bot.refreshLocation();
+    logStatus(ctx);
+
+    // Pre-hunt safety.
+    const safety = await checkRepeaterSafety(ctx, settings, justResupplied);
+    if (safety === "stopped") return;
+    if (safety === "resupply") {
+      const ex = yield* runRepeaterRouteSegment(ctx, settings, exitSteps, "exit");
+      if (ex === "stopped") continue;
+      await returnToCreatureFarmHome(ctx, settings, homeSystem, homeStation);
+      justResupplied = true;
+      continue;
+    }
+
+    // Entrance segment: get from home out to the hunting loop.
+    const ent = yield* runRepeaterRouteSegment(ctx, settings, route.entrance, "entrance");
+    if (ent === "stopped") continue;
+
+    // Hunting loop.
+    let needResupply = false;
+    let loopIdx = 0;
+    while (bot.state === "running") {
+      const targetSystem = route.loopSystems[loopIdx];
+
+      const sysSafety = await checkRepeaterSafety(ctx, settings, justResupplied);
+      if (sysSafety === "stopped") return;
+      if (sysSafety === "resupply") { needResupply = true; break; }
+
+      if (bot.system !== targetSystem) {
+        ctx.log("travel", `Repeater hunter: heading to loop system ${targetSystem}...`);
+        const arrived = await navigateToSystem(ctx, targetSystem, {
+          fuelThresholdPct: settings.refuelThreshold,
+          hullThresholdPct: settings.repairThreshold,
+          autoCloak: settings.autoCloak,
+          skipBlacklist: true,
+          isCombatBot: true,
+          joinBattles: true,
+        });
+        if (!arrived) {
+          const battleAfterNav = await getBattleStatus(ctx);
+          if (battleAfterNav) {
+            await handleNavigationBattleInterrupt(ctx, settings);
+          } else {
+            ctx.log("error", `Could not reach ${targetSystem} - retrying next cycle`);
+            await ctx.sleep(5000);
+          }
+          needResupply = true;
+          break;
+        }
+        await resubscribeObservationAfterMove(bot);
+      }
+
+      if (isLowOnFieldConsumables(bot.inventory, 1, 0)) {
+        justResupplied = true;
+      } else {
+        justResupplied = false;
+      }
+
+      const res = yield* sweepRepeaterSystemOnce(ctx, settings, targetSystem, targetPois, loopCap, cargoFullPct, maxPasses, disableWreckSalvaging, justResupplied, totalKillsRef);
+      if (res.stopped) return;
+      if (res.cargoFull) { needResupply = true; break; }
+
+      loopIdx = (loopIdx + 1) % route.loopSystems.length;
+      if (loopIdx === 0) {
+        ctx.log("info", `Repeater hunter: completed a full loop of ${route.loopSystems.length} system(s) - ${totalKillsRef.value} total kill(s)`);
+      }
+    }
+
+    if (needResupply) {
+      const ex = yield* runRepeaterRouteSegment(ctx, settings, exitSteps, "exit");
+      if (ex === "stopped") continue;
+      await returnToCreatureFarmHome(ctx, settings, homeSystem, homeStation);
+      justResupplied = true;
+      continue;
     }
   }
 }
@@ -7675,7 +8330,14 @@ export async function ensureHunterResupply(ctx: RoutineContext): Promise<void> {
 
   const hs = getHunterSettings(bot.username);
 
-  // Buying is currently disabled â€” we only withdraw from faction storage
+  // Repeater hunter uses its own explicit consumable targets (harder hunt).
+  // When set (> 0) they override the normal desired* values for this resupply.
+  const isRepeater = hs.mode === "repeater_hunter";
+  const repeaterAmmo = isRepeater && hs.repeaterDesiredAmmo > 0 ? hs.repeaterDesiredAmmo : null;
+  const repeaterShield = isRepeater && hs.repeaterDesiredShieldCharges > 0 ? hs.repeaterDesiredShieldCharges : null;
+  const repeaterFuel = isRepeater && hs.repeaterDesiredFuelCells > 0 ? hs.repeaterDesiredFuelCells : null;
+
+  // Buying is currently disabled - we only withdraw from faction storage
   const allowBuying = false;
 
   // Always try to refuel when docked at home base (free fuel)
@@ -7776,7 +8438,7 @@ export async function ensureHunterResupply(ctx: RoutineContext): Promise<void> {
   }
 
   let gotAnyAmmo = false;
-  const desiredAmmoBoxes = hs.desiredAmmoBoxes ?? -1;
+  const desiredAmmoBoxes = repeaterAmmo ?? (hs.desiredAmmoBoxes ?? -1);
   for (const ammoType of weaponAmmoTypes) {
     let typeAmmoGotten = 0;
     const ammoIndex = catalogStore.getAmmoTypeIndex();
@@ -7899,7 +8561,7 @@ export async function ensureHunterResupply(ctx: RoutineContext): Promise<void> {
     ctx.log("trade", "Skipping repair kits (disableResupply enabled)");
   }
 
-  const desiredShield = hs.desiredShieldCharges ?? 20;
+  const desiredShield = repeaterShield ?? (hs.desiredShieldCharges ?? 20);
 
   if (!hs.disableResupply) {
     const shieldIds = ["shield_charge"];
@@ -7988,7 +8650,7 @@ export async function ensureHunterResupply(ctx: RoutineContext): Promise<void> {
       { id: "premium_fuel_cell", size: getItemSize("premium_fuel_cell") },
       { id: "fuel_cell", size: getItemSize("fuel_cell") },
     ];
-    const desiredFuel = hs.desiredFuelCells ?? -1;
+    const desiredFuel = repeaterFuel ?? (hs.desiredFuelCells ?? -1);
     const fillCargo = desiredFuel < 0;
     let remainingNeed = fillCargo ? 0 : Math.max(0, desiredFuel - currentFuel);
     for (const { id, size } of fuelTypes) {

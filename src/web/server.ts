@@ -434,6 +434,29 @@ export function getFrontierSystemBlacklist(): string[] {
   return [];
 }
 
+/** Get the HARD-BAN system list from settings.
+ *
+ *  Unlike the system/frontier/temp/combat-fleet blacklists, the hard-ban list is
+ *  TRULY non-bypassable: it is enforced unconditionally inside mapStore routing
+ *  and target selection, so no routine, cloak state, Pathfinder Drive, or
+ *  faction-gate exemption can enter these systems. Use it for systems that are
+ *  lethal to any ship (e.g. repeater systems that see through cloak and turn the
+ *  whole faction kill-on-sight). */
+export function getHardBanSystems(): string[] {
+  const settings = loadSettings();
+  const raw = (settings.hard_ban_systems as any)
+           || (settings.hardBanSystems as any)
+           || [];
+  if (Array.isArray(raw)) return raw;
+  if (raw && typeof raw === 'object' && Array.isArray(raw.hard_ban_systems)) {
+    return raw.hard_ban_systems;
+  }
+  if (raw && typeof raw === 'object' && Array.isArray(raw.hardBanSystems)) {
+    return raw.hardBanSystems;
+  }
+  return [];
+}
+
 /** Combat routines that can actually kill dangerous repeaters. These are
  *  exempt from the temp danger-blacklist so they can enter a banned system and
  *  clear the threat. Keys match the ROUTINES map in botmanager.ts. */
@@ -543,6 +566,10 @@ function saveSettings(s: RoutineSettings): void {
   if (!ok) {
     console.warn(`[DiskSpace] settings.json write blocked — buffered for retry`);
   }
+  // Keep the non-bypassable hard-ban set in sync with the persisted list.
+  try {
+    mapStore.setHardBanSystems(getHardBanSystems());
+  } catch { /* best-effort */ }
 }
 
 // ── Flock settings persistence (separate file) ──────────────
@@ -1048,6 +1075,9 @@ if (!this.settings.fuel_service) {
     if (diskJson !== memJson) {
       this.settings = diskSettings;
       activeSettings = this.settings;
+      try {
+        mapStore.setHardBanSystems(getHardBanSystems());
+      } catch { /* best-effort */ }
       const dead: ServerWebSocket<WSData>[] = [];
       for (const ws of this.clients) {
         try {

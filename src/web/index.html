@@ -600,6 +600,12 @@
             </div>
             <div
               class="sidebar-item"
+              onclick="switchSettingsTab('hard_ban')"
+            >
+              Hard Ban (non-bypassable)
+            </div>
+            <div
+              class="sidebar-item"
               onclick="switchSettingsTab('gate_network')"
             >
               Gate Network
@@ -2769,19 +2775,23 @@
                 if (statusEl) statusEl.textContent = "Key saved. Click 'List Players'.";
               }
               break;
-             case "settings_updated":
-              const prevSystemBlacklist = settings.system_blacklist;
-              const prevStationBlacklist = settings.station_blacklist;
-              const prevFcSellItems = settings.fuel_cell_seller?.sellItems;
-              const prevFcLoadouts = settings.fuel_cell_seller?.blockedStationLoadouts;
-              settings = msg.settings;
-              if (settingsPanelDirty()) {
-                if (activeSettingsTab === "system_blacklist") {
-                  settings.system_blacklist = prevSystemBlacklist;
-                }
-                if (activeSettingsTab === "station_blacklist") {
-                  settings.station_blacklist = prevStationBlacklist;
-                }
+              case "settings_updated":
+               const prevSystemBlacklist = settings.system_blacklist;
+               const prevStationBlacklist = settings.station_blacklist;
+               const prevHardBan = settings.hard_ban_systems;
+               const prevFcSellItems = settings.fuel_cell_seller?.sellItems;
+               const prevFcLoadouts = settings.fuel_cell_seller?.blockedStationLoadouts;
+               settings = msg.settings;
+               if (settingsPanelDirty()) {
+                 if (activeSettingsTab === "system_blacklist") {
+                   settings.system_blacklist = prevSystemBlacklist;
+                 }
+                 if (activeSettingsTab === "station_blacklist") {
+                   settings.station_blacklist = prevStationBlacklist;
+                 }
+                 if (activeSettingsTab === "hard_ban") {
+                   settings.hard_ban_systems = prevHardBan;
+                 }
                 if (activeSettingsTab === "fuel_cell_seller") {
                   if (prevFcSellItems) {
                     settings.fuel_cell_seller = Object.assign({}, settings.fuel_cell_seller, { sellItems: prevFcSellItems });
@@ -14260,6 +14270,26 @@
         return false;
       }
 
+      function hardBanTabDirty() {
+        if (activeSettingsTab !== "hard_ban") return false;
+        const panel = document.getElementById("settingsContent");
+        if (!panel) return false;
+        const items = panel.querySelectorAll(".blacklist-item");
+        const currentList = Array.isArray(settings.hard_ban_systems)
+          ? settings.hard_ban_systems
+          : [];
+        if (items.length !== currentList.length) return true;
+        const currentSet = new Set(currentList.map((s) => s.toLowerCase()));
+        for (const item of items) {
+          const nameEl = item.querySelector(".blacklist-name");
+          if (!nameEl) continue;
+          const match = nameEl.textContent.match(/\(([^)]+)\)/);
+          if (!match) continue;
+          if (!currentSet.has(match[1].toLowerCase())) return true;
+        }
+        return false;
+      }
+
       function gateNetworkTabDirty() {
         if (activeSettingsTab !== "gate_network") return false;
         const gn = settings.gate_network || {};
@@ -14326,6 +14356,7 @@
         if (serializeSettingsPanel(panel) !== _settingsPanelSnapshot) return true;
         if (minerQuotaTabDirty()) return true;
         if (systemBlacklistTabDirty()) return true;
+        if (hardBanTabDirty()) return true;
         if (stationBlacklistTabDirty()) return true;
         if (gateNetworkTabDirty()) return true;
         if (fuelCellSellerTabDirty()) return true;
@@ -14445,6 +14476,7 @@
           system_blacklist: renderSystemBlacklistSettings,
           station_blacklist: renderStationBlacklistSettings,
           frontier_blacklist: renderFrontierBlacklistSettings,
+          hard_ban: renderHardBanSettings,
           gate_network: renderGateNetworkSettings,
           miner: renderMinerSettings,
           miner_quotas: renderMinerQuotasSettings,
@@ -15717,6 +15749,175 @@
         send({
           type: "saveSettings",
           routine: "frontier_system_blacklist",
+          settings: s,
+        });
+      }
+
+      // ── Hard Ban (non-bypassable) Settings ──────────────────────────
+      // Unlike the frontier/system blacklists, hard-banned systems can NEVER be
+      // entered by any routine — cloak, Pathfinder Drives, and faction gates do
+      // not bypass them. Use for lethal systems (e.g. repeater systems that see
+      // through cloak and turn the whole faction kill-on-sight).
+      function renderHardBanSettings(panel) {
+        let rawBlacklist = settings.hard_ban_systems;
+        if (!Array.isArray(rawBlacklist) && Array.isArray(settings.hardBanSystems)) {
+          rawBlacklist = settings.hardBanSystems;
+          settings.hard_ban_systems = rawBlacklist;
+        }
+        const blacklist = Array.isArray(rawBlacklist)
+          ? rawBlacklist
+          : rawBlacklist?.hard_ban_systems || [];
+        const blacklistSet = new Set(blacklist.map((s) => s.toLowerCase()));
+
+        const allSystems = Object.entries(mapData)
+          .map(([sysId, sys]) => ({
+            id: sysId,
+            name: sys.name || sysId,
+            isBlacklisted: blacklistSet.has(sysId.toLowerCase()),
+          }))
+          .sort((a, b) => a.name.localeCompare(b.name));
+
+        const blacklistedSystems = allSystems.filter((s) => s.isBlacklisted);
+        const availableSystems = allSystems.filter((s) => !s.isBlacklisted);
+
+        const blacklistedRows =
+          blacklistedSystems.length > 0
+            ? blacklistedSystems
+                .map(
+                  (s) => `
+        <div class="blacklist-item">
+          <span class="blacklist-name">${esc(s.name)} <span class="blacklist-id">(${esc(s.id)})</span></span>
+          <button class="sm danger" onclick="removeFromHardBan('${esc(s.id)}')">Remove</button>
+        </div>
+      `,
+                )
+                .join("")
+            : '<div class="blacklist-empty">No systems hard-banned. Add lethal systems (e.g. repeater systems that see through cloak) below.</div>';
+
+        const systemOptions =
+          availableSystems.length > 0
+            ? availableSystems
+                .map(
+                  (s) =>
+                    `<option value="${esc(s.id)}">${esc(s.name)} (${esc(s.id)})</option>`,
+                )
+                .join("")
+            : '<option value="">All known systems are hard-banned</option>';
+
+        const manualEntryHelp =
+          availableSystems.length > 0
+            ? "Enter system names or IDs, separated by commas. Hard-banned systems can NEVER be entered by any bot (cloak and Pathfinder Drives do NOT bypass this)."
+            : "All known systems are already hard-banned. Remove systems above to add new ones.";
+
+        panel.innerHTML = `
+    <h3>Hard Ban (non-bypassable)</h3>
+    <div class="settings-desc">
+      <strong>⛔ Truly non-bypassable</strong> — Systems here can NEVER be entered by any routine.
+      Cloaking, Pathfinder Drives, and faction jump gates do <strong>not</strong> bypass this list.
+      <br><br>
+      Use this for systems that are lethal to any ship — e.g. repeater systems that see through
+      cloak and make the whole faction kill-on-sight when any member kills a repeater.
+    </div>
+    
+    <div class="blacklist-section">
+      <div class="blacklist-header">
+        <span>Hard-Banned Systems (${blacklistedSystems.length})</span>
+      </div>
+      <div class="blacklist-list">
+        ${blacklistedRows}
+      </div>
+    </div>
+    
+    <div class="blacklist-section" style="margin-top:16px">
+      <div class="blacklist-header">
+        <span>Add Systems</span>
+      </div>
+      <div class="blacklist-add">
+        <div class="blacklist-add-row">
+          <select id="hard-ban-select" style="flex:1;min-width:200px">
+            <option value="">(select a system)</option>
+            ${systemOptions}
+          </select>
+          <button class="primary sm" onclick="addToHardBanFromSelect()">Add to Hard Ban</button>
+        </div>
+        
+        <div class="blacklist-divider">
+          <span>OR</span>
+        </div>
+        
+        <div class="blacklist-add-row">
+          <input 
+            type="text" 
+            id="hard-ban-manual-entry" 
+            placeholder="e.g., greenrust, repeater_system_2" 
+            style="flex:1;min-width:200px"
+            ${availableSystems.length === 0 ? "disabled" : ""}
+          />
+          <button class="primary sm" onclick="addToHardBanFromText()" ${availableSystems.length === 0 ? "disabled" : ""}>Add to Hard Ban</button>
+        </div>
+        <div class="blacklist-hint">${manualEntryHelp}</div>
+      </div>
+    </div>
+    
+    <div class="settings-save-bar">
+      <button class="primary" onclick="saveHardBanSettings()">Save Settings</button>
+    </div>
+  `;
+      }
+
+      function addToHardBanFromSelect() {
+        const select = document.getElementById("hard-ban-select");
+        const systemId = select.value;
+        if (!systemId) return;
+        if (!Array.isArray(settings.hard_ban_systems)) {
+          settings.hard_ban_systems = [];
+        }
+        if (!settings.hard_ban_systems.includes(systemId)) {
+          settings.hard_ban_systems.push(systemId);
+        }
+        rerenderCurrentSettings();
+      }
+
+      function addToHardBanFromText() {
+        const input = document.getElementById("hard-ban-manual-entry");
+        const text = input.value.trim();
+        if (!text) return;
+        if (!Array.isArray(settings.hard_ban_systems)) {
+          settings.hard_ban_systems = [];
+        }
+        const systems = text
+          .split(",")
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0);
+        for (const system of systems) {
+          const match = Object.entries(mapData).find(
+            ([id, data]) =>
+              id.toLowerCase() === system.toLowerCase() ||
+              (data.name || "").toLowerCase() === system.toLowerCase(),
+          );
+          const systemId = match ? match[0] : system;
+          if (!settings.hard_ban_systems.includes(systemId)) {
+            settings.hard_ban_systems.push(systemId);
+          }
+        }
+        input.value = "";
+        rerenderCurrentSettings();
+      }
+
+      function removeFromHardBan(systemId) {
+        if (!Array.isArray(settings.hard_ban_systems)) return;
+        settings.hard_ban_systems = settings.hard_ban_systems.filter(
+          (s) => s.toLowerCase() !== systemId.toLowerCase(),
+        );
+        rerenderCurrentSettings();
+      }
+
+      function saveHardBanSettings() {
+        const s = settings.hard_ban_systems || [];
+        settings.hard_ban_systems = s;
+        send({
+          type: "saveSettings",
+          routine: "hard_ban_systems",
           settings: s,
         });
       }
@@ -34312,9 +34513,59 @@ ${generateMissionStepsHtml()}
             ct.isolatedRoute[index][field] = value;
           }
          settings.civilian_transport = ct;
-       }
+        }
 
-       // ── Glass Miner Route Profile Helpers ──────────────────────────────
+        // ── Repeater Hunter Route Helpers ──────────────────────────────────
+        function repeaterRouteEnsure() {
+          const h = settings.hunter || (settings.hunter = {});
+          if (!h.repeaterHunterRoute || typeof h.repeaterHunterRoute !== "object") {
+            h.repeaterHunterRoute = { entrance: [], loopSystems: [], exit: [] };
+          }
+          const r = h.repeaterHunterRoute;
+          if (!Array.isArray(r.entrance)) r.entrance = [];
+          if (!Array.isArray(r.loopSystems)) r.loopSystems = [];
+          if (!Array.isArray(r.exit)) r.exit = [];
+          settings.hunter = h;
+          return r;
+        }
+        function addRepeaterRouteStep(seg) {
+          const r = repeaterRouteEnsure();
+          r[seg].push({ system: "", degree: null, dock: false, refuel: false });
+          renderHunterSettings(document.getElementById("settingsContent"));
+        }
+        function removeRepeaterRouteStep(seg, index) {
+          const r = repeaterRouteEnsure();
+          r[seg].splice(index, 1);
+          renderHunterSettings(document.getElementById("settingsContent"));
+        }
+        function updateRepeaterRouteStep(seg, index, field, value) {
+          const r = repeaterRouteEnsure();
+          if (!r[seg] || !r[seg][index]) return;
+          if (field === "degree") {
+            r[seg][index].degree = value === "" ? null : parseFloat(value);
+          } else if (field === "dock" || field === "refuel") {
+            r[seg][index][field] = Boolean(value);
+          } else {
+            r[seg][index][field] = value;
+          }
+          settings.hunter = settings.hunter || {};
+        }
+        function addRepeaterLoopSystem() {
+          const r = repeaterRouteEnsure();
+          const sel = document.getElementById("repeater-loop-system-select");
+          const sysId = sel ? sel.value : "";
+          if (sysId && !r.loopSystems.includes(sysId)) {
+            r.loopSystems.push(sysId);
+            renderHunterSettings(document.getElementById("settingsContent"));
+          }
+        }
+        function removeRepeaterLoopSystem(index) {
+          const r = repeaterRouteEnsure();
+          r.loopSystems.splice(index, 1);
+          renderHunterSettings(document.getElementById("settingsContent"));
+        }
+
+        // ── Glass Miner Route Profile Helpers ──────────────────────────────
 
       function addGlassMinerRouteProfile() {
         const g = settings.glass_miner || {};
@@ -35113,6 +35364,83 @@ ignoreBlacklist: document.getElementById(
         const fleetRefuelThreshold = h.fleetRefuelThreshold ?? h.refuelThreshold ?? 40;
         const showBoardingSettings =
           hunterMode === "boarding" || isFleetArenaMode(hunterMode);
+
+        const repeaterDesiredAmmo = h.repeaterDesiredAmmo ?? 0;
+        const repeaterDesiredShieldCharges = h.repeaterDesiredShieldCharges ?? 0;
+        const repeaterDesiredFuelCells = h.repeaterDesiredFuelCells ?? 0;
+        const repeaterRouteRaw = h.repeaterHunterRoute || {};
+        const repeaterEntrance = Array.isArray(repeaterRouteRaw.entrance)
+          ? repeaterRouteRaw.entrance
+          : [];
+        const repeaterLoopSystems = Array.isArray(repeaterRouteRaw.loopSystems)
+          ? repeaterRouteRaw.loopSystems
+          : [];
+        const repeaterExit = Array.isArray(repeaterRouteRaw.exit)
+          ? repeaterRouteRaw.exit
+          : [];
+        function routeSysOpts(selected) {
+          let opts = '<option value="">(none)</option>';
+          for (const sys of [...knownSystems].sort((a, b) =>
+            (a.name || a.id || "").localeCompare(b.name || b.id || ""),
+          )) {
+            const sel = sys.id === (selected || "") ? " selected" : "";
+            const label = sys.name ? `${sys.name} (${sys.id})` : sys.id;
+            opts += `<option value="${esc(sys.id)}"${sel}>${esc(label)}</option>`;
+          }
+          return opts;
+        }
+        function repeaterStepCards(steps, seg) {
+          return steps
+            .map(
+              (step, idx) =>
+                '<div class="route-step-card" style="border:1px solid #333;border-radius:8px;padding:10px;margin-top:10px;background:#1e1e1e">' +
+                '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">' +
+                "<strong>" +
+                seg +
+                " " +
+                (idx + 1) +
+                "</strong>" +
+                '<button class="btn sm danger" onclick="removeRepeaterRouteStep(\'' +
+                seg +
+                "', " +
+                idx +
+                ')">Remove</button>' +
+                "</div>" +
+                '<div class="setting-row"><div><div class="setting-label">System</div></div>' +
+                '<select onchange="updateRepeaterRouteStep(\'' +
+                seg +
+                "', " +
+                idx +
+                ", 'system', this.value)\">" +
+                routeSysOpts(step.system || "") +
+                "</select></div>" +
+                '<div class="setting-row"><div><div class="setting-label">Pathfinder jump angle (deg, optional)</div></div>' +
+                '<input type="number" step="0.01" value="' +
+                (step.degree !== null && step.degree !== undefined ? step.degree : "") +
+                '" onchange="updateRepeaterRouteStep(\'' +
+                seg +
+                "', " +
+                idx +
+                ", 'degree', this.value)\" placeholder=\"none\"></div>" +
+                '<div style="margin-top:6px">' +
+                '<label><input type="checkbox"' +
+                (step.dock ? " checked" : "") +
+                ' onchange="updateRepeaterRouteStep(\'' +
+                seg +
+                "', " +
+                idx +
+                ", 'dock', this.checked)\"> Dock here</label>" +
+                ' <label style="margin-left:12px"><input type="checkbox"' +
+                (step.refuel ? " checked" : "") +
+                ' onchange="updateRepeaterRouteStep(\'' +
+                seg +
+                "', " +
+                idx +
+                ", 'refuel', this.checked)\"> Refuel here</label>" +
+                "</div></div>",
+            )
+            .join("");
+        }
 
         const tierOptions = ["small", "medium", "large", "capitol", "boss"];
         const tierOpts = tierOptions
@@ -35918,10 +36246,59 @@ ignoreBlacklist: document.getElementById(
          </select>
        </div>
 
-       <div class="settings-save-bar">
-       <button class="primary" onclick="saveHunterSettings()">Save Settings</button>
-     </div>
-  `;
+        <div style="margin-top:18px;padding:10px;border:1px solid #3a5a5a;border-radius:6px;background:#1d2a2a">
+          <div class="setting-label" style="color:#9be7ff">Repeater Hunter Route (required)</div>
+          <div class="setting-desc" style="margin-bottom:8px">The repeater hunter requires an explicit three-segment route. <b>Entrance</b> gets you from home out to the hunt, <b>Loop systems</b> are hunted repeatedly in order, and <b>Exit</b> returns you home to deposit and replenish. Leave Exit empty to auto-derive it as the reverse of the Entrance. A step can normal-jump to a system, then optionally perform a Pathfinder jump at the given absolute bearing, then optionally dock and/or refuel.</div>
+
+          <div class="setting-label" style="margin-top:10px">Entrance Segment</div>
+          <div class="setting-row"><div style="flex:1"></div><button class="btn" onclick="addRepeaterRouteStep('entrance')">+ Add Entrance Step</button></div>
+          <div id="repeaterEntranceContainer">${repeaterStepCards(repeaterEntrance, "entrance")}</div>
+
+          <div class="setting-label" style="margin-top:16px">Loop Systems (hunted repeatedly, in order)</div>
+          <div class="setting-row">
+            <div style="flex:1"></div>
+            <select id="repeater-loop-system-select">${routeSysOpts("")}</select>
+            <button class="btn" onclick="addRepeaterLoopSystem()">+ Add Loop System</button>
+          </div>
+          <div id="repeaterLoopContainer" style="margin-top:8px">
+            ${repeaterLoopSystems
+              .map(
+                (sysId, idx) =>
+                  '<span class="chip" style="display:inline-block;margin:2px;padding:4px 8px;border:1px solid #3a5a5a;border-radius:12px;background:#22333a">' +
+                  esc(sysId) +
+                  ' <a href="#" style="color:#ff9b9b;text-decoration:none" onclick="event.preventDefault();removeRepeaterLoopSystem(' +
+                  idx +
+                  ')">x</a></span>',
+              )
+              .join("")}
+          </div>
+
+          <div class="setting-label" style="margin-top:16px">Exit Segment (leave empty to reverse the Entrance)</div>
+          <div class="setting-row"><div style="flex:1"></div><button class="btn" onclick="addRepeaterRouteStep('exit')">+ Add Exit Step</button></div>
+          <div id="repeaterExitContainer">${repeaterStepCards(repeaterExit, "exit")}</div>
+        </div>
+
+        <div style="margin-top:18px;padding:10px;border:1px solid #5a3a3a;border-radius:6px;background:#2a1d1d">
+          <div class="setting-label" style="color:#ff9b9b">Repeater Consumable Requirements (required)</div>
+          <div class="setting-desc" style="margin-bottom:8px">Repeater hunts are harder than creature or pirate hunts, so the mode refuses to run until all three targets are set above 0. The bot returns home to top up to these levels.</div>
+          <div class="setting-row">
+            <div><div class="setting-label">Desired Ammo (count)</div><div class="setting-hint">Total ammo rounds to keep stocked for repeater hunts.</div></div>
+            <input type="number" id="set-hunter-repeaterDesiredAmmo" min="0" max="9999" value="${repeaterDesiredAmmo}">
+          </div>
+          <div class="setting-row">
+            <div><div class="setting-label">Desired Shield Charges (count)</div><div class="setting-hint">shield_charge items to keep stocked for repeater hunts.</div></div>
+            <input type="number" id="set-hunter-repeaterDesiredShieldCharges" min="0" max="500" value="${repeaterDesiredShieldCharges}">
+          </div>
+          <div class="setting-row">
+            <div><div class="setting-label">Desired Fuel Cells (count)</div><div class="setting-hint">military_fuel_cell items to keep stocked for repeater hunts.</div></div>
+            <input type="number" id="set-hunter-repeaterDesiredFuelCells" min="0" max="2000" value="${repeaterDesiredFuelCells}">
+          </div>
+        </div>
+
+        <div class="settings-save-bar">
+        <button class="primary" onclick="saveHunterSettings()">Save Settings</button>
+      </div>
+   `;
       }
 
       function saveHunterSettings() {
@@ -36090,6 +36467,29 @@ ignoreBlacklist: document.getElementById(
             document.getElementById("set-hunter-creatureFarmRecordKills")?.value === "true",
           creatureFarmUseHistoricalData:
             document.getElementById("set-hunter-creatureFarmUseHistoricalData")?.value === "true",
+          repeaterHunterRoute: (function () {
+            const r = settings.hunter?.repeaterHunterRoute;
+            return {
+              entrance: Array.isArray(r?.entrance) ? r.entrance : [],
+              loopSystems: Array.isArray(r?.loopSystems) ? r.loopSystems : [],
+              exit: Array.isArray(r?.exit) ? r.exit : [],
+            };
+          })(),
+          repeaterDesiredAmmo:
+            parseInt(
+              document.getElementById("set-hunter-repeaterDesiredAmmo")?.value,
+              10,
+            ) || 0,
+          repeaterDesiredShieldCharges:
+            parseInt(
+              document.getElementById("set-hunter-repeaterDesiredShieldCharges")?.value,
+              10,
+            ) || 0,
+          repeaterDesiredFuelCells:
+            parseInt(
+              document.getElementById("set-hunter-repeaterDesiredFuelCells")?.value,
+              10,
+            ) || 0,
         };
         send({ type: "saveSettings", routine: "hunter", settings: s });
         settings.hunter = s;

@@ -1556,6 +1556,19 @@ docked = false;
       const payloadRec = (payload as Record<string, unknown> | undefined);
       const t = payloadRec?.target_system ?? payloadRec?.target ?? payloadRec?.id;
       const bearing = typeof t === "number" ? t : (typeof t === "string" && t.trim() !== "" && !isNaN(Number(t)) ? Number(t) : null);
+      // Non-bypassable hard-ban guard: never jump into a hard-banned system,
+      // regardless of cloak, Pathfinder Drive, or routine. For a pathfinder
+      // bearing jump, simulate the landing and block if it lands in one.
+      if (bearing !== null) {
+        const landing = mapStore.simulatePathfinderLanding(this.system, bearing);
+        if (landing && mapStore.isHardBanned(landing.systemId)) {
+          this.log("error", `⛔ [hardban] Pathfinder jump at bearing ${bearing}° would land in ${landing.systemId} — refusing`);
+          return { error: { code: "hard_banned_system", message: `Landing system ${landing.systemId} is hard-banned (non-bypassable).` }, result: undefined, notifications: [] };
+        }
+      } else if (typeof t === "string" && t.trim() !== "" && mapStore.isHardBanned(t)) {
+        this.log("error", `⛔ [hardban] Jump to ${t} refused — system is hard-banned (non-bypassable)`);
+        return { error: { code: "hard_banned_system", message: `System ${t} is hard-banned (non-bypassable).` }, result: undefined, notifications: [] };
+      }
       if (bearing !== null) {
         if (!this.hasPathfinderDrive) {
           await this.refreshShipMods();

@@ -392,6 +392,10 @@ class MapStore {
   // Frontier-system lookup, rebuilt whenever mapGeneration changes.
   private frontierSystemIds: Set<string> | null = null;
   private frontierSystemGeneration = -1;
+  // Hard-ban systems: TRULY non-bypassable. Enforced unconditionally in routing
+  // and target selection regardless of the blacklist a caller passes (so cloak,
+  // Pathfinder Drives, and routine exemptions cannot enter them). Lowercased ids.
+  private hardBanSystems = new Set<string>();
 
   constructor() {
     this.data = this.load();
@@ -1577,6 +1581,7 @@ class MapStore {
   findNearestStationSystem(fromSystemId: string, blacklist?: string[], approvedSet?: Set<string>, deniedSet?: Set<string>): { systemId: string; poiId: string; poiName: string; hops: number } | null {
     const blacklistArr = Array.isArray(blacklist) ? blacklist : [];
     const blacklistSet = new Set(blacklistArr.map(s => s.toLowerCase()));
+    for (const id of this.hardBanSystems) blacklistSet.add(id);
     const denied = deniedSet && deniedSet.size > 0 ? new Set(Array.from(deniedSet).map(s => s.toLowerCase())) : null;
 
     const isApproved = (sysId: string, poiId: string): boolean => {
@@ -1708,6 +1713,7 @@ class MapStore {
 
     const blacklistArr = Array.isArray(blacklist) ? blacklist : [];
     const blacklistSet = new Set(blacklistArr.map(s => s.toLowerCase()));
+    for (const id of this.hardBanSystems) blacklistSet.add(id);
 
     for (const [sysId, sys] of Object.entries(this.data.systems)) {
       if (skipPirateSystems && this.isPirateSystem(sysId)) {
@@ -1853,6 +1859,7 @@ isHidden: poi.hidden ?? false,
 const locations = this.findOreLocations(oreId, blacklist, true, includeDeepCoreOnly);
     const blacklistArr = Array.isArray(blacklist) ? blacklist : [];
     const blacklistSet = new Set(blacklistArr.map(s => s.toLowerCase()));
+    for (const id of this.hardBanSystems) blacklistSet.add(id);
     
     // Ship parameters with defaults
     const speed = shipSpeed || 1;
@@ -2026,6 +2033,7 @@ const locations = this.findOreLocations(oreId, blacklist, true, includeDeepCoreO
 const locations = this.findOreLocations(oreId, blacklist, true, includeDeepCoreOnly);
     const blacklistArr = Array.isArray(blacklist) ? blacklist : [];
     const blacklistSet = new Set(blacklistArr.map(s => s.toLowerCase()));
+    for (const id of this.hardBanSystems) blacklistSet.add(id);
 
     const results: Array<{
       systemId: string;
@@ -2116,6 +2124,8 @@ const locations = this.findOreLocations(oreId, blacklist, true, includeDeepCoreO
   findRouteWithMode(fromSystemId: string, toSystemId: string, blacklist?: string[], useNoPirate: boolean = false, allowWormholes: boolean = false, excludeFrontierWormholes: boolean = false): string[] | null {
     const blacklistArr = Array.isArray(blacklist) ? blacklist : [];
     const blacklistSet = new Set(blacklistArr.map(s => s.toLowerCase()));
+    // Hard-ban is non-bypassable regardless of the caller's blacklist.
+    for (const id of this.hardBanSystems) blacklistSet.add(id);
 
     // Resolve BEFORE the identity check: callers routinely pass display names
     // ("Tau Ceti") for one end and ids ("tau_ceti") for the other.
@@ -2127,6 +2137,9 @@ const locations = this.findOreLocations(oreId, blacklist, true, includeDeepCoreO
     }
 
     if (fromId === toId) return [fromId];
+
+    // Never route into a hard-banned system.
+    if (this.isHardBanned(toId)) return null;
 
     const precalcRoutes = useNoPirate ? this.precalcNoPirateRoutes : this.precalcRoutes;
     // When wormholes are allowed we must NOT short-circuit on the precalc cache:
@@ -2303,11 +2316,13 @@ const locations = this.findOreLocations(oreId, blacklist, true, includeDeepCoreO
     */
   private tryFindWormholeRoute(fromSystemId: string, toSystemId: string, blacklist: string[], excludeFrontierWormholes: boolean = false): string[] | null {
     const blacklistSet = new Set(blacklist.map(s => s.toLowerCase()));
-    
+    for (const id of this.hardBanSystems) blacklistSet.add(id);
+
     // Normalize system IDs
     const fromId = this.findSystemIdCaseInsensitive(fromSystemId);
     const toId = this.findSystemIdCaseInsensitive(toSystemId);
     if (!fromId || !toId) return null;
+    if (this.isHardBanned(toId)) return null;
     
     // Get all active wormholes
     const activeWormholes = this.getActiveWormholes();
@@ -2378,8 +2393,12 @@ const locations = this.findOreLocations(oreId, blacklist, true, includeDeepCoreO
    *  This is the only route every caller can actually fly, one `jump` per hop. */
   private findRegularBfsRoute(fromSystemId: string, toSystemId: string, blacklist: string[]): string[] | null {
     if (fromSystemId === toSystemId) return [fromSystemId];
-    
+
+    // Hard-ban is non-bypassable: never route INTO a hard-banned system.
+    if (this.isHardBanned(toSystemId)) return null;
+
     const blacklistSet = new Set(blacklist.map(s => s.toLowerCase()));
+    for (const id of this.hardBanSystems) blacklistSet.add(id);
     const visited = new Set<string>([fromSystemId]);
     const queue: Array<{ id: string; path: string[] }> = [
       { id: fromSystemId, path: [fromSystemId] },
@@ -3148,6 +3167,30 @@ const locations = this.findOreLocations(oreId, blacklist, true, includeDeepCoreO
       this.frontierSystemGeneration = this.mapGeneration;
     }
     return this.frontierSystemIds.has(looseSystemKey(systemId));
+  }
+
+  /** Replace the hard-ban set (lowercased ids). Called from settings sync. */
+  setHardBanSystems(systemIds: string[]): void {
+    this.hardBanSystems = new Set(
+      (Array.isArray(systemIds) ? systemIds : [])
+        .filter((s): s is string => typeof s === "string" && s.length > 0)
+        .map((s) => s.toLowerCase()),
+    );
+  }
+
+  /** Whether a system is hard-banned (non-bypassable). */
+  isHardBanned(systemId: string): boolean {
+    if (!systemId) return false;
+    return this.hardBanSystems.has(this.resolveSystemId(systemId)?.toLowerCase() ?? systemId.toLowerCase())
+      || this.hardBanSystems.has(systemId.toLowerCase());
+  }
+
+  /** Union the hard-ban set into a blacklist array (returns a new array). */
+  applyHardBan(blacklist?: string[]): string[] {
+    if (this.hardBanSystems.size === 0) return Array.isArray(blacklist) ? blacklist : [];
+    const out = new Set((Array.isArray(blacklist) ? blacklist : []).map((s) => s.toLowerCase()));
+    for (const id of this.hardBanSystems) out.add(id);
+    return [...out];
   }
 
   /**

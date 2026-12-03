@@ -105,23 +105,24 @@ export class LivePassengersStore {
     try {
       this.data.lastUpdated = nowISO();
       this.data.passengers = Object.fromEntries(this.passengers);
-      this.data.stations = Object.fromEntries(
-        [...this.stationIndex.entries()].map(([key, ids]) => {
-          const { system, station } = parseStationKey(key);
-          const snapshot: StationSnapshot = {
-            station,
-            system,
-            count: ids.size,
-            updatedAt: nowISO(),
-          };
-          const existing = this.data.stations[key];
-          if (existing) {
-            snapshot.stationName = existing.stationName;
-            snapshot.systemName = existing.systemName;
-          }
-          return [key, snapshot];
-        }),
-      );
+      const stations: Record<string, StationSnapshot> = {};
+      for (const [key, ids] of this.stationIndex.entries()) {
+        const { system, station } = parseStationKey(key);
+        const existing = this.data.stations[key];
+        stations[key] = {
+          station,
+          system,
+          count: ids.size,
+          // Preserve the per-station timestamp: only the station that was
+          // actually (re)scanned should look freshly updated. Resetting every
+          // station's updatedAt here would defeat the freshness/TTL check and
+          // make the cumulative roster look live forever.
+          updatedAt: existing?.updatedAt ?? nowISO(),
+          stationName: existing?.stationName,
+          systemName: existing?.systemName,
+        };
+      }
+      this.data.stations = stations;
       const payload = JSON.stringify(this.data, null, 2) + "\n";
       safeWriteFileSync(LIVE_PASSENGERS_FILE, payload, Buffer.byteLength(payload, "utf-8"));
     } catch {
@@ -221,6 +222,50 @@ export class LivePassengersStore {
   get(citizenId: string): LivePassenger | undefined {
     this.ensureLoaded();
     return this.passengers.get(this.normalizeId(citizenId));
+  }
+
+  /**
+   * Reconcile a station's roster against an authoritative live scan. Any
+   * passenger previously recorded as waiting here but absent from
+   * `currentIds` has been picked up or left, so they are removed from this
+   * station (and deleted entirely when they are not waiting anywhere else).
+   * This keeps the roster reflecting who is *actually* waiting rather than a
+   * cumulative tally of everyone ever seen.
+   */
+  pruneStation(systemId: string, stationId: string, currentIds: string[]): number {
+    this.ensureLoaded();
+    const key = stationKey(systemId, stationId);
+    const current = new Set(currentIds.map(id => this.normalizeId(id)).filter(Boolean));
+    const prev = this.stationIndex.get(key);
+    if (!prev) return 0;
+
+    let removed = 0;
+    for (const id of Array.from(prev)) {
+      if (current.has(id)) continue;
+      prev.delete(id);
+      removed++;
+      const waitingElsewhere = Array.from(this.stationIndex.values()).some(s => s.has(id));
+      if (!waitingElsewhere) this.passengers.delete(id);
+    }
+
+    if (prev.size === 0) {
+      this.stationIndex.delete(key);
+    }
+
+    if (removed > 0) {
+      const existing = this.data.stations[key];
+      this.data.stations[key] = {
+        station: stationId,
+        stationName: existing?.stationName,
+        system: systemId,
+        systemName: existing?.systemName,
+        count: prev.size,
+        updatedAt: nowISO(),
+      };
+      this.save();
+    }
+
+    return removed;
   }
 
   getAll(): LivePassenger[] {

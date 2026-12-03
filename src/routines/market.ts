@@ -694,6 +694,14 @@ export const marketRoutine: Routine = async function* (ctx: RoutineContext) {
               );
               if (!prev) newPassengers++;
             }
+            // Drop anyone from the roster who was waiting here last scan but is
+            // gone now (picked up / departed), so counts reflect who is truly
+            // waiting instead of a cumulative all-time tally.
+            livePassengers.pruneStation(
+              bot.system,
+              bot.poi,
+              parsed.waiting.map(p => p.citizen_id),
+            );
             ctx.log("info", `Live passengers: ${parsed.count} waiting at ${bot.poi} (${newPassengers} new), ${livePassengers.getCount()} tracked overall`);
           }
         }

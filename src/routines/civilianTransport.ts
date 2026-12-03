@@ -1300,6 +1300,14 @@ async function fetchStationPassengers(
   const parsed = parseStationPassengers(resp.result);
   if (!parsed) return null;
 
+  // Authoritative live scan: reconcile the roster so passengers who were
+  // picked up / left no longer count as waiting at this station.
+  livePassengers.pruneStation(
+    systemId,
+    stationId,
+    parsed.waiting.map(p => p.citizen_id),
+  );
+
    // Populate the lounge store with transit_lounge passengers from the API
   // response so achievement-mode bots can pick them up from home base. Only
   // reconcile against actual lounge contents when at the home station, so an

@@ -4139,6 +4139,12 @@ async function navigateToSystemOrPathfinder(
   const targetLower = targetSystem.toLowerCase();
   if ((bot.system || "").toLowerCase() === targetLower) return true;
 
+  // Does a normal (in-graph) route exist? If so, a navigation failure is
+  // transient (e.g. a combat interruption) - never pathfinder between linked
+  // systems. Pathfinder is only for genuine frontier gaps with no normal route.
+  const route = mapStore.findRoute(bot.system || "", targetSystem, []);
+  const hasNormalRoute = Array.isArray(route) && route.length > 1;
+
   ctx.log("travel", `Navigating to ${targetSystem}`);
   const ok = await navigateToSystem(ctx, targetSystem, {
     fuelThresholdPct: settings.refuelThreshold,
@@ -4154,6 +4160,18 @@ async function navigateToSystemOrPathfinder(
       await resubscribeObservationAfterMove(bot);
       return true;
     }
+  }
+
+  if (hasNormalRoute) {
+    ctx.log("warn", `Normal navigation to ${targetSystem} failed (a route exists) - not pathfinding; will retry`);
+    return false;
+  }
+
+  // Genuine frontier gap: pathfinder there, but never while in combat.
+  const battle = await getBattleStatus(ctx);
+  if (battle) {
+    ctx.log("warn", `In battle - cannot pathfinder to ${targetSystem} yet`);
+    return false;
   }
   ctx.log("warn", `No normal route to ${targetSystem} - using pathfinder drive`);
   return await pathfinderJumpToSystem(ctx, targetSystem, maxJumps);
@@ -4582,6 +4600,27 @@ async function* sweepRepeaterSystemOnce(
 }
 
 /**
+ * Run the exit segment, then get home (pathfinding across the frontier gap when
+ * no normal route exists) and resupply. returnToCreatureFarmHome only normal-
+ * jumps, so we first ensure we are in the home system via the pathfinder.
+ */
+async function* repeaterExitAndResupply(
+  ctx: RoutineContext,
+  settings: ReturnType<typeof getHunterSettings>,
+  exitSteps: RepeaterRouteStep[],
+  homeSystem: string,
+  homeStation: string,
+): AsyncGenerator<string, void, void> {
+  const { bot } = ctx;
+  const ex = yield* runRepeaterRouteSegment(ctx, settings, exitSteps, "exit");
+  if (ex === "stopped") return;
+  if (homeSystem && (bot.system || "").toLowerCase() !== homeSystem.toLowerCase()) {
+    await navigateToSystemOrPathfinder(ctx, homeSystem, settings);
+  }
+  await returnToCreatureFarmHome(ctx, settings, homeSystem, homeStation);
+}
+
+/**
  * Route-driven repeater hunter. Requires a configured route (entrance / loop
  * systems / exit) and explicit repeater consumable targets. Runs the entrance
  * segment, hunts the loop systems repeatedly, and on any resupply need runs the
@@ -4633,9 +4672,7 @@ async function* repeaterHunterRouteRoutine(ctx: RoutineContext): AsyncGenerator<
     const safety = await checkRepeaterSafety(ctx, settings, justResupplied);
     if (safety === "stopped") return;
     if (safety === "resupply") {
-      const ex = yield* runRepeaterRouteSegment(ctx, settings, exitSteps, "exit");
-      if (ex === "stopped") continue;
-      await returnToCreatureFarmHome(ctx, settings, homeSystem, homeStation);
+      yield* repeaterExitAndResupply(ctx, settings, exitSteps, homeSystem, homeStation);
       justResupplied = true;
       continue;
     }
@@ -4687,9 +4724,7 @@ async function* repeaterHunterRouteRoutine(ctx: RoutineContext): AsyncGenerator<
     }
 
     if (needResupply) {
-      const ex = yield* runRepeaterRouteSegment(ctx, settings, exitSteps, "exit");
-      if (ex === "stopped") continue;
-      await returnToCreatureFarmHome(ctx, settings, homeSystem, homeStation);
+      yield* repeaterExitAndResupply(ctx, settings, exitSteps, homeSystem, homeStation);
       justResupplied = true;
       continue;
     }

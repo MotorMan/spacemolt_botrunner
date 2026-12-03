@@ -35414,7 +35414,7 @@ ignoreBlacklist: document.getElementById(
                 ", 'system', this.value)\">" +
                 routeSysOpts(step.system || "") +
                 "</select></div>" +
-                '<div class="setting-row"><div><div class="setting-label">Pathfinder jump angle (deg, optional)</div></div>' +
+                '<div class="setting-row"><div><div class="setting-label">Pathfinder jump angle (deg, optional override)</div></div>' +
                 '<input type="number" step="0.01" value="' +
                 (step.degree !== null && step.degree !== undefined ? step.degree : "") +
                 '" onchange="updateRepeaterRouteStep(\'' +
@@ -36248,7 +36248,7 @@ ignoreBlacklist: document.getElementById(
 
         <div style="margin-top:18px;padding:10px;border:1px solid #3a5a5a;border-radius:6px;background:#1d2a2a">
           <div class="setting-label" style="color:#9be7ff">Repeater Hunter Route (required)</div>
-          <div class="setting-desc" style="margin-bottom:8px">The repeater hunter requires an explicit three-segment route. <b>Entrance</b> gets you from home out to the hunt, <b>Loop systems</b> are hunted repeatedly in order, and <b>Exit</b> returns you home to deposit and replenish. Leave Exit empty to auto-derive it as the reverse of the Entrance. A step can normal-jump to a system, then optionally perform a Pathfinder jump at the given absolute bearing, then optionally dock and/or refuel.</div>
+          <div class="setting-desc" style="margin-bottom:8px">The repeater hunter requires an explicit three-segment route. <b>Entrance</b> gets you from home out to the hunt, <b>Loop systems</b> are hunted repeatedly in order, and <b>Exit</b> returns you home to deposit and replenish. Leave Exit empty to auto-derive it as the reverse of the Entrance. Each step names a destination <b>System</b>: the bot normal-jumps there if a route exists, otherwise it pathfinder-jumps using a bearing computed from map data (no manual angle needed). The <b>Pathfinder jump angle</b> is an optional manual override.</div>
 
           <div class="setting-label" style="margin-top:10px">Entrance Segment</div>
           <div class="setting-row"><div style="flex:1"></div><button class="btn" onclick="addRepeaterRouteStep('entrance')">+ Add Entrance Step</button></div>

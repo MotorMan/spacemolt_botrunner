@@ -143,7 +143,7 @@ import type { Bot } from "../bot.js";
 import { fleetStatus, fleetDock, fleetUndock } from "./fleet.js";
 import type { PirateTier, NearbyEntity } from "./battle.js";
 import type { PrizeInfo } from "../types/game.js";
-import { executePathfinderJumpToBearing } from "./pathfinder.js";
+import { executePathfinderJumpToBearing, calculateBearingToTarget } from "./pathfinder.js";
 import {
   parseNearby,
   isPirateTarget,
@@ -627,13 +627,16 @@ export interface HunterPatrolProfile {
 /**
  * One step of a repeater-hunter route segment (entrance or exit).
  *
- * A step is executed as: normal-jump to `system` (auto-routed via find_route
- * from wherever we currently are), then — if `degree` is set — perform a
- * Pathfinder Drive jump at that absolute bearing FROM that system (the drift
- * lands us in a new, usually uncharted system). Finally, if `dock` is true we
- * dock at a station in the current system, and if `refuel` is true we refuel
- * there (requires being docked). This mirrors the civilian-transport isolated
- * route step, trimmed to what a combat hunter needs.
+ * `system` is the step's DESTINATION. The routine first tries a normal jump
+ * there; if no normal route exists (e.g. a frontier system) it pathfinder-jumps
+ * using a bearing computed from map.json (no manual angle required).
+ *
+ * `degree` is an OPTIONAL manual override: when set, the routine moves to
+ * `system` as the origin (best-effort) and then performs a Pathfinder jump at
+ * that absolute bearing. When `degree` is null the bearing is auto-derived.
+ *
+ * `dock` / `refuel` optionally dock at a station in the resulting system and
+ * refuel there (refuel requires being docked).
  */
 export interface RepeaterRouteStep {
   system: string;
@@ -4062,6 +4065,100 @@ function validateRepeaterRoute(
  * `degree`, optional dock, optional refuel. Mirrors the civilian-transport
  * isolated step, trimmed for a combat hunter.
  */
+const REPEATER_PATHFINDER_MAX_JUMPS = 10;
+
+/** Compute a pathfinder bearing from one system toward another using map.json. */
+function computeBearingToSystem(fromSystem: string, targetSystem: string): number | null {
+  const safe = mapStore.computeSafePathfinderBearing(fromSystem, targetSystem);
+  if (safe && typeof safe.bearing === "number" && !isNaN(safe.bearing)) return safe.bearing;
+  const from = mapStore.getSystem(fromSystem);
+  const to = mapStore.getSystem(targetSystem);
+  if (from?.position && to?.position) {
+    return calculateBearingToTarget(from.position.x, from.position.y, to.position.x, to.position.y);
+  }
+  return null;
+}
+
+/**
+ * Pathfinder-jump toward a target system, recomputing the bearing from map.json
+ * each hop (with mid-flight storm correction) until we arrive or run out of jumps.
+ */
+async function pathfinderJumpToSystem(
+  ctx: RoutineContext,
+  targetSystem: string,
+  maxJumps: number = REPEATER_PATHFINDER_MAX_JUMPS,
+): Promise<boolean> {
+  const { bot } = ctx;
+  const targetLower = targetSystem.toLowerCase();
+  for (let hop = 1; hop <= maxJumps && bot.state === "running"; hop++) {
+    await bot.refreshLocation();
+    if ((bot.system || "").toLowerCase() === targetLower) return true;
+    if (!bot.hasPathfinderDrive) await bot.refreshShipMods();
+    if (!bot.hasPathfinderDrive) {
+      ctx.log("error", `Pathfinder travel to ${targetSystem} requested but no Pathfinder Drive fitted`);
+      return false;
+    }
+    const bearing = computeBearingToSystem(bot.system || "", targetSystem);
+    if (bearing === null) {
+      ctx.log("error", `Cannot compute pathfinder bearing to ${targetSystem} (missing map position)`);
+      return false;
+    }
+    const originSys = mapStore.getSystem(bot.system || "");
+    const originPos = originSys?.position ? { x: originSys.position.x, y: originSys.position.y } : null;
+    const rounded = Math.round(bearing * 100) / 100;
+    ctx.log("travel", `Pathfinder jump ${hop}/${maxJumps} toward ${targetSystem} at bearing ${rounded} deg from ${bot.system}`);
+    const jump = await executePathfinderJumpToBearing(ctx, bearing, originPos, { waitForCompletion: true, targetSystemId: targetSystem });
+    if (!jump.success) {
+      ctx.log("error", `Pathfinder jump toward ${targetSystem} failed (hop ${hop}/${maxJumps})`);
+      return false;
+    }
+    await bot.refreshLocation();
+    ctx.log("travel", `Pathfinder landed in ${bot.system} (target ${targetSystem})`);
+  }
+  await bot.refreshLocation();
+  const reached = (bot.system || "").toLowerCase() === targetLower;
+  if (!reached) {
+    ctx.log("warn", `Pathfinder travel to ${targetSystem} did not arrive after ${maxJumps} jumps (at ${bot.system})`);
+  }
+  return reached;
+}
+
+/**
+ * Navigate to a system normally, falling back to pathfinder jumps whose bearings
+ * are computed from map.json (so the user only names the destination system).
+ */
+async function navigateToSystemOrPathfinder(
+  ctx: RoutineContext,
+  targetSystem: string,
+  settings: ReturnType<typeof getHunterSettings>,
+  maxJumps: number = REPEATER_PATHFINDER_MAX_JUMPS,
+): Promise<boolean> {
+  const { bot } = ctx;
+  await bot.refreshLocation();
+  await bot.refreshStatus();
+  const targetLower = targetSystem.toLowerCase();
+  if ((bot.system || "").toLowerCase() === targetLower) return true;
+
+  ctx.log("travel", `Navigating to ${targetSystem}`);
+  const ok = await navigateToSystem(ctx, targetSystem, {
+    fuelThresholdPct: settings.refuelThreshold,
+    hullThresholdPct: settings.repairThreshold,
+    autoCloak: settings.autoCloak,
+    skipBlacklist: true,
+    isCombatBot: true,
+    joinBattles: true,
+  });
+  if (ok) {
+    await bot.refreshLocation();
+    if ((bot.system || "").toLowerCase() === targetLower) {
+      await resubscribeObservationAfterMove(bot);
+      return true;
+    }
+  }
+  ctx.log("warn", `No normal route to ${targetSystem} - using pathfinder drive`);
+  return await pathfinderJumpToSystem(ctx, targetSystem, maxJumps);
+}
+
 async function* executeRepeaterRouteStep(
   ctx: RoutineContext,
   settings: ReturnType<typeof getHunterSettings>,
@@ -4069,39 +4166,39 @@ async function* executeRepeaterRouteStep(
   label: string,
 ): AsyncGenerator<string, "advance" | "stopped", void> {
   const { bot } = ctx;
+  const hasManualDegree = step.degree !== null && step.degree !== undefined;
 
-  // 1. Normal-jump to step.system (auto-routed).
-  if (step.system) {
-    await bot.refreshLocation();
-    await bot.refreshStatus();
-    const sysNow = (bot.system || "").toLowerCase();
-    const sysTarget = step.system.toLowerCase();
-    if (sysNow !== sysTarget) {
-      ctx.log("travel", `Repeater route ${label}: navigating to ${step.system}`);
-      const ok = await navigateToSystem(ctx, step.system, {
-        fuelThresholdPct: settings.refuelThreshold,
-        hullThresholdPct: settings.repairThreshold,
-        autoCloak: settings.autoCloak,
-        skipBlacklist: true,
-        isCombatBot: true,
-        joinBattles: true,
-      });
-      if (!ok) {
-        ctx.log("error", `Repeater route ${label}: failed to navigate to ${step.system}`);
-        return "stopped";
-      }
+  if (hasManualDegree) {
+    // Manual absolute bearing: optionally move to step.system as the origin
+    // (best-effort), then jump at the given bearing.
+    if (step.system) {
       await bot.refreshLocation();
       await bot.refreshStatus();
-      if ((bot.system || "").toLowerCase() !== sysTarget) {
-        ctx.log("error", `Repeater route ${label}: still not at ${step.system} (at ${bot.system}) - aborting`);
-        return "stopped";
+      const sysNow = (bot.system || "").toLowerCase();
+      const sysTarget = step.system.toLowerCase();
+      if (sysNow !== sysTarget) {
+        ctx.log("travel", `Repeater route ${label}: navigating to origin ${step.system}`);
+        const ok = await navigateToSystem(ctx, step.system, {
+          fuelThresholdPct: settings.refuelThreshold,
+          hullThresholdPct: settings.repairThreshold,
+          autoCloak: settings.autoCloak,
+          skipBlacklist: true,
+          isCombatBot: true,
+          joinBattles: true,
+        });
+        if (!ok) {
+          ctx.log("warn", `Repeater route ${label}: no normal route to origin ${step.system} - jumping from ${bot.system} instead`);
+        } else {
+          await bot.refreshLocation();
+          await bot.refreshStatus();
+          if ((bot.system || "").toLowerCase() !== sysTarget) {
+            ctx.log("warn", `Repeater route ${label}: not at origin ${step.system} (at ${bot.system}) - jumping from here`);
+          } else {
+            await resubscribeObservationAfterMove(bot);
+          }
+        }
       }
-      await resubscribeObservationAfterMove(bot);
     }
-  }
-
-  // 2. Optional Pathfinder jump at the configured absolute bearing.
-  if (step.degree !== null && step.degree !== undefined) {
     if (!bot.hasPathfinderDrive) await bot.refreshShipMods();
     if (!bot.hasPathfinderDrive) {
       ctx.log("error", `Repeater route ${label}: pathfinder jump requested but no Pathfinder Drive fitted`);
@@ -4110,7 +4207,7 @@ async function* executeRepeaterRouteStep(
     ctx.log("travel", `Repeater route ${label}: pathfinder jump at bearing ${step.degree} deg from ${bot.system}`);
     const originSys = mapStore.getSystem(bot.system || "");
     const originPos = originSys?.position ? { x: originSys.position.x, y: originSys.position.y } : null;
-    const jump = await executePathfinderJumpToBearing(ctx, step.degree, originPos, { waitForCompletion: true });
+    const jump = await executePathfinderJumpToBearing(ctx, step.degree as number, originPos, { waitForCompletion: true, targetSystemId: step.system || undefined });
     if (!jump.success) {
       ctx.log("error", `Repeater route ${label}: pathfinder jump at ${step.degree} deg failed`);
       return "stopped";
@@ -4119,9 +4216,17 @@ async function* executeRepeaterRouteStep(
     await bot.refreshStatus();
     await resubscribeObservationAfterMove(bot);
     ctx.log("travel", `Repeater route ${label}: landed in ${bot.system} after pathfinder jump`);
+  } else if (step.system) {
+    // Auto: step.system is the destination. Normal jump if reachable, otherwise
+    // pathfinder-jump there using a bearing computed from map.json.
+    const reached = await navigateToSystemOrPathfinder(ctx, step.system, settings);
+    if (!reached) {
+      ctx.log("error", `Repeater route ${label}: could not reach ${step.system}`);
+      return "stopped";
+    }
   }
 
-  // 3. Optional dock (a station in the current system).
+  // Optional dock (a station in the current system).
   if (step.dock && !bot.docked) {
     ctx.log("travel", `Repeater route ${label}: docking at a station in ${bot.system}`);
     const ok = await ensureDocked(ctx);
@@ -4132,7 +4237,7 @@ async function* executeRepeaterRouteStep(
     await bot.refreshStatus();
   }
 
-  // 4. Optional refuel (requires being docked).
+  // Optional refuel (requires being docked).
   if (step.refuel) {
     if (!bot.docked) {
       const docked = await ensureDocked(ctx);
@@ -4549,16 +4654,9 @@ async function* repeaterHunterRouteRoutine(ctx: RoutineContext): AsyncGenerator<
       if (sysSafety === "stopped") return;
       if (sysSafety === "resupply") { needResupply = true; break; }
 
-      if (bot.system !== targetSystem) {
+      if ((bot.system || "").toLowerCase() !== targetSystem.toLowerCase()) {
         ctx.log("travel", `Repeater hunter: heading to loop system ${targetSystem}...`);
-        const arrived = await navigateToSystem(ctx, targetSystem, {
-          fuelThresholdPct: settings.refuelThreshold,
-          hullThresholdPct: settings.repairThreshold,
-          autoCloak: settings.autoCloak,
-          skipBlacklist: true,
-          isCombatBot: true,
-          joinBattles: true,
-        });
+        const arrived = await navigateToSystemOrPathfinder(ctx, targetSystem, settings);
         if (!arrived) {
           const battleAfterNav = await getBattleStatus(ctx);
           if (battleAfterNav) {
@@ -4570,7 +4668,6 @@ async function* repeaterHunterRouteRoutine(ctx: RoutineContext): AsyncGenerator<
           needResupply = true;
           break;
         }
-        await resubscribeObservationAfterMove(bot);
       }
 
       if (isLowOnFieldConsumables(bot.inventory, 1, 0)) {

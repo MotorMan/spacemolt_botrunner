@@ -411,6 +411,27 @@ export function getCurrentRouteSystem(): string | null {
 }
 
 /**
+ * Remove any pending rescue entries for the given usernames.
+ *
+ * Used to clear the queue when one of our bots no longer needs rescue (e.g. it
+ * refueled back above the threshold). The caller detects recovery from the same
+ * cross-client fleet snapshot that originally flagged the bot, so a recovered
+ * bot's stale entry is removed instead of lingering and being re-claimed forever.
+ *
+ * Returns the number of pending entries removed.
+ */
+export function removeRescuesByUsernames(usernames: string[]): number {
+  if (!Array.isArray(usernames) || usernames.length === 0) return 0;
+  const set = new Set(usernames.map(u => u.toLowerCase()));
+  const data = loadRescueQueue();
+  const before = data.pending.length;
+  data.pending = data.pending.filter(r => !set.has(r.targetUsername.toLowerCase()));
+  const removed = before - data.pending.length;
+  if (removed > 0) saveRescueQueue(data);
+  return removed;
+}
+
+/**
  * Clear the rescue queue (completed entries are kept in history).
  */
 export function clearRescueQueue(): void {

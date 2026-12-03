@@ -490,9 +490,15 @@ export function getEffectiveSystemBlacklist(bot: { routineName: string | null; u
   // Explorer/pathfinder roam the frontier by design. return_home/goto are
   // manually-initiated "go exactly where I say" routines — the user may name a
   // frontier home/destination that is only reachable via a wormhole, so the
-  // frontier blanket blacklist must not block them. All of these still honor the
-  // explicit/temp/combat bans above.
-  if (routine === "explorer" || routine === "pathfinder" || routine === "return_home" || routine === "goto") {
+  // frontier blanket blacklist must not block them. rescue must be able to
+  // reach a stranded bot in ANY system, including Frontier systems that are
+  // now open to normal jump-gate travel (a faction gate is a permanent two-way
+  // connection, so there is no stranding risk). Routing still only follows
+  // real jump-gate `connections` — never one-way wormholes (rescue never sets
+  // allowWormholes) — so exempting rescue cannot send it into a wormhole-only
+  // frontier system. All of these still honor the explicit/temp/combat bans
+  // above.
+  if (routine === "explorer" || routine === "pathfinder" || routine === "return_home" || routine === "goto" || routine === "rescue") {
     return [...systemBlacklist, ...tempBlacklist, ...combatFleetBlacklist];
   }
 

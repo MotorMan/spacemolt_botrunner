@@ -78,6 +78,7 @@ import {
   isRescueClaimed,
   cleanupStaleClaims,
   getUnclaimedRescuesInSystem,
+  removeRescuesByUsernames,
 } from "../rescueQueue.js";
 import {
   getCooperationSettings,
@@ -6309,6 +6310,28 @@ async function findPlayerId(ctx: RoutineContext, username: string): Promise<stri
         // same stranded bot at the same time.
         for (const sb of strandedBots) {
           addToRescueQueue(sb.username, sb.system, sb.poi || "", sb.fuelPct, sb.docked);
+        }
+
+        // ── Clear queue entries for bots that recovered ──
+        // The same cross-client fleet snapshot that flagged these bots as
+        // stranded also tells us when they no longer need rescue (e.g. they
+        // refueled back above the threshold, or picked up a fuel-cell reserve).
+        // Without this, a recovered bot's entry lingers in the queue and gets
+        // re-claimed/re-released forever. Only consider bots present in this
+        // fleet snapshot — a missing entry may just be cross-client lag.
+        const recoveredUsernames: string[] = [];
+        for (const entry of getRescueQueue().pending) {
+          const member = fleet.find(m => m.username === entry.targetUsername);
+          if (!member) continue;
+          const memberFuelPct = member.maxFuel > 0 ? Math.round((member.fuel / member.maxFuel) * 100) : 100;
+          const stillStranded = memberFuelPct <= settings.fuelThreshold && !botHasFuelCellReserve(member);
+          if (!stillStranded) recoveredUsernames.push(entry.targetUsername);
+        }
+        if (recoveredUsernames.length > 0) {
+          const removed = removeRescuesByUsernames(recoveredUsernames);
+          if (removed > 0) {
+            ctx.log("rescue", `🧹 Cleared ${removed} rescue queue entr${removed !== 1 ? "ies" : "y"} for bot(s) that no longer need rescue: ${recoveredUsernames.join(", ")}`);
+          }
         }
 
         if (!fleetRescueEnabled) {

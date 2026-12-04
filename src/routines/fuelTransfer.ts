@@ -216,6 +216,11 @@ function evaluateLoadoutCompletion(
   verbose: boolean
 ): void {
   for (const loadout of loadouts) {
+    // Persisting a completion permanently skips the station for this loadout.
+    // That is only correct for force-full loadouts (monotonic hauled counter);
+    // a top-up loadout must keep being re-checked so a consumable station is
+    // refilled as it drains.
+    if (loadout.forceFullDelivery !== true) continue;
     if (isStationCompletedForLoadout(remoteStationId, loadout.name)) continue;
 
     const status = evaluateLoadoutSatisfaction(remoteStationId, loadout, stationQtyCache);
@@ -848,7 +853,14 @@ export const fuelTransportRoutine: Routine = async function* (ctx: RoutineContex
         if (useLoadoutMode) {
           const pendingLoadouts: FacilityTransferLoadout[] = [];
           for (const loadout of activeLoadouts) {
-            if (isStationCompletedForLoadout(remoteStationId, loadout.name)) {
+            // Only force-full loadouts may be permanently completed. Their
+            // progress is a monotonic "units we hauled" counter, so once it
+            // reaches the target the job is genuinely done. A plain top-up
+            // loadout is judged by the station's *current* stock, which a
+            // consumable station (e.g. a jump gate burning fuel cells) keeps
+            // draining — so it must be re-evaluated every cycle or the gate
+            // runs dry and shuts down after being declared "full" once.
+            if (loadout.forceFullDelivery === true && isStationCompletedForLoadout(remoteStationId, loadout.name)) {
               const noticeKey = `${remoteStationId}:${loadout.name}`;
               if (!completionNoticeShown.has(noticeKey)) {
                 completionNoticeShown.add(noticeKey);

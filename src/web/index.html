@@ -9546,13 +9546,17 @@
           }
           return `<option value="" disabled>${esc(f.label)} — not at station</option>`;
         });
+        opts.push('<option value="__hand__">By Hand (Workshop) — no facility</option>');
         sel.innerHTML = opts.join("");
-        // Default to the fastest (highest-level) available facility.
+        // Default to the fastest (highest-level) available facility, or fall
+        // back to hand-crafting when no logistics facility is at the station.
         const available = PACKAGE_LOGISTICS_FACILITIES.filter((f) => byType[f.type]);
         if (available.length > 0) {
           const best = available[available.length - 1];
           const fac = byType[best.type];
           sel.value = fac.facility_id || fac.id || "";
+        } else {
+          sel.value = "__hand__";
         }
       }
 
@@ -9623,26 +9627,31 @@
         const facilityId = val("mc-unpack-facility");
         if (!facilityId) {
           logResponse(
-            '<span class="resp-err">No Logistics facility selected — click "Load Facilities" first (must be docked at a station with a package_logistics_* facility)</span>',
+            '<span class="resp-err">No venue selected — click "Load Facilities" first, or choose "By Hand (Workshop)"</span>',
           );
           return;
         }
+        // "By Hand" hand-crafts at the Station Workshop: same recipe, no
+        // facility, and preset=workshop so we never rent an external facility.
+        // The container is lost, but the user opted in.
+        const byHand = facilityId === "__hand__";
         const source = val("mc-unpack-source") || "faction";
         const packages = mcGetSelectedUnpackPackages();
         if (packages.length === 0) {
           logResponse('<span class="resp-err">No packages selected</span>');
           return;
         }
-        const jobs = packages.map((pkgId) => ({
-          recipe_id: "unpack_package",
-          facility_id: facilityId,
-          source: source,
-          package_id: pkgId,
-        }));
-        mcUnpackQueue = { jobs, index: 0 };
+        const jobs = packages.map((pkgId) => {
+          const job = { recipe_id: "unpack_package", source: source, package_id: pkgId };
+          if (byHand) job.preset = "workshop";
+          else job.facility_id = facilityId;
+          return job;
+        });
+        mcUnpackQueue = { jobs, index: 0, byHand };
         mcUnpackRunning = true;
+        const venue = byHand ? "by hand (workshop)" : `at ${esc(facilityId)}`;
         logResponse(
-          `<span class="resp-cmd">Starting Batch Unpack: ${jobs.length} package(s) at ${esc(facilityId)} (source=${esc(source)}, ${Math.ceil(jobs.length / CRAFT_BULK_MAX)} tick(s))</span>`,
+          `<span class="resp-cmd">Starting Batch Unpack: ${jobs.length} package(s) ${venue} (source=${esc(source)}, ${Math.ceil(jobs.length / CRAFT_BULK_MAX)} tick(s))</span>`,
         );
         mcUpdateUnpackStatus();
         setTimeout(mcProcessBatchUnpackQueue, 500);
@@ -9665,7 +9674,10 @@
         logResponse(
           `<span class="resp-cmd">${ts} > unpacking ${chunk.length} package(s) (${index + 1}-${index + chunk.length}/${jobs.length})</span>`,
         );
-        sendExec(profileBot, "craft", { jobs: chunk }, (result) => {
+        const payload = mcUnpackQueue.byHand
+          ? { jobs: chunk, preset: "workshop" }
+          : { jobs: chunk };
+        sendExec(profileBot, "craft", payload, (result) => {
           if (result.ok) {
             logResponse('<span class="resp-ok">OK</span>');
           } else {

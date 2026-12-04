@@ -67,6 +67,23 @@ export function isLimitedRead(tool: string, action: string): boolean {
   return LIMITED_READ_KEYS.has(`${tool}/${action}`);
 }
 
+/**
+ * Commands that must NEVER be parked for a tick on a `read_repeat_limited`
+ * refusal. The server's read-repeat rule names only `get_state`/`get_ship`/
+ * `get_cargo`/storage, so `faction_info` is not throttled in practice — but the
+ * web faction overview paginates it (50 members/page), and a single spurious
+ * refusal would otherwise cost a full 10s tick per page. Exempt it so the
+ * backstop fails fast instead of stalling the whole member list.
+ */
+const READ_REPEAT_EXEMPT_KEYS = new Set<string>([
+  "spacemolt_faction/info",
+]);
+
+/** True when a `read_repeat_limited` refusal on this command should not wait a tick. */
+export function isReadRepeatExempt(tool: string, action: string): boolean {
+  return READ_REPEAT_EXEMPT_KEYS.has(`${tool}/${action}`);
+}
+
 /** Deterministic, order-independent serialisation of a command payload. */
 function stablePayload(payload?: Record<string, unknown>): string {
   if (!payload) return "";

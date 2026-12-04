@@ -26,7 +26,7 @@ import { ensureInsured } from "./routines/common.js";
 import { type Account, type Commands, type TypedNotificationType, TYPED_NOTIFICATION_TYPES, type RawFrame } from "@spacemolt/lib";
 import { isConnectionError, isStalePositionError } from "./connection.js";
 import { isRateLimitError, parseServerDelayMs, reportCleanSend, reportRateLimitHit, shouldLogGateClosed, waitForGate } from "./ratelimitgate.js";
-import { GAME_TICK_MS, READ_REPEAT_MAX_RETRIES, ReadGate, isMutationRepeatError, isReadRepeatError, isStateChanging, limitedReadKey } from "./readRepeatGate.js";
+import { GAME_TICK_MS, READ_REPEAT_MAX_RETRIES, ReadGate, isMutationRepeatError, isReadRepeatError, isReadRepeatExempt, isStateChanging, limitedReadKey } from "./readRepeatGate.js";
 
 /** A login() promise older than this (ms) is treated as wedged and reset, so a
  *  dead socket can never permanently park the routine on an unresolved promise. */
@@ -786,6 +786,10 @@ docked = false;
           // it, but a reconnect/replay burst can still produce one. It never
           // counts toward an IP block, so wait out the current tick and retry —
           // the routine keeps running instead of crashing.
+          // Exempt commands (e.g. faction_info) fail fast instead of parking a
+          // whole tick — the server does not actually throttle them, and the web
+          // faction overview paginates them, so a stall would be very visible.
+          if (isReadRepeatExempt(tool, action)) throw err;
           if (++readRepeatHits > READ_REPEAT_MAX_RETRIES) throw err;
           if (this.state === "stopping" || this._abortController?.signal.aborted) {
             throw err;

@@ -24322,13 +24322,19 @@ function renderConsolidatedMissions() {
         fetchFactionInfo(username);
       }
 
-      function fetchFactionInfo(username) {
+      function fetchFactionInfo(username, forceMembers) {
         const content = document.getElementById("factionContent");
         content.innerHTML =
           '<div class="faction-no-data">Loading faction data...</div>';
 
         function fetchFactionInfoPage(offset, accumulatedData) {
-          const params = offset ? { offset } : undefined;
+          // Page 0 may carry a private _refreshMembers flag so the server bypasses
+          // the shared member-list cache (manual "Refresh Members" button).
+          const params = offset
+            ? { offset }
+            : forceMembers
+              ? { _refreshMembers: true }
+              : undefined;
           sendExec(username, "faction_info", params, (result) => {
             if (factionSelectedBot !== username) return;
 
@@ -24379,6 +24385,15 @@ function renderConsolidatedMissions() {
         }
 
         fetchFactionInfoPage(0, null);
+      }
+
+      /** Force a fresh member roster (bypasses the shared server-side cache). */
+      function refreshFactionMembers(username) {
+        appendLine(
+          "system",
+          `Refreshing member list for ${username} (bypassing cache)...`,
+        );
+        fetchFactionInfo(username, true);
       }
 
       function renderNoFaction(username, error) {
@@ -24865,6 +24880,7 @@ function renderConsolidatedMissions() {
     <div class="faction-section">
       <div class="faction-section-title" style="display:flex;align-items:center;gap:8px">
         Members <span class="count-badge">${members.length}</span>
+        <button class="sm" style="font-size:11px;padding:3px 8px" onclick="refreshFactionMembers('${esc(username)}')" title="Force a fresh member list from the game server">Refresh Members</button>
         <button id="factionSetOfficerBtn" class="sm primary" style="margin-left:auto;font-size:11px;padding:3px 8px" onclick="factionSetMembersToOfficer('${esc(username)}')">Set Members to Officer</button>
         <button class="sm" style="font-size:11px;padding:3px 8px" onclick="factionStopMemberPromoteQueue()">Stop Promotion</button>
       </div>

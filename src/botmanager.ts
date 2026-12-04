@@ -44,6 +44,7 @@ import { playerNameStore } from "./playernamestore.js";
 import { flushMarketDetailsSync } from "./marketdetailsstore.js";
 import { formatBearing, getPathfinderTravelTime } from "./pathfinder.js";
 import { flushFactionStorageCache } from "./factionStorageCache.js";
+import { getFactionInfoCache, isFactionInfoCacheValid, setFactionInfoCache, clearFactionInfoCache } from "./factionInfoCache.js";
 import { flushStationFacilityCache } from "./stationFacilityCache.js";
 import { WebServer, type WebAction, type WebActionResult, loadSettings, saveSettings, saveLastUsedRoutine, getLastUsedRoutine, getAllLastUsedRoutines, saveStoppedState, getStoppedState, clearStoppedState, getClerkApiKeys, getClerkConfig, setClerkConfig } from "./web/server.js";
 import { startMonitoring as startDiskSpaceMonitoring, setAlertCallback as setDiskSpaceAlertCallback, setEmergencyCallback as setDiskSpaceEmergencyCallback, refreshDiskSpaceState, setThreshold as setDiskSpaceThreshold, formatBytes, retryBufferedWrites, discardAllWrites, getPendingWrites, discardWrite } from "./diskSpaceGuard.js";
@@ -2434,6 +2435,13 @@ async function handleExec(action: WebAction): Promise<WebActionResult> {
 
   debugLogForBot(botName, "exec:handler", `${botName} > ${command}`, params);
 
+  // Faction info: serve the full member roster from a shared cache so only the
+  // first bot pays the 50-per-page pagination cost. The single base call inside
+  // always re-validates member_count, so treasury/wars/roles stay live.
+  if (command === "faction_info") {
+    return await handleFactionInfoExec(bot, botName, params);
+  }
+
   // Manual connecting-flight handoff: unload_passenger target=lounge
   // navigates the bot to the faction home base and checks all (or the named)
   // aboard passengers into the faction Transit Lounge for another bot to pick up.
@@ -2452,6 +2460,12 @@ async function handleExec(action: WebAction): Promise<WebActionResult> {
   }
 
   let resp = await bot.exec(command, params);
+
+  // A web-initiated membership/role change invalidates the cached roster so the
+  // next faction tab open reflects it immediately (kick/promote/join/…).
+  if (!resp.error && FACTION_MEMBERSHIP_COMMANDS.has(command)) {
+    clearFactionInfoCache();
+  }
 
   // Broadcast a live storage-change event whenever a faction deposit/withdraw
   // succeeds (local docked OR remote station_id path), so the Station Command
@@ -3401,5 +3415,101 @@ main().catch((err) => {
   console.error("Fatal error:", err);
   process.exit(1);
 });
+
+// Web-initiated membership/role changes that invalidate the cached member roster.
+const FACTION_MEMBERSHIP_COMMANDS = new Set([
+  "faction_invite", "faction_kick", "faction_promote",
+  "faction_join", "faction_leave", "faction_create",
+]);
+
+/**
+ * Serve `faction_info` with a shared, de-paginated member roster.
+ *
+ * Always issues ONE base call (offset 0) so treasury/wars/roles/member_count are
+ * live. If the roster is truncated and a cached roster for the same faction id
+ * matches the live member_count, reuse it (no extra calls). Otherwise paginate
+ * server-side (limit 100) to build the full roster, cache it, and return it with
+ * members_truncated=false so the web client stops after a single page.
+ */
+async function handleFactionInfoExec(
+  bot: Bot,
+  botName: string,
+  params: Record<string, unknown> | undefined,
+): Promise<WebActionResult> {
+  void botName;
+  const raw = (params as Record<string, unknown>) || {};
+  const forceRefresh = raw._refreshMembers === true;
+  // Client explicitly paging (legacy/manual) → pass through untouched, no cache.
+  const hasOffset = raw.offset !== undefined && raw.offset !== null;
+  const cleanParams: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (k === "_refreshMembers") continue;
+    cleanParams[k] = v;
+  }
+
+  if (hasOffset) {
+    const resp = await bot.exec("faction_info", cleanParams);
+    return resp.error
+      ? { ok: false, error: resp.error.message, data: resp.result }
+      : { ok: true, message: "faction_info executed", data: resp.result };
+  }
+
+  const first = await bot.exec("faction_info", cleanParams);
+  if (first.error || !first.result) {
+    return first.error
+      ? { ok: false, error: first.error.message, data: first.result }
+      : { ok: false, error: "empty faction_info result" };
+  }
+
+  const data = first.result as Record<string, unknown>;
+  const factionId = (data.id as string) || "";
+  const page0 = Array.isArray(data.members) ? (data.members as unknown[]) : [];
+  const liveCount = typeof data.member_count === "number" ? data.member_count : page0.length;
+
+  if (data.members_truncated !== true) {
+    // Roster already complete — keep the cache warm for the next bot.
+    if (factionId) setFactionInfoCache(factionId, page0, page0.length);
+    return { ok: true, message: "faction_info executed", data };
+  }
+
+  // Truncated: reuse a cached roster that still matches the live member count.
+  if (!forceRefresh && factionId && isFactionInfoCacheValid(factionId, liveCount)) {
+    const cached = getFactionInfoCache(factionId)!;
+    return {
+      ok: true,
+      message: "faction_info executed",
+      data: { ...data, members: cached.members, members_truncated: false, members_offset: 0 },
+    };
+  }
+
+  // Build the full roster server-side (limit 100 to halve the page count).
+  const allMembers = [...page0];
+  let offset = page0.length;
+  let truncated = true;
+  let guard = 0;
+  while (truncated && guard++ < 200) {
+    const next = await bot.exec("faction_info", { ...cleanParams, offset, limit: 100 });
+    if (next.error || !next.result) break;
+    const nd = next.result as Record<string, unknown>;
+    const nm = Array.isArray(nd.members) ? (nd.members as unknown[]) : [];
+    if (nm.length === 0) break;
+    allMembers.push(...nm);
+    offset += nm.length;
+    truncated = nd.members_truncated === true;
+  }
+
+  if (factionId) setFactionInfoCache(factionId, allMembers, allMembers.length);
+  return {
+    ok: true,
+    message: "faction_info executed",
+    data: {
+      ...data,
+      members: allMembers,
+      members_truncated: false,
+      members_offset: 0,
+      member_count: Math.max(liveCount, allMembers.length),
+    },
+  };
+}
 
 

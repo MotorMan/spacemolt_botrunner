@@ -16,16 +16,21 @@ import {
   clampAmmoLow,
   clampConsumableDays,
   clampSupplyRefreshMin,
+  clampGateLowCycles,
   evaluateSupplies,
   MIN_POLL_INTERVAL_SEC,
   type StationConfig,
   type StationRow,
+  type StationRowKind,
   type StationSnapshot,
   type StationSnapshots,
   type FuelCraftStatus,
+  type GateSnapshot,
+  type GateItemStatus,
   type SupplyFacility,
   type SupplyStock,
   type SupplyStatus,
+  type SupplyLevel,
   type StationBattleLog,
   type StationBattleLogEntry,
   loadBattleLog,
@@ -44,6 +49,21 @@ const GET_BASE_TIMEOUT_MS = 25_000;
 const FUEL_RESERVE_ITEM = "fuel_reserve";
 const ACTIVE_JOB_STATUSES = new Set(["active", "running", "in_progress", "in-progress", "crafting", "started"]);
 const FINISHED_JOB_STATUSES = new Set(["complete", "completed", "done", "finished", "cancelled", "canceled", "failed", "error"]);
+
+/**
+ * Upkeep items a faction jump gate draws from its faction storage each facility
+ * cycle, with the short label shown on the monitor card. `perCycle` is the units
+ * consumed per cycle and `unitCycles` how many cycles a single unit covers, so
+ * `cyclesCovered = have / perCycle * unitCycles`.
+ */
+const GATE_ITEM_DEFS: { itemId: string; abbr: string; perCycle: number; unitCycles: number }[] = [
+  { itemId: "fuel_cell", abbr: "FC", perCycle: 5, unitCycles: 1 },
+  { itemId: "coolant_loop", abbr: "CL", perCycle: 1, unitCycles: 1 },
+  { itemId: "circuit_board", abbr: "CB", perCycle: 1, unitCycles: 1 },
+  { itemId: "quantum_entangler", abbr: "QE", perCycle: 1, unitCycles: 100 },
+  { itemId: "serviced_quantum_entangler", abbr: "SQE", perCycle: 1, unitCycles: 200 },
+  { itemId: "fold_shim", abbr: "FS", perCycle: 1, unitCycles: 10 },
+];
 
 type WSData = { id: number };
 
@@ -114,6 +134,10 @@ export interface StationView {
   combatAlert: boolean;
   /** Battle id of the active (or most recent) combat alert. */
   battleId: string | null;
+  /** Row kind: "station" (default) or "gate". */
+  kind: StationRowKind;
+  /** Jump-gate state, present only for gate rows. */
+  gate: GateSnapshot | null;
   lastError: string | null;
   lastErrorAt: number | null;
   /** FetchedAt of the last successful get_base (last good snapshot). */
@@ -388,6 +412,9 @@ export class StationWebServer {
       if (body.supplyRefreshMin != null) {
         this.config.supplyRefreshMin = clampSupplyRefreshMin(body.supplyRefreshMin);
       }
+      if (body.gateLowCycles != null) {
+        this.config.gateLowCycles = clampGateLowCycles(body.gateLowCycles);
+      }
       if (Array.isArray(body.rows)) {
         const seen = new Set<string>();
         this.config.rows = (body.rows as StationRow[]).map((raw) => {
@@ -397,6 +424,7 @@ export class StationWebServer {
             stationId: typeof raw.stationId === "string" ? raw.stationId : "",
             stationName: typeof raw.stationName === "string" ? raw.stationName : "",
             label: typeof raw.label === "string" ? raw.label : "",
+            kind: raw.kind === "gate" ? "gate" : "station",
           };
           // Drop duplicate ids (defensive).
           if (seen.has(row.id)) row.id = `row_${crypto.randomUUID()}`;
@@ -425,11 +453,30 @@ export class StationWebServer {
 
   private async handleDetect(req: Request, corsHeaders: Record<string, string>): Promise<Response> {
     try {
-      const body = (await req.json()) as { bot?: string };
+      const body = (await req.json()) as { bot?: string; kind?: string };
       const botName = body.bot || "";
       const botInstance = getBot(botName);
       if (!botInstance) {
         return Response.json({ error: `Bot ${botName} not found` }, { status: 404, headers: corsHeaders });
+      }
+      // A gate row is identified by the base id/name from `station_info` (the same
+      // call the sweep uses), not `get_base`.
+      if (body.kind === "gate") {
+        const resp = await this.execBot(botInstance, "facility", { action: "station_info" });
+        if (!resp.ok) {
+          return Response.json(
+            { error: resp.error || "station_info failed" },
+            { status: 500, headers: corsHeaders },
+          );
+        }
+        const info = (resp.data ?? {}) as Record<string, unknown>;
+        const gate = (info.gate as Record<string, unknown>) ?? {};
+        const stationId = (info.base_id as string) || "";
+        const stationName = (info.name as string) || "";
+        return Response.json(
+          { stationId, stationName, kind: "gate", online: gate.online === true },
+          { headers: corsHeaders },
+        );
       }
       const resp = await this.getBase(botInstance);
       if (resp.error) {
@@ -795,6 +842,9 @@ export class StationWebServer {
     statusMap: Map<string, BotStatus>,
     queueCache: Map<string, Record<string, unknown>[] | null>,
   ): Promise<StationView> {
+    if ((row.kind ?? "station") === "gate") {
+      return this.readGateRow(row, statusMap);
+    }
     const id = row.id;
     const prev = this.views[id];
     const lastGood = this.snapshots[id];
@@ -909,6 +959,8 @@ export class StationWebServer {
             factionStock,
             combatAlert: battle.combatAlert,
             battleId: battle.battleId,
+            kind: "station",
+            gate: null,
             lastError: null,
             lastErrorAt: null,
             fetchedAt,
@@ -953,11 +1005,239 @@ export class StationWebServer {
       factionStock: prev?.factionStock ?? lastGood?.factionStock ?? null,
       combatAlert: battle.combatAlert,
       battleId: battle.battleId,
+      kind: "station",
+      gate: null,
       lastError,
       lastErrorAt,
       fetchedAt,
     };
     return view;
+  }
+
+  /**
+   * Read a monitored jump-gate row. The gate's status comes from `facility
+   * action=station_info` (the `gate` block), the hull from `get_base`, and the
+   * upkeep-item stock from the gate's faction storage. Gates have no fuel,
+   * shields, life support, power, or facility list to track — only the hull and
+   * the upkeep items that keep the gate online.
+   */
+  private async readGateRow(
+    row: StationRow,
+    statusMap: Map<string, BotStatus>,
+  ): Promise<StationView> {
+    const id = row.id;
+    const prev = this.views[id];
+    const lastGood = this.snapshots[id];
+    const status = statusMap.get(row.bot);
+    const faction = status?.faction ?? lastGood?.faction ?? null;
+    const botForBattle = row.bot ? getBot(row.bot) : null;
+    const battle = this.evaluateCombat(row, botForBattle, status);
+
+    let state = "OK";
+    let lastError: string | null = prev?.lastError ?? null;
+    let lastErrorAt: number | null = prev?.lastErrorAt ?? null;
+
+    if (!row.bot) {
+      state = "UNCONFIGURED";
+    } else if (!getBot(row.bot)) {
+      state = "NO_BOT";
+    } else if (!status || status.docked === false) {
+      state = "UNDOCKED";
+    } else if (!row.stationId) {
+      state = "UNCONFIGURED";
+    } else {
+      try {
+        const botInstance = getBot(row.bot)!;
+        const infoResp = await this.execBot(botInstance, "facility", { action: "station_info" });
+        if (!infoResp.ok) {
+          lastError = infoResp.error || "station_info error";
+          lastErrorAt = Date.now();
+          // keep previous good snapshot; fall through to staleness check
+        } else {
+          const info = (infoResp.data ?? {}) as Record<string, unknown>;
+          const gateRaw = (info.gate as Record<string, unknown>) ?? {};
+          const baseId = (info.base_id as string) || row.stationId;
+          const atMonitoredGate = !baseId || !row.stationId || baseId === row.stationId;
+          if (!atMonitoredGate) state = "MISMATCH";
+
+          // Hull from get_base (gates are outposts and expose hull/max_hull).
+          let base: Record<string, unknown> = (lastGood?.base as Record<string, unknown>) ?? {};
+          let hull = num(lastGood?.gate?.hull, 0);
+          let maxHull = num(lastGood?.gate?.maxHull, 0);
+          const baseResp = await this.getBase(botInstance);
+          if (!baseResp.error) {
+            const r = (baseResp.result ?? {}) as Record<string, unknown>;
+            base = (r.base as Record<string, unknown>) ?? base;
+            hull = num(base.hull, hull);
+            maxHull = num(base.max_hull, maxHull);
+          }
+          const name =
+            (info.name as string) ||
+            row.stationName ||
+            (base.name as string) ||
+            baseId;
+
+          const ttlMs = Math.max(1, this.config.supplyRefreshMin) * 60_000;
+          const stock = await this.readFactionStock(botInstance, row, true, ttlMs, baseId);
+          const gate = this.buildGateSnapshot(gateRaw, {
+            baseId,
+            name,
+            hull,
+            maxHull,
+            stock,
+            lowCycles: this.config.gateLowCycles,
+          });
+          const fetchedAt = Date.now();
+          const snapshot: StationSnapshot = {
+            stationId: baseId,
+            stationName: name,
+            fetchedAt,
+            base,
+            condition: (base.condition as Record<string, unknown>) ?? {},
+            lifeSupport: {},
+            power: {},
+            factionFuelReserve: 0,
+            factionFuelCapacity: 0,
+            faction,
+            wrecked: base.wrecked === true,
+            fuelCraft: null,
+            supplies: null,
+            factionStock: Object.fromEntries(stock.stock),
+            combatAlert: battle.combatAlert,
+            battleId: battle.battleId,
+            kind: "gate",
+            gate,
+          };
+          this.snapshots[id] = snapshot;
+          this.markSnapshotsDirty();
+
+          const view: StationView = {
+            id,
+            bot: row.bot,
+            stationId: baseId,
+            stationName: name,
+            label: row.label,
+            state,
+            faction,
+            base,
+            condition: snapshot.condition,
+            lifeSupport: {},
+            power: {},
+            factionFuelReserve: 0,
+            factionFuelCapacity: 0,
+            fuelCraft: null,
+            supplies: null,
+            factionStock: snapshot.factionStock ?? null,
+            combatAlert: battle.combatAlert,
+            battleId: battle.battleId,
+            kind: "gate",
+            gate,
+            lastError: null,
+            lastErrorAt: null,
+            fetchedAt,
+          };
+          return view;
+        }
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : String(err);
+        lastErrorAt = Date.now();
+      }
+    }
+
+    // No fresh read (error/undocked/no-bot/unconfigured). Derive staleness from
+    // the last good snapshot and assemble a view from whatever we have.
+    const fetchedAt = lastGood?.fetchedAt ?? null;
+    const staleThreshold = Math.max(MIN_POLL_INTERVAL_SEC, this.config.pollIntervalSec) * 3 * 1000;
+    if (state === "OK" && fetchedAt != null && Date.now() - fetchedAt > staleThreshold) {
+      state = "STALE";
+    }
+    const view: StationView = {
+      id,
+      bot: row.bot,
+      stationId: lastGood?.stationId || row.stationId,
+      stationName: lastGood?.stationName || row.stationName || row.stationId,
+      label: row.label,
+      state,
+      faction,
+      base: lastGood?.base ?? prev?.base ?? null,
+      condition: lastGood?.condition ?? prev?.condition ?? null,
+      lifeSupport: {},
+      power: {},
+      factionFuelReserve: 0,
+      factionFuelCapacity: 0,
+      fuelCraft: null,
+      supplies: null,
+      factionStock: lastGood?.factionStock ?? prev?.factionStock ?? null,
+      combatAlert: battle.combatAlert,
+      battleId: battle.battleId,
+      kind: "gate",
+      gate: lastGood?.gate ?? prev?.gate ?? null,
+      lastError,
+      lastErrorAt,
+      fetchedAt,
+    };
+    return view;
+  }
+
+  /** Assemble a GateSnapshot from the raw `gate` block plus hull and stock. */
+  private buildGateSnapshot(
+    gateRaw: Record<string, unknown>,
+    ctx: { baseId: string; name: string; hull: number; maxHull: number; stock: SupplyStock; lowCycles: number },
+  ): GateSnapshot {
+    const entanglerDue = gateRaw.entangler_due_in_cycles;
+    const short = gateRaw.upkeep_short;
+    return {
+      baseId: ctx.baseId,
+      name: ctx.name,
+      online: gateRaw.online === true,
+      built: gateRaw.built === true,
+      partnerBuilt: gateRaw.partner_built === true,
+      farSystemId: String(gateRaw.far_system_id ?? ""),
+      farSystemName: String(gateRaw.far_system_name ?? ""),
+      partnerBaseId: gateRaw.partner_base_id ? String(gateRaw.partner_base_id) : null,
+      toll: num(gateRaw.toll, 0),
+      factionOnly: gateRaw.faction_only === true,
+      alliesOnly: gateRaw.allies_only === true,
+      phasesTotal: num(gateRaw.phases_total, 0),
+      upkeepCyclesCovered: num(gateRaw.upkeep_cycles_covered, 0),
+      entanglerDueInCycles:
+        typeof entanglerDue === "number" && isFinite(entanglerDue) ? entanglerDue : null,
+      upkeepShort:
+        short && typeof short === "object" ? (short as Record<string, number>) : null,
+      hull: ctx.hull,
+      maxHull: ctx.maxHull,
+      items: this.evaluateGateItems(ctx.stock, ctx.lowCycles),
+      checkedAt: Date.now(),
+    };
+  }
+
+  /**
+   * Grade each gate upkeep item against its held stock. `unknown` (no faction
+   * storage reading) never colours a card; a depleted item is `out`; an item
+   * whose stock lasts fewer than `lowCycles` cycles is `low`.
+   */
+  private evaluateGateItems(stock: SupplyStock, lowCycles: number): GateItemStatus[] {
+    const unknown = stock.source === "none";
+    return GATE_ITEM_DEFS.map((def) => {
+      const have = stock.stock.get(def.itemId) ?? 0;
+      const name = stock.names.get(def.itemId) || def.itemId;
+      const cyclesCovered = def.perCycle > 0 ? (have / def.perCycle) * def.unitCycles : 0;
+      let level: SupplyLevel;
+      if (unknown) level = "unknown";
+      else if (have <= 0) level = "out";
+      else if (lowCycles > 0 && cyclesCovered <= lowCycles) level = "low";
+      else level = "ok";
+      return {
+        itemId: def.itemId,
+        abbr: def.abbr,
+        name,
+        have,
+        perCycle: def.perCycle,
+        unitCycles: def.unitCycles,
+        cyclesCovered: Math.round(cyclesCovered * 10) / 10,
+        level,
+      };
+    });
   }
 
   private async getBase(botInstance: Bot): Promise<ApiResponse> {
@@ -1348,6 +1628,8 @@ export class StationWebServer {
         factionStock: snap?.factionStock ?? null,
         combatAlert: snap?.combatAlert ?? false,
         battleId: snap?.battleId ?? null,
+        kind: row.kind ?? "station",
+        gate: snap?.gate ?? null,
         lastError: null,
         lastErrorAt: null,
         fetchedAt: snap?.fetchedAt ?? null,

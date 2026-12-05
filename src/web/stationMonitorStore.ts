@@ -8,12 +8,21 @@ const SNAPSHOT_FILE = join(DATA_DIR, "stationMonitorSnapshots.json");
 
 export const MIN_POLL_INTERVAL_SEC = 15;
 
+export type StationRowKind = "station" | "gate";
+
 export interface StationRow {
   id: string;
   bot: string;
   stationId: string;
   stationName: string;
   label: string;
+  /**
+   * What this row monitors. "station" (default) is a normal station/outpost read
+   * via `get_base`. "gate" is one end of a faction jump gate, read via
+   * `facility action=station_info` (which carries the `gate` block) plus the
+   * faction-storage stock of its upkeep items.
+   */
+  kind: StationRowKind;
 }
 
 export interface StationConfig {
@@ -42,6 +51,12 @@ export interface StationConfig {
    * will let those caches get before it refreshes them itself.
    */
   supplyRefreshMin: number;
+  /**
+   * Facility cycles of gate upkeep remaining at or below which a jump-gate row is
+   * flagged LOW (yellow). An offline gate or one with no upkeep covered is always
+   * OUT (red) regardless of this value.
+   */
+  gateLowCycles: number;
 }
 
 /**
@@ -141,6 +156,70 @@ export interface SupplyStatus {
   checkedAt: number;
 }
 
+/**
+ * One upkeep item a jump gate consumes, with how much is held in the gate's
+ * faction storage and how many facility cycles that stock covers.
+ *
+ * A gate's upkeep is drawn once per facility cycle:
+ *   - fuel_cell            x5   per cycle
+ *   - coolant_loop         x1   per cycle
+ *   - circuit_board        x1   per cycle
+ *   - quantum_entangler    x1   every 100 cycles (one unit covers 100 cycles)
+ *   - serviced_quantum_entangler x1 every 200 cycles (one unit covers 200 cycles)
+ *   - fold_shim            x1   every 10 cycles  (one unit covers 10 cycles)
+ *
+ * `cyclesCovered = have / perCycle * unitCycles`, i.e. how long the held stock
+ * lasts before this item runs dry.
+ */
+export interface GateItemStatus {
+  itemId: string;
+  /** Short label shown on the monitor card (FC, CL, CB, QE, SQE, FS). */
+  abbr: string;
+  name: string;
+  /** Units held in the gate's faction storage. */
+  have: number;
+  /** Units consumed per facility cycle. */
+  perCycle: number;
+  /** Cycles a single unit covers (1 for the per-cycle items). */
+  unitCycles: number;
+  /** Facility cycles the held stock lasts (have / perCycle * unitCycles). */
+  cyclesCovered: number;
+  level: SupplyLevel;
+}
+
+/**
+ * Jump-gate state for a monitored gate row, from `facility action=station_info`
+ * (the `gate` block) plus the hull from `get_base` and the upkeep-item stock
+ * from the gate's faction storage.
+ */
+export interface GateSnapshot {
+  baseId: string;
+  name: string;
+  /** Gate open for jumps. */
+  online: boolean;
+  /** This end is built. */
+  built: boolean;
+  /** The far end is built. */
+  partnerBuilt: boolean;
+  farSystemId: string;
+  farSystemName: string;
+  partnerBaseId: string | null;
+  toll: number;
+  factionOnly: boolean;
+  alliesOnly: boolean;
+  phasesTotal: number;
+  /** Facility cycles of upkeep covered by faction storage (0 when omitted). */
+  upkeepCyclesCovered: number;
+  /** Cycles until this end uses its next entangler; null when unknown. */
+  entanglerDueInCycles: number | null;
+  /** Item id -> qty faction storage is short of for the first uncovered cycle. */
+  upkeepShort: Record<string, number> | null;
+  hull: number;
+  maxHull: number;
+  items: GateItemStatus[];
+  checkedAt: number;
+}
+
 export interface StationSnapshot {
   stationId: string;
   stationName: string;
@@ -163,6 +242,10 @@ export interface StationSnapshot {
   combatAlert?: boolean;
   /** Battle id of the active (or most recent) combat alert. */
   battleId?: string | null;
+  /** Row kind: "station" (default) or "gate". Absent = station (legacy snapshots). */
+  kind?: StationRowKind;
+  /** Jump-gate state, present only for gate rows. */
+  gate?: GateSnapshot | null;
 }
 
 export type StationSnapshots = Record<string, StationSnapshot>;
@@ -453,6 +536,7 @@ function normalizeRow(raw: Record<string, unknown> | StationRow): StationRow {
     stationId: typeof raw.stationId === "string" ? raw.stationId : "",
     stationName: typeof raw.stationName === "string" ? raw.stationName : "",
     label: typeof raw.label === "string" ? raw.label : "",
+    kind: raw.kind === "gate" ? "gate" : "station",
   };
 }
 
@@ -475,6 +559,7 @@ export function clampFpsCap(n: number): number {
 export const DEFAULT_AMMO_LOW = 100;
 export const DEFAULT_CONSUMABLE_LOW_DAYS = 2;
 export const DEFAULT_SUPPLY_REFRESH_MIN = 10;
+export const DEFAULT_GATE_LOW_CYCLES = 50;
 
 /**
  * Ammo rounds at or below which a station is LOW. 0 disables the low warning
@@ -501,6 +586,12 @@ export function clampSupplyRefreshMin(n: number): number {
   return Math.max(1, Math.min(1440, Math.round(n)));
 }
 
+/** Facility cycles of gate upkeep at or below which a gate is LOW. 0 disables the low tier. */
+export function clampGateLowCycles(n: number): number {
+  if (typeof n !== "number" || !isFinite(n) || n < 0) return DEFAULT_GATE_LOW_CYCLES;
+  return Math.min(1_000_000, Math.round(n));
+}
+
 export function defaultConfig(): StationConfig {
   return {
     version: 1,
@@ -511,6 +602,7 @@ export function defaultConfig(): StationConfig {
     ammoLowThreshold: DEFAULT_AMMO_LOW,
     consumableLowDays: DEFAULT_CONSUMABLE_LOW_DAYS,
     supplyRefreshMin: DEFAULT_SUPPLY_REFRESH_MIN,
+    gateLowCycles: DEFAULT_GATE_LOW_CYCLES,
   };
 }
 
@@ -536,6 +628,9 @@ export function loadStationConfig(): StationConfig {
         supplyRefreshMin: clampSupplyRefreshMin(
           (data.supplyRefreshMin as number) ?? DEFAULT_SUPPLY_REFRESH_MIN,
         ),
+        gateLowCycles: clampGateLowCycles(
+          (data.gateLowCycles as number) ?? DEFAULT_GATE_LOW_CYCLES,
+        ),
       };
     } catch (err) {
       console.warn("[StationServer] Warning: corrupt stationMonitor.json, starting fresh —", err);
@@ -555,6 +650,7 @@ export function saveStationConfig(config: StationConfig): void {
     ammoLowThreshold: clampAmmoLow(config.ammoLowThreshold),
     consumableLowDays: clampConsumableDays(config.consumableLowDays),
     supplyRefreshMin: clampSupplyRefreshMin(config.supplyRefreshMin),
+    gateLowCycles: clampGateLowCycles(config.gateLowCycles),
   };
   const payload = JSON.stringify(clean, null, 2) + "\n";
   safeWriteFileSync(CONFIG_FILE, payload, Buffer.byteLength(payload, "utf-8"));

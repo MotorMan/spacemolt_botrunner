@@ -33,6 +33,25 @@
   .battle-row.active { border-color: #c0182b; }
   .battle-meta { color: var(--on-surface-variant); font-size: 11px; margin-top: 2px; }
   .battle-parts { margin-top: 4px; color: var(--secondary-fixed-dim); }
+  /* Jump-gate card: compact upkeep-item chips (FC, CL, CB, QE, SQE, FS). */
+  .gate-items {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-top: 6px;
+  }
+  .gate-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 4px;
+    font-family: var(--font-data); font-size: 10px; font-weight: 700;
+    padding: 2px 6px; border-radius: 3px; border: 1px solid var(--outline-variant);
+  }
+  .gate-item .gi-abbr { letter-spacing: .04em; }
+  .gate-item .gi-have { font-weight: 700; }
+  .gate-item.ok   { border-color: var(--secondary-fixed-dim); color: var(--secondary-fixed-dim); }
+  .gate-item.low  { border-color: var(--tertiary-fixed-dim); color: var(--tertiary-fixed-dim); }
+  .gate-item.out  { border-color: #ff3b3b; color: #ff3b3b; }
+  .gate-item.unknown { color: var(--on-surface-variant); }
+  .gate-cycles {
+    margin-top: 6px; font-family: var(--font-data); font-size: 10px;
+    color: var(--on-surface-variant); display: flex; justify-content: space-between; gap: 6px;
+  }
 </style>
 </head>
 <body>
@@ -121,6 +140,11 @@
         <label>Supply Re-Read (minutes)</label>
         <input class="term-input" type="number" id="supply-refresh" min="1" max="1440" step="1" value="10" />
         <div style="font-size:10px;color:var(--on-surface-variant);font-family:var(--font-data);">Ammo/consumable numbers come from the shared faction-storage and facility caches. The monitor only issues its own read when those are staler than this.</div>
+      </div>
+      <div class="field">
+        <label>Gate Upkeep LOW below (cycles)</label>
+        <input class="term-input" type="number" id="gate-low-cycles" min="0" step="1" value="50" />
+        <div style="font-size:10px;color:var(--on-surface-variant);font-family:var(--font-data);">Jump-gate rows go <span style="color:var(--tertiary-fixed-dim)">YELLOW</span> at or below this many cycles of upkeep covered (or any single upkeep item at/below it). An offline gate or one with no upkeep is always <span style="color:var(--error)">RED</span>. Set to 0 to only flag empty items.</div>
       </div>
       <div id="rows-editor" style="display:flex;flex-direction:column;gap:12px;"></div>
       <button class="small-btn" id="add-row">+ ADD ROW</button>
@@ -300,10 +324,26 @@
 
   function classify(v) {
     if (v.combatAlert) return "alert";
+    if (v.kind === "gate") return classifyGate(v);
     if (v.state === "NO_BOT" || v.state === "UNCONFIGURED") return "nodata";
     if (v.state === "UNDOCKED" || v.state === "MISMATCH" || v.state === "STALE") return "alert";
     if (computeAlert(v)) return "alert";
     return computeWarn(v) ? "warn" : "ok";
+  }
+
+  // Gate severity: an offline gate, one with no upkeep covered, or any depleted
+  // upkeep item is critical (red); low stock cycles yellow the card. Unknown
+  // stock (no faction-storage read) never colours the card.
+  function classifyGate(v) {
+    if (v.state === "NO_BOT" || v.state === "UNCONFIGURED") return "nodata";
+    if (v.state === "UNDOCKED" || v.state === "MISMATCH" || v.state === "STALE") return "alert";
+    const g = v.gate;
+    if (!g) return "nodata";
+    if (!g.online || num(g.upkeepCyclesCovered) <= 0) return "alert";
+    const items = Array.isArray(g.items) ? g.items : [];
+    if (items.some((i) => i.level === "out")) return "alert";
+    if (items.some((i) => i.level === "low")) return "warn";
+    return "ok";
   }
 
   function ageText(fetchedAt) {
@@ -314,8 +354,83 @@
     return Math.round(s / 3600) + "h ago";
   }
 
+  // ── jump-gate card ──
+  // Shows only what a gate actually has: hull and the upkeep items (abbreviated)
+  // that keep it online, plus the cycles of upkeep still covered. No fuel,
+  // shields, power, life support, or facilities — a gate has none of those.
+  function gateCardHTML(v) {
+    const g = v.gate || {};
+    const name = v.label || v.stationName || v.stationId || v.bot || "UNNAMED";
+    const combat = !!v.combatAlert;
+    const cls = classify(v);
+    const alert = cls === "alert";
+    const warn = cls === "warn";
+    const dimmed = (v.state === "UNDOCKED" || v.state === "MISMATCH" || v.state === "STALE" || v.state === "NO_BOT");
+
+    const online = g.online === true;
+    const condText = combat ? "COMBAT" : (online ? "ONLINE" : "OFFLINE");
+    let badgeCls = "badge-ok";
+    if (combat) badgeCls = "badge-combat";
+    else if (cls === "nodata") badgeCls = "badge-warn";
+    else if (alert) badgeCls = "badge-crit";
+    else if (warn) badgeCls = "badge-warn";
+
+    const classes = ["card"];
+    if (combat) classes.push("combat");
+    if (alert) classes.push("alert");
+    if (warn) classes.push("warn");
+    if (dimmed) classes.push("dimmed");
+    if (rearrangeMode) classes.push("draggable");
+
+    let chip = "";
+    if (v.state !== "OK") {
+      const neutral = v.state === "UNCONFIGURED";
+      const label = v.state === "STALE" ? "STALE " + ageText(v.fetchedAt) : v.state;
+      chip = `<span class="state-chip ${neutral ? "neutral" : ""}">${esc(label)}</span>`;
+    }
+    let combatChip = "";
+    if (combat) combatChip = `<span class="combat-chip">⚠ COMBAT${v.battleId ? " · " + esc(v.battleId) : ""}</span>`;
+
+    const items = Array.isArray(g.items) ? g.items : [];
+    const itemChips = items.map((it) => {
+      const lvl = it.level || "unknown";
+      const title = `${it.name}: ${it.have} held · ${it.perCycle}/cycle · ~${it.cyclesCovered} cycles left`;
+      return `<span class="gate-item ${lvl}" title="${esc(title)}"><span class="gi-abbr">${esc(it.abbr)}</span><span class="gi-have">${kfmt(num(it.have))}</span></span>`;
+    }).join("");
+
+    const covered = num(g.upkeepCyclesCovered);
+    const entDue = g.entanglerDueInCycles;
+    const far = g.farSystemName || g.farSystemId || "—";
+    const cyclesTxt = covered > 0 ? `~${kfmt(covered)} cycles upkeep` : "NO UPKEEP";
+    const entTxt = entDue != null ? `QE in ${kfmt(num(entDue))}c` : "";
+
+    const href = v.stationId ? `/station/${encodeURIComponent(v.stationId)}` : "#";
+
+    return `<a class="${classes.join(" ")}" href="${href}" data-id="${esc(v.id)}" ${rearrangeMode ? 'draggable="true"' : ""}>
+      <div class="card-head">
+        <span class="card-name">${esc(name)}</span>
+        <span class="card-badge ${badgeCls}">${esc(condText)}</span>
+      </div>
+      <div class="card-body">
+        ${chip}
+        ${combatChip}
+        <div class="bar-row-wrap">${bar("HULL", num(g.hull), num(g.maxHull))}</div>
+        <div class="gate-items">${itemChips}</div>
+        <div class="gate-cycles">
+          <span class="${covered > 0 ? "" : ""}" style="color:${covered > 0 ? "var(--secondary-fixed-dim)" : "var(--error)"}">${esc(cyclesTxt)}</span>
+          <span style="color:var(--tertiary-fixed-dim)">${esc(entTxt)}</span>
+        </div>
+        <div style="font-family:var(--font-data);font-size:10px;color:var(--on-surface-variant);display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:4px;">
+          <span title="far system">⇄ ${esc(far)}</span>
+          <span class="card-age">${ageText(v.fetchedAt)}</span>
+        </div>
+      </div>
+    </a>`;
+  }
+
   // ── card render ──
   function cardHTML(v) {
+    if (v.kind === "gate") return gateCardHTML(v);
     const base = v.base || {};
     const cond = v.condition || {};
     const ls = v.lifeSupport || {};
@@ -497,6 +612,8 @@
     if (cl) cl.value = num(cfg.consumableLowDays, 2);
     const sr = document.getElementById("supply-refresh");
     if (sr) sr.value = num(cfg.supplyRefreshMin, 10);
+    const gl = document.getElementById("gate-low-cycles");
+    if (gl) gl.value = num(cfg.gateLowCycles, 50);
   }
 
   // ── WebSocket ──
@@ -669,6 +786,13 @@
           <button class="small-btn danger" data-act="remove">REMOVE</button>
         </div>
         <div class="field">
+          <label>KIND</label>
+          <select data-field="kind">
+            <option value="station" ${row.kind !== "gate" ? "selected" : ""}>Station / Outpost</option>
+            <option value="gate" ${row.kind === "gate" ? "selected" : ""}>Jump Gate</option>
+          </select>
+        </div>
+        <div class="field">
           <label>BOT</label>
           <select data-field="bot">${botOptions}</select>
         </div>
@@ -698,14 +822,16 @@
         const btn = e.target;
         const msgEl = div.querySelector('[data-field="detect-msg"]');
         const botName = div.querySelector('[data-field="bot"]').value;
+        const kind = div.querySelector('[data-field="kind"]').value;
         if (!botName) { msgEl.textContent = "select a bot"; msgEl.style.color = "var(--error)"; return; }
         btn.disabled = true; msgEl.textContent = "detecting…"; msgEl.style.color = "var(--on-surface-variant)";
         try {
-          const r = await fetch("/api/detect", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bot: botName }) });
+          const r = await fetch("/api/detect", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bot: botName, kind }) });
           const j = await r.json();
           if (!r.ok) { msgEl.textContent = j.error || "failed"; msgEl.style.color = "var(--error)"; }
           else {
             row.bot = botName;
+            row.kind = kind;
             row.stationId = j.stationId;
             row.stationName = j.stationName;
             msgEl.textContent = "ok: " + j.stationName;
@@ -721,7 +847,7 @@
 
   document.getElementById("add-row").onclick = () => {
     const id = "row_" + (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
-    config.rows.push({ id, bot: "", stationId: "", stationName: "", label: "" });
+    config.rows.push({ id, bot: "", stationId: "", stationName: "", label: "", kind: "station" });
     renderSettingsRows();
   };
 
@@ -733,6 +859,7 @@
       body.ammoLowThreshold = supply.ammoLowThreshold;
       body.consumableLowDays = supply.consumableLowDays;
       body.supplyRefreshMin = supply.supplyRefreshMin;
+      body.gateLowCycles = supply.gateLowCycles;
     }
     return fetch("/api/config", {
       method: "POST",
@@ -759,6 +886,7 @@
       ammoLowThreshold: Math.max(0, parseInt(al.value, 10) || 0),
       consumableLowDays: Math.max(0, parseFloat(cl.value) || 0),
       supplyRefreshMin: Math.max(1, Math.min(1440, parseInt(sr.value, 10) || 10)),
+      gateLowCycles: Math.max(0, parseInt((document.getElementById("gate-low-cycles") || {}).value, 10) || 0),
     };
     // read edited rows from DOM
     const rows = [];
@@ -772,6 +900,7 @@
         stationId: get("stationId"),
         stationName: get("stationName"),
         label: get("label"),
+        kind: get("kind") === "gate" ? "gate" : "station",
       });
     });
     // ensure ids present: map back to config rows
@@ -819,6 +948,8 @@
     buildList: [],
     combatAlert: false,
     battleId: null,
+    kind: "station",          // "station" or "gate"
+    gate: null,               // GateSnapshot for gate rows
     msg: "",
     msgCls: "",
   };
@@ -877,18 +1008,14 @@
   async function loadDetail() {
     document.getElementById("grid-view").style.display = "none";
     document.getElementById("detail-view").style.display = "block";
-    document.getElementById("detail-body").innerHTML =
-      '<div id="detail-msg" class="detail-note"></div>' +
-      '<div class="detail-section"><div class="detail-section-title">Overview</div><div id="detail-overview"><div class="detail-note">Loading…</div></div></div>' +
-      '<div class="detail-section"><div class="detail-section-title">Ammo / Consumables</div><div id="detail-consumables"><div class="detail-note">Loading…</div></div></div>' +
-      '<div class="detail-section"><div class="detail-section-title">Facilities</div><div id="detail-facilities"><div class="detail-note">Loading…</div></div></div>' +
-      '<div class="detail-section"><div class="detail-section-title">Build Facility</div><div id="detail-build"><div class="detail-note">Loading…</div></div></div>' +
-      '<div class="detail-section"><div class="detail-section-title">Combat / Battle Log</div><div id="detail-battles"><div class="detail-note">Loading…</div></div></div>';
+    const body = document.getElementById("detail-body");
+    body.innerHTML = '<div id="detail-msg" class="detail-note"></div><div class="detail-note">Loading…</div>';
 
     try {
       const cfg = await (await fetch("/api/config")).json();
       const row = (cfg.rows || []).find((r) => r.stationId === detailId);
       detailState.bot = row ? row.bot : null;
+      detailState.kind = row ? (row.kind || "station") : "station";
       // The consumables footer quotes the configured LOW thresholds.
       config = cfg;
     } catch { /* best effort */ }
@@ -905,6 +1032,8 @@
         detailState.factionStock = j.snapshot.factionStock || null;
         detailState.combatAlert = !!j.snapshot.combatAlert;
         detailState.battleId = j.snapshot.battleId || null;
+        detailState.kind = j.snapshot.kind || detailState.kind || "station";
+        detailState.gate = j.snapshot.gate || null;
         document.getElementById("detail-name").textContent = j.snapshot.stationName || detailId;
       } else {
         detailState.base = detailState.base || {};
@@ -915,6 +1044,27 @@
       document.getElementById("detail-name").textContent = detailId;
     }
 
+    // Jump-gate detail: read-only overview + upkeep-item list + battle log. Gates
+    // have no facilities, build, or consumables sections.
+    if (detailState.kind === "gate") {
+      body.innerHTML =
+        '<div id="detail-msg" class="detail-note"></div>' +
+        '<div class="detail-section"><div class="detail-section-title">Gate Overview</div><div id="detail-overview"><div class="detail-note">Loading…</div></div></div>' +
+        '<div class="detail-section"><div class="detail-section-title">Upkeep Items</div><div id="detail-gate-items"><div class="detail-note">Loading…</div></div></div>' +
+        '<div class="detail-section"><div class="detail-section-title">Combat / Battle Log</div><div id="detail-battles"><div class="detail-note">Loading…</div></div></div>';
+      renderGateDetail();
+      renderBattleLog();
+      return;
+    }
+
+    body.innerHTML =
+      '<div id="detail-msg" class="detail-note"></div>' +
+      '<div class="detail-section"><div class="detail-section-title">Overview</div><div id="detail-overview"><div class="detail-note">Loading…</div></div></div>' +
+      '<div class="detail-section"><div class="detail-section-title">Ammo / Consumables</div><div id="detail-consumables"><div class="detail-note">Loading…</div></div></div>' +
+      '<div class="detail-section"><div class="detail-section-title">Facilities</div><div id="detail-facilities"><div class="detail-note">Loading…</div></div></div>' +
+      '<div class="detail-section"><div class="detail-section-title">Build Facility</div><div id="detail-build"><div class="detail-note">Loading…</div></div></div>' +
+      '<div class="detail-section"><div class="detail-section-title">Combat / Battle Log</div><div id="detail-battles"><div class="detail-note">Loading…</div></div></div>';
+
     if (!detailState.base) await refreshDetailBase();
     await loadFacilities();
     await loadBuildList();
@@ -924,6 +1074,66 @@
     await loadConsumables();
     renderConsumables();
     renderBattleLog();
+  }
+
+  // Read-only jump-gate detail: hull, gate status, and the upkeep items with
+  // their held stock and cycles-left. No mutations — a gate has no facilities,
+  // fuel, or shields to manage from here.
+  function renderGateDetail() {
+    const g = detailState.gate;
+    const ov = document.getElementById("detail-overview");
+    const itemsEl = document.getElementById("detail-gate-items");
+    if (!g) {
+      if (ov) ov.innerHTML = '<div class="detail-note">No gate data for this row yet. Run DETECT on a docked bot at the gate.</div>';
+      if (itemsEl) itemsEl.innerHTML = "";
+      return;
+    }
+    const online = g.online === true;
+    const condColor = online ? "var(--secondary-fixed-dim)" : "var(--error)";
+    const covered = num(g.upkeepCyclesCovered);
+    const stats =
+      `<div class="stat-grid">` +
+      statRow("Status", `<span style="color:${condColor}">${online ? "ONLINE" : "OFFLINE"}</span>`) +
+      statRow("Built", g.built ? "Yes" : "No") +
+      statRow("Partner Built", g.partnerBuilt ? "Yes" : "No") +
+      statRow("Far System", esc(g.farSystemName || g.farSystemId || "—")) +
+      statRow("Partner Base", g.partnerBaseId ? esc(g.partnerBaseId) : "—") +
+      statRow("Toll", kfmt(num(g.toll)) + " cr") +
+      statRow("Access", g.factionOnly ? "Faction only" : (g.alliesOnly ? "Allies only" : "Open")) +
+      statRow("Phases", kfmt(num(g.phasesTotal))) +
+      statRow("Upkeep Covered", `<span style="color:${covered > 0 ? "var(--secondary-fixed-dim)" : "var(--error)"}">~${kfmt(covered)} cycles</span>`) +
+      statRow("Entangler Due", g.entanglerDueInCycles != null ? `~${kfmt(num(g.entanglerDueInCycles))} cycles` : "—") +
+      statRow("Hull", `${kfmt(num(g.hull))}/${kfmt(num(g.maxHull))}`) +
+      `</div>`;
+    const banner = detailState.combatAlert
+      ? `<div class="combat-banner">⚠ GATE UNDER ATTACK${detailState.battleId ? " · " + esc(detailState.battleId) : ""}</div>`
+      : (!online ? `<div class="combat-banner">⚠ GATE OFFLINE — upkeep not covered</div>` : "");
+    if (ov) ov.innerHTML = banner + barRow("HULL", num(g.hull), num(g.maxHull)) + stats;
+
+    if (itemsEl) {
+      const items = Array.isArray(g.items) ? g.items : [];
+      if (!items.length) {
+        itemsEl.innerHTML = '<div class="detail-note">No upkeep items tracked.</div>';
+        return;
+      }
+      let html = '<div class="stat-grid">';
+      for (const it of items) {
+        const lvl = it.level || "unknown";
+        const color = lvl === "out" ? "var(--error)"
+          : lvl === "low" ? "var(--tertiary-fixed-dim)"
+            : lvl === "unknown" ? "var(--on-surface-variant)"
+              : "var(--secondary-fixed-dim)";
+        html += statRow(
+          `${esc(it.abbr)} · ${esc(it.name)}`,
+          `<span style="color:${color}">${kfmt(num(it.have))} held · ~${kfmt(num(it.cyclesCovered))}c · ${lvl.toUpperCase()}</span>`,
+        );
+      }
+      html += "</div>";
+      const short = g.upkeepShort && Object.keys(g.upkeepShort).length
+        ? `<div class="detail-note" style="color:var(--error);margin-top:8px;">Short for first uncovered cycle: ${esc(Object.entries(g.upkeepShort).map(([k, q]) => k + " x" + q).join(", "))}</div>`
+        : "";
+      itemsEl.innerHTML = html + short;
+    }
   }
 
   function barRow(label, value, max) {

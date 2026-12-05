@@ -465,12 +465,18 @@
       const entDue = g.entanglerDueInCycles;
       const cyclesTxt = covered > 0 ? `~${kfmt(covered)} cycles upkeep` : "NO UPKEEP";
       const entTxt = entDue != null ? `QE in ${kfmt(num(entDue))} cycles` : "";
+      const accessTxt = g.factionOnly ? "Faction only" : (g.alliesOnly ? "Allies only" : "Public");
+      const tollTxt = num(g.toll) > 0 ? kfmt(num(g.toll)) + " cr toll" : "Free";
       body =
         `<div class="bar-row-wrap">${bar("HULL", num(g.hull), num(g.maxHull))}</div>` +
         `<div class="gate-items">${itemChips}</div>` +
         `<div class="gate-cycles">` +
           `<span style="color:${covered > 0 ? "var(--secondary-fixed-dim)" : "var(--error)"}">${esc(cyclesTxt)}</span>` +
           `<span style="color:var(--tertiary-fixed-dim)">${esc(entTxt)}</span>` +
+        `</div>` +
+        `<div class="gate-cycles">` +
+          `<span>${esc(accessTxt)}</span>` +
+          `<span style="color:var(--tertiary-fixed-dim)">${esc(tollTxt)}</span>` +
         `</div>`;
     }
 

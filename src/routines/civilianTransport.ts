@@ -2089,6 +2089,16 @@ async function tryDeliverExpiredLoungePassenger(
     ctx.log("transport", `Lounge check: expired=${expiredLoungePassengers.length} waiting=${waitingLoungePassengers.length} ready=${readyLoungePassengers.length} candidates=${candidates.length}`);
   }
 
+  // Never load lounge passengers whose destination is blacklisted: they can
+  // never be delivered, so loading them just burns berths (and reputation when
+  // their timer expires). The lounge itself is the pickup point here, so the
+  // station waiting-list "park in lounge" exception does not apply.
+  const candidatesBeforeBlock = candidates.length;
+  candidates = candidates.filter((p) => !isBlockedStation(p.destination, p.destinationName));
+  if (candidates.length !== candidatesBeforeBlock) {
+    ctx.log("transport", `Lounge check: skipping ${candidatesBeforeBlock - candidates.length} passenger(s) bound for blacklisted stations`);
+  }
+
   // Lounge passengers live at the faction home base Transit Lounge. Only
   // attempt to load them when docked there; loading from the wrong station
   // fails or loads passengers that were never actually present.
@@ -2398,6 +2408,10 @@ async function isolatedLoadWaitingPassengers(
     if (cls === "first" && !settings.allowFirstClass) continue;
     if (cls === "business" && !settings.allowBusinessClass) continue;
     if (cls === "economy" && !settings.allowEconomyClass) continue;
+    if (isBlockedStation(p.destination, p.destination_name)) {
+      ctx.log("transport", `Isolated: skipping passenger to blacklisted station: ${p.name} -> ${p.destination_name}`);
+      continue;
+    }
     const arr = byDest.get(p.destination) || [];
     arr.push(p);
     byDest.set(p.destination, arr);
@@ -4723,6 +4737,26 @@ if (state && state.status !== "idle" && settings.mode !== "isolated_transport") 
             return d.system;
           });
           ctx.log("transport", `Route rebuild: ${validDests.length} valid destinations out of ${destMap.size}`);
+          // Every aboard passenger bound for a blacklisted station can never be
+          // delivered. Do not strand-loop on them: head home (or to the nearest
+          // dock) so dropBlacklistedAboardPassengers can unload them.
+          if (validDests.length === 0 && state.onboardPassengers.length > 0 &&
+              state.onboardPassengers.every(p => isBlockedStation(p.destination, p.destinationName))) {
+            ctx.log("transport", `All ${state.onboardPassengers.length} aboard passenger(s) are bound for blacklisted stations — returning to ${settings.homeStation || "home base"} to drop them`);
+            state.status = "idle";
+            state.route = [];
+            state.currentRouteIndex = 0;
+            state.currentDestination = null;
+            state.routeRebuildAttempts = 0;
+            state.pickupStation = settings.homeStation || null;
+            state.pickupSystem = settings.homeSystem || null;
+            state.needsTravel = true;
+            state.roundsWithoutPassengers = 0;
+            state.awayPickupAttempts = 0;
+            saveTransportState(state);
+            await ctx.sleep(5000);
+            continue;
+          }
           if (validDests.length > 0) {
             const newRoute = await planTourRoute(bot.system || "", validDests, 6, bot);
             ctx.log("transport", `Route rebuild result: ${newRoute.length} waypoints, route: ${newRoute.map(d => d.poiName).join(' -> ')}`);

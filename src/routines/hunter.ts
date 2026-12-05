@@ -4289,7 +4289,12 @@ async function* runRepeaterRouteSegment(
   for (let i = 0; i < steps.length; i++) {
     if (ctx.bot.state !== "running") return "stopped";
     const r = yield* executeRepeaterRouteStep(ctx, settings, steps[i], `${label} ${i + 1}/${steps.length}`);
-    if (r === "stopped") return "stopped";
+    if (r === "stopped") {
+      if (ctx.bot.state !== "running") return "stopped";
+      // A single failed step must NOT abort the rest of the segment (e.g. the
+      // home leg of an exit). Log it and keep going.
+      ctx.log("warn", `${label} step ${i + 1}/${steps.length} failed - continuing with remaining steps`);
+    }
   }
   return "advance";
 }
@@ -4612,10 +4617,13 @@ async function* repeaterExitAndResupply(
   homeStation: string,
 ): AsyncGenerator<string, void, void> {
   const { bot } = ctx;
+  ctx.log("system", `Repeater hunter: exiting route (${exitSteps.length} step(s)) to resupply at ${homeSystem || "home"}`);
   const ex = yield* runRepeaterRouteSegment(ctx, settings, exitSteps, "exit");
-  if (ex === "stopped") return;
+  if (ex === "stopped" || bot.state !== "running") return;
+  // Always get home and resupply, even if an exit step failed above.
   if (homeSystem && (bot.system || "").toLowerCase() !== homeSystem.toLowerCase()) {
-    await navigateToSystemOrPathfinder(ctx, homeSystem, settings);
+    const ok = await navigateToSystemOrPathfinder(ctx, homeSystem, settings);
+    if (!ok) ctx.log("warn", `Repeater hunter: could not reach home system ${homeSystem}`);
   }
   await returnToCreatureFarmHome(ctx, settings, homeSystem, homeStation);
 }

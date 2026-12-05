@@ -33,16 +33,16 @@
   .battle-row.active { border-color: #c0182b; }
   .battle-meta { color: var(--on-surface-variant); font-size: 11px; margin-top: 2px; }
   .battle-parts { margin-top: 4px; color: var(--secondary-fixed-dim); }
-  /* Jump-gate card: compact upkeep-item chips (FC, CL, CB, QE, SQE, FS). */
+  /* Jump-gate card: upkeep-item chips (full names) that wrap to fit. */
   .gate-items {
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-top: 6px;
+    display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px;
   }
   .gate-item {
-    display: flex; align-items: center; justify-content: space-between; gap: 4px;
-    font-family: var(--font-data); font-size: 10px; font-weight: 700;
-    padding: 2px 6px; border-radius: 3px; border: 1px solid var(--outline-variant);
+    display: inline-flex; align-items: center; gap: 6px;
+    font-family: var(--font-data); font-size: 10px;
+    padding: 2px 7px; border-radius: 3px; border: 1px solid var(--outline-variant);
   }
-  .gate-item .gi-abbr { letter-spacing: .04em; }
+  .gate-item .gi-name { letter-spacing: .02em; }
   .gate-item .gi-have { font-weight: 700; }
   .gate-item.ok   { border-color: var(--secondary-fixed-dim); color: var(--secondary-fixed-dim); }
   .gate-item.low  { border-color: var(--tertiary-fixed-dim); color: var(--tertiary-fixed-dim); }
@@ -51,6 +51,10 @@
   .gate-cycles {
     margin-top: 6px; font-family: var(--font-data); font-size: 10px;
     color: var(--on-surface-variant); display: flex; justify-content: space-between; gap: 6px;
+  }
+  .gate-phase {
+    font-family: var(--font-data); font-size: 10px; font-weight: 700;
+    letter-spacing: .04em; color: var(--tertiary-fixed-dim); margin-top: 6px;
   }
 </style>
 </head>
@@ -339,6 +343,8 @@
     if (v.state === "UNDOCKED" || v.state === "MISMATCH" || v.state === "STALE") return "alert";
     const g = v.gate;
     if (!g) return "nodata";
+    // Under construction is a normal, expected state — not an alert.
+    if (g.built === false) return "ok";
     if (!g.online || num(g.upkeepCyclesCovered) <= 0) return "alert";
     const items = Array.isArray(g.items) ? g.items : [];
     if (items.some((i) => i.level === "out")) return "alert";
@@ -354,10 +360,45 @@
     return Math.round(s / 3600) + "h ago";
   }
 
+  // Format a real-time span (seconds) as e.g. "3d 4h", "2h 30m", "45m".
+  function fmtDuration(sec) {
+    sec = Math.max(0, Math.round(num(sec)));
+    const d = Math.floor(sec / 86400);
+    const h = Math.floor((sec % 86400) / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    if (d > 0) return d + "d " + h + "h";
+    if (h > 0) return h + "h " + m + "m";
+    return m + "m";
+  }
+
   // ── jump-gate card ──
-  // Shows only what a gate actually has: hull and the upkeep items (abbreviated)
-  // that keep it online, plus the cycles of upkeep still covered. No fuel,
-  // shields, power, life support, or facilities — a gate has none of those.
+  // Friendly display names for the upkeep items (the card has room for them).
+  const GATE_ITEM_NAMES = {
+    fuel_cell: "Fuel Cell",
+    coolant_loop: "Coolant Loop",
+    circuit_board: "Circuit Board",
+    quantum_entangler: "Quantum Entangler",
+    serviced_quantum_entangler: "Serviced Entangler",
+    fold_shim: "Fold Shim",
+  };
+
+  // Friendly names for construction materials (phase_materials_left). Unknown ids
+  // fall back to the raw item id.
+  const GATE_MATERIAL_NAMES = {
+    control_node: "Control Node",
+    station_reactor: "Station Reactor",
+    quantum_entangler: "Quantum Entangler",
+    fold_shim: "Fold Shim",
+    fuel_cell: "Fuel Cell",
+    coolant_loop: "Coolant Loop",
+    circuit_board: "Circuit Board",
+    hull_plate: "Hull Plate",
+    alloy_frame: "Alloy Frame",
+  };
+
+  // Shows only what a gate actually has. A built gate shows hull + the upkeep
+  // items (by name) that keep it online; a gate under construction shows its
+  // phase, progress, cycles/time remaining, and the materials still needed.
   function gateCardHTML(v) {
     const g = v.gate || {};
     const name = v.label || v.stationName || v.stationId || v.bot || "UNNAMED";
@@ -367,8 +408,9 @@
     const warn = cls === "warn";
     const dimmed = (v.state === "UNDOCKED" || v.state === "MISMATCH" || v.state === "STALE" || v.state === "NO_BOT");
 
+    const built = g.built !== false;
     const online = g.online === true;
-    const condText = combat ? "COMBAT" : (online ? "ONLINE" : "OFFLINE");
+    const condText = combat ? "COMBAT" : (!built ? "BUILDING" : (online ? "ONLINE" : "OFFLINE"));
     let badgeCls = "badge-ok";
     if (combat) badgeCls = "badge-combat";
     else if (cls === "nodata") badgeCls = "badge-warn";
@@ -391,19 +433,48 @@
     let combatChip = "";
     if (combat) combatChip = `<span class="combat-chip">⚠ COMBAT${v.battleId ? " · " + esc(v.battleId) : ""}</span>`;
 
-    const items = Array.isArray(g.items) ? g.items : [];
-    const itemChips = items.map((it) => {
-      const lvl = it.level || "unknown";
-      const title = `${it.name}: ${it.have} held · ${it.perCycle}/cycle · ~${it.cyclesCovered} cycles left`;
-      return `<span class="gate-item ${lvl}" title="${esc(title)}"><span class="gi-abbr">${esc(it.abbr)}</span><span class="gi-have">${kfmt(num(it.have))}</span></span>`;
-    }).join("");
+    let body;
+    if (!built) {
+      const phase = num(g.phase);
+      const total = num(g.phasesTotal);
+      const done = num(g.phaseCyclesDone);
+      const need = num(g.phaseCycles);
+      const remain = num(g.cyclesRemaining);
+      const etaTxt = g.etaSeconds != null ? fmtDuration(g.etaSeconds) : "—";
+      const phaseName = g.phaseName || ("Phase " + (phase || "?"));
+      const mats = g.phaseMaterialsLeft || {};
+      const matChips = Object.keys(mats).map((id) => {
+        const q = num(mats[id]);
+        const dn = GATE_MATERIAL_NAMES[id] || id;
+        return `<span class="gate-item" title="${esc(dn)}: ${q} still needed"><span class="gi-name">${esc(dn)}</span><span class="gi-have">x${kfmt(q)}</span></span>`;
+      }).join("");
+      body =
+        `<div class="gate-phase">PHASE ${phase || "?"}/${total || "?"} · ${esc(phaseName)}</div>` +
+        `<div class="bar-row-wrap">${bar("PROGRESS", done, need)}</div>` +
+        `<div class="gate-cycles"><span>${kfmt(remain)} cycles left</span><span style="color:var(--tertiary-fixed-dim)">~${esc(etaTxt)}</span></div>` +
+        (matChips ? `<div class="gate-items">${matChips}</div>` : "");
+    } else {
+      const items = Array.isArray(g.items) ? g.items : [];
+      const itemChips = items.map((it) => {
+        const lvl = it.level || "unknown";
+        const disp = GATE_ITEM_NAMES[it.itemId] || it.name || it.itemId;
+        const title = `${disp}: ${it.have} held · ${it.perCycle}/cycle · ~${it.cyclesCovered} cycles left`;
+        return `<span class="gate-item ${lvl}" title="${esc(title)}"><span class="gi-name">${esc(disp)}</span><span class="gi-have">${kfmt(num(it.have))}</span></span>`;
+      }).join("");
+      const covered = num(g.upkeepCyclesCovered);
+      const entDue = g.entanglerDueInCycles;
+      const cyclesTxt = covered > 0 ? `~${kfmt(covered)} cycles upkeep` : "NO UPKEEP";
+      const entTxt = entDue != null ? `QE in ${kfmt(num(entDue))} cycles` : "";
+      body =
+        `<div class="bar-row-wrap">${bar("HULL", num(g.hull), num(g.maxHull))}</div>` +
+        `<div class="gate-items">${itemChips}</div>` +
+        `<div class="gate-cycles">` +
+          `<span style="color:${covered > 0 ? "var(--secondary-fixed-dim)" : "var(--error)"}">${esc(cyclesTxt)}</span>` +
+          `<span style="color:var(--tertiary-fixed-dim)">${esc(entTxt)}</span>` +
+        `</div>`;
+    }
 
-    const covered = num(g.upkeepCyclesCovered);
-    const entDue = g.entanglerDueInCycles;
     const far = g.farSystemName || g.farSystemId || "—";
-    const cyclesTxt = covered > 0 ? `~${kfmt(covered)} cycles upkeep` : "NO UPKEEP";
-    const entTxt = entDue != null ? `QE in ${kfmt(num(entDue))}c` : "";
-
     const href = v.stationId ? `/station/${encodeURIComponent(v.stationId)}` : "#";
 
     return `<a class="${classes.join(" ")}" href="${href}" data-id="${esc(v.id)}" ${rearrangeMode ? 'draggable="true"' : ""}>
@@ -414,12 +485,7 @@
       <div class="card-body">
         ${chip}
         ${combatChip}
-        <div class="bar-row-wrap">${bar("HULL", num(g.hull), num(g.maxHull))}</div>
-        <div class="gate-items">${itemChips}</div>
-        <div class="gate-cycles">
-          <span class="${covered > 0 ? "" : ""}" style="color:${covered > 0 ? "var(--secondary-fixed-dim)" : "var(--error)"}">${esc(cyclesTxt)}</span>
-          <span style="color:var(--tertiary-fixed-dim)">${esc(entTxt)}</span>
-        </div>
+        ${body}
         <div style="font-family:var(--font-data);font-size:10px;color:var(--on-surface-variant);display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:4px;">
           <span title="far system">⇄ ${esc(far)}</span>
           <span class="card-age">${ageText(v.fetchedAt)}</span>
@@ -1076,19 +1142,73 @@
     renderBattleLog();
   }
 
-  // Read-only jump-gate detail: hull, gate status, and the upkeep items with
-  // their held stock and cycles-left. No mutations — a gate has no facilities,
-  // fuel, or shields to manage from here.
+  // Read-only jump-gate detail. A built gate shows hull, status, and the upkeep
+  // items with their held stock and cycles-left. A gate under construction shows
+  // its phase, progress, cycles/time remaining, and the materials still needed.
+  // No mutations — a gate has no facilities, fuel, or shields to manage here.
   function renderGateDetail() {
     const g = detailState.gate;
     const ov = document.getElementById("detail-overview");
     const itemsEl = document.getElementById("detail-gate-items");
+    if (itemsEl) {
+      const titleEl = itemsEl.previousElementSibling;
+      if (titleEl && titleEl.classList.contains("detail-section-title")) titleEl.textContent = "Upkeep Items";
+    }
     if (!g) {
       if (ov) ov.innerHTML = '<div class="detail-note">No gate data for this row yet. Run DETECT on a docked bot at the gate.</div>';
       if (itemsEl) itemsEl.innerHTML = "";
       return;
     }
+    const built = g.built !== false;
     const online = g.online === true;
+
+    if (!built) {
+      const phase = num(g.phase);
+      const total = num(g.phasesTotal);
+      const done = num(g.phaseCyclesDone);
+      const need = num(g.phaseCycles);
+      const remain = num(g.cyclesRemaining);
+      const etaTxt = g.etaSeconds != null ? fmtDuration(g.etaSeconds) : "—";
+      const phaseName = g.phaseName || ("Phase " + (phase || "?"));
+      const mats = g.phaseMaterialsLeft || {};
+      if (itemsEl) {
+        const titleEl = itemsEl.previousElementSibling;
+        if (titleEl && titleEl.classList.contains("detail-section-title")) titleEl.textContent = "Construction Materials";
+      }
+      const stats =
+        `<div class="stat-grid">` +
+        statRow("Status", `<span style="color:var(--tertiary-fixed-dim)">UNDER CONSTRUCTION</span>`) +
+        statRow("Phase", `${phase || "?"} / ${total || "?"} · ${esc(phaseName)}`) +
+        statRow("Phase Progress", `${kfmt(done)}/${kfmt(need)} cycles`) +
+        statRow("Cycles Left", `<span style="color:var(--tertiary-fixed-dim)">~${kfmt(remain)} cycles</span>`) +
+        statRow("Est. Time Left", `<span style="color:var(--tertiary-fixed-dim)">~${esc(etaTxt)}</span>`) +
+        statRow("Labor / cycle", kfmt(num(g.phaseLaborPerCycle)) + " cr") +
+        statRow("Partner Built", g.partnerBuilt ? "Yes" : "No") +
+        statRow("Far System", esc(g.farSystemName || g.farSystemId || "—")) +
+        statRow("Partner Base", g.partnerBaseId ? esc(g.partnerBaseId) : "—") +
+        statRow("Hull", `${kfmt(num(g.hull))}/${kfmt(num(g.maxHull))}`) +
+        `</div>`;
+      const banner = detailState.combatAlert
+        ? `<div class="combat-banner">⚠ GATE UNDER ATTACK${detailState.battleId ? " · " + esc(detailState.battleId) : ""}</div>`
+        : "";
+      if (ov) ov.innerHTML = banner + barRow(phaseName.toUpperCase(), done, need) + stats;
+      if (itemsEl) {
+        const ids = Object.keys(mats);
+        if (!ids.length) {
+          itemsEl.innerHTML = '<div class="detail-note">No materials still needed for this phase.</div>';
+        } else {
+          let html = '<div class="stat-grid">';
+          for (const id of ids) {
+            const dn = GATE_MATERIAL_NAMES[id] || id;
+            html += statRow(esc(dn), `<span style="color:var(--error)">${kfmt(num(mats[id]))} still needed</span>`);
+          }
+          html += "</div>";
+          itemsEl.innerHTML = html;
+        }
+      }
+      return;
+    }
+
     const condColor = online ? "var(--secondary-fixed-dim)" : "var(--error)";
     const covered = num(g.upkeepCyclesCovered);
     const stats =
@@ -1119,13 +1239,14 @@
       let html = '<div class="stat-grid">';
       for (const it of items) {
         const lvl = it.level || "unknown";
+        const disp = GATE_ITEM_NAMES[it.itemId] || it.name || it.itemId;
         const color = lvl === "out" ? "var(--error)"
           : lvl === "low" ? "var(--tertiary-fixed-dim)"
             : lvl === "unknown" ? "var(--on-surface-variant)"
               : "var(--secondary-fixed-dim)";
         html += statRow(
-          `${esc(it.abbr)} · ${esc(it.name)}`,
-          `<span style="color:${color}">${kfmt(num(it.have))} held · ~${kfmt(num(it.cyclesCovered))}c · ${lvl.toUpperCase()}</span>`,
+          `${esc(disp)} · ${esc(it.abbr)}`,
+          `<span style="color:${color}">${kfmt(num(it.have))} held · ~${kfmt(num(it.cyclesCovered))} cycles · ${lvl.toUpperCase()}</span>`,
         );
       }
       html += "</div>";

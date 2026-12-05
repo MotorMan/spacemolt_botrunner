@@ -17,8 +17,13 @@
  *     per-bot cache instead of re-hitting the server;
  *   - concurrent duplicate reads are coalesced ("single flight") so a
  *     `Promise.all` fan-out can't fire the same read N times;
- *   - any state-changing command invalidates the cache so the next read after a
- *     mutation always reflects the post-mutation state.
+ *   - a state-changing command invalidates the fresh cache, BUT the last known
+ *     result per key is retained and still served for the remainder of the same
+ *     tick. The server's read-repeat cap is strictly per tick and ignores any
+ *     mutation in between, so re-sending after a mutation would only draw the
+ *     `read_repeat_limited` refusal this gate exists to prevent (e.g. the web
+ *     module panel: open panel → `get_cargo`, uninstall a module, re-render →
+ *     `get_cargo` again in the same tick). A read in a later tick re-fetches.
  *
  * The query/mutation classification comes straight from the library's generated
  * `ACTIONS` table, so it is authoritative and never drifts from the server spec.
@@ -176,10 +181,19 @@ export function shouldDropReadCache(size: number): boolean {
  */
 export class ReadGate {
   private cache = new Map<string, { result: unknown; at: number }>();
+  /**
+   * Last successful result per key. Survives `clear()` (mutation invalidation)
+   * so a limited read already served earlier in the same tick can still be
+   * answered from memory: the server's read-repeat cap is per tick and ignores
+   * mutations, so re-sending would only draw a `read_repeat_limited` refusal.
+   */
+  private lastResult = new Map<string, unknown>();
   private inflight = new Map<string, Promise<unknown>>();
+  /** When each key was last actually sent to the server (ms). */
+  private lastSentAt = new Map<string, number>();
   private generation = 0;
 
-  /** Drop every cached/in-flight read. Called whenever game state may change. */
+  /** Drop the fresh cache. The per-key last result is intentionally retained. */
   clear(): void {
     this.cache.clear();
     this.inflight.clear();
@@ -200,31 +214,46 @@ export class ReadGate {
 
   /**
    * Run a limited read. A repeat inside one tick is served from cache; a
-   * concurrent duplicate shares the same in-flight request; otherwise `send()`
-   * runs once and its result is cached (unless a mutation invalidated it while
-   * the request was in flight).
+   * concurrent duplicate shares the same in-flight request; a read whose key was
+   * already sent this tick is served from the last known result (even after a
+   * mutation cleared the fresh cache) so the server's per-tick cap is never
+   * exceeded; otherwise `send()` runs once and its result is cached (unless a
+   * mutation invalidated it while the request was in flight).
    */
   async run<T>(key: string, send: () => Promise<T>): Promise<T> {
+    const now = Date.now();
     const cached = this.cache.get(key);
-    if (cached && Date.now() - cached.at < READ_REPEAT_TTL_MS) {
+    if (cached && now - cached.at < READ_REPEAT_TTL_MS) {
       return cached.result as T;
     }
     const existing = this.inflight.get(key);
     if (existing) return existing as Promise<T>;
 
+    // Already sent this key within the current tick: the server refuses a
+    // second read (`read_repeat_limited`). Serve the last known result instead
+    // of re-hitting the server — a little within-tick staleness is harmless
+    // (state only changes once per tick) and avoids the refusal entirely.
+    const sentAt = this.lastSentAt.get(key);
+    if (sentAt !== undefined && now - sentAt < GAME_TICK_MS && this.lastResult.has(key)) {
+      return this.lastResult.get(key) as T;
+    }
+
     const generation = this.generation;
     const pending = send();
     this.inflight.set(key, pending);
+    this.lastSentAt.set(key, Date.now());
     // Bookkeeping only — the caller still awaits `pending` and sees any error.
     // A rejection here must not surface as an unhandled promise rejection.
     void pending.then(
       (result) => {
         if (this.inflight.get(key) === pending) this.inflight.delete(key);
         // A mutation that landed while this read was in flight already cleared
-        // the cache; caching now would resurrect stale data.
+        // the fresh cache; caching now would resurrect stale data.
         if (generation === this.generation) {
           if (shouldDropReadCache(this.cache.size)) this.cache.clear();
           this.cache.set(key, { result, at: Date.now() });
+          if (shouldDropReadCache(this.lastResult.size)) this.lastResult.clear();
+          this.lastResult.set(key, result);
         }
       },
       () => {

@@ -218,6 +218,23 @@ export interface GateSnapshot {
   maxHull: number;
   items: GateItemStatus[];
   checkedAt: number;
+  // ── Construction (present only while `built` is false) ──
+  /** Current construction phase (1-based); null once built. */
+  phase: number | null;
+  /** Display name of the current phase. */
+  phaseName: string;
+  /** Facility cycles the current phase takes in total. */
+  phaseCycles: number;
+  /** Facility cycles of the current phase already done. */
+  phaseCyclesDone: number;
+  /** Labor credits the current phase draws from the treasury per cycle. */
+  phaseLaborPerCycle: number;
+  /** Item id -> qty the current phase still needs. */
+  phaseMaterialsLeft: Record<string, number> | null;
+  /** Facility cycles left in the current phase (phaseCycles - phaseCyclesDone). */
+  cyclesRemaining: number;
+  /** Estimated real seconds to finish the current phase (cyclesRemaining * 1000). */
+  etaSeconds: number | null;
 }
 
 export interface StationSnapshot {

@@ -56,12 +56,15 @@ const FINISHED_JOB_STATUSES = new Set(["complete", "completed", "done", "finishe
  * consumed per cycle and `unitCycles` how many cycles a single unit covers, so
  * `cyclesCovered = have / perCycle * unitCycles`.
  */
-const GATE_ITEM_DEFS: { itemId: string; abbr: string; perCycle: number; unitCycles: number }[] = [
+const GATE_ITEM_DEFS: { itemId: string; abbr: string; perCycle: number; unitCycles: number; optional?: boolean }[] = [
   { itemId: "fuel_cell", abbr: "FC", perCycle: 5, unitCycles: 1 },
   { itemId: "coolant_loop", abbr: "CL", perCycle: 1, unitCycles: 1 },
   { itemId: "circuit_board", abbr: "CB", perCycle: 1, unitCycles: 1 },
   { itemId: "quantum_entangler", abbr: "QE", perCycle: 1, unitCycles: 100 },
-  { itemId: "serviced_quantum_entangler", abbr: "SQE", perCycle: 1, unitCycles: 200 },
+  // A serviced entangler is a bonus: it extends the entangler interval but is
+  // not required while plain quantum entanglers are stocked, so an empty box is
+  // grey (unknown/neutral), never red.
+  { itemId: "serviced_quantum_entangler", abbr: "SQE", perCycle: 1, unitCycles: 200, optional: true },
   { itemId: "fold_shim", abbr: "FS", perCycle: 1, unitCycles: 10 },
 ];
 
@@ -1186,11 +1189,18 @@ export class StationWebServer {
   ): GateSnapshot {
     const entanglerDue = gateRaw.entangler_due_in_cycles;
     const short = gateRaw.upkeep_short;
+    const built = gateRaw.built === true;
+    const phase = gateRaw.phase;
+    const phaseCycles = num(gateRaw.phase_cycles, 0);
+    const phaseCyclesDone = num(gateRaw.phase_cycles_done, 0);
+    // One facility cycle = 100 ticks, one tick = 10s → 1000s per cycle.
+    const cyclesRemaining = built ? 0 : Math.max(0, phaseCycles - phaseCyclesDone);
+    const matsLeft = gateRaw.phase_materials_left;
     return {
       baseId: ctx.baseId,
       name: ctx.name,
       online: gateRaw.online === true,
-      built: gateRaw.built === true,
+      built,
       partnerBuilt: gateRaw.partner_built === true,
       farSystemId: String(gateRaw.far_system_id ?? ""),
       farSystemName: String(gateRaw.far_system_name ?? ""),
@@ -1208,6 +1218,15 @@ export class StationWebServer {
       maxHull: ctx.maxHull,
       items: this.evaluateGateItems(ctx.stock, ctx.lowCycles),
       checkedAt: Date.now(),
+      phase: typeof phase === "number" && isFinite(phase) ? phase : null,
+      phaseName: typeof gateRaw.phase_name === "string" ? gateRaw.phase_name : "",
+      phaseCycles,
+      phaseCyclesDone,
+      phaseLaborPerCycle: num(gateRaw.phase_labor_per_cycle, 0),
+      phaseMaterialsLeft:
+        matsLeft && typeof matsLeft === "object" ? (matsLeft as Record<string, number>) : null,
+      cyclesRemaining,
+      etaSeconds: built ? null : cyclesRemaining * 1000,
     };
   }
 
@@ -1224,6 +1243,8 @@ export class StationWebServer {
       const cyclesCovered = def.perCycle > 0 ? (have / def.perCycle) * def.unitCycles : 0;
       let level: SupplyLevel;
       if (unknown) level = "unknown";
+      // An optional item (serviced entangler) held at zero is fine — grey, not red.
+      else if (def.optional && have <= 0) level = "unknown";
       else if (have <= 0) level = "out";
       else if (lowCycles > 0 && cyclesCovered <= lowCycles) level = "low";
       else level = "ok";

@@ -33396,7 +33396,7 @@ async function fetchPersonalFacilityTypes(username) {
         const radioactiveJettisonOres = g.radioactiveJettisonOres || [];
         const jettisonGas = g.jettisonGas || [];
         const jettisonIce = g.jettisonIce || [];
-        const depletionTimeoutHours = g.depletionTimeoutHours ?? 3;
+        const depletionTimeoutMinutes = g.depletionTimeoutMinutes ?? 180;
         const ignoreDepletion = g.ignoreDepletion ?? false;
         const stayOutUntilFull = g.stayOutUntilFull ?? false;
         const maxJumps = g.maxJumps ?? 10;
@@ -33729,10 +33729,10 @@ async function fetchPersonalFacilityTypes(username) {
 
       <div class="setting-row">
         <div>
-          <div class="setting-label">Depletion Timeout (hours)</div>
-          <div class="setting-hint">Hours before a depleted deposit is considered available again.</div>
+          <div class="setting-label">Depletion Timeout (minutes)</div>
+          <div class="setting-hint">Minutes before a depleted deposit is considered available again.</div>
         </div>
-        <input type="number" id="set-glass_miner-depletionTimeoutHours" value="${depletionTimeoutHours}" min="0.5" max="24" step="0.5">
+        <input type="number" id="set-glass_miner-depletionTimeoutMinutes" value="${depletionTimeoutMinutes}" min="1" max="1440" step="1">
       </div>
 
       <div class="setting-row">
@@ -34257,7 +34257,7 @@ async function fetchPersonalFacilityTypes(username) {
             radioactiveJettisonOres: collectRadioactiveJettisonOres(),
             jettisonGas: collectGasJettisonOres(),
             jettisonIce: collectIceJettisonOres(),
-            depletionTimeoutHours: parseFloat(document.getElementById("set-glass_miner-depletionTimeoutHours").value) || 3,
+            depletionTimeoutMinutes: parseInt(document.getElementById("set-glass_miner-depletionTimeoutMinutes").value, 10) || 180,
             ignoreDepletion: document.getElementById("set-glass_miner-ignoreDepletion").checked,
             stayOutUntilFull: document.getElementById("set-glass_miner-stayOutUntilFull").checked,
             maxJumps: parseInt(document.getElementById("set-glass_miner-maxJumps").value) || 10,

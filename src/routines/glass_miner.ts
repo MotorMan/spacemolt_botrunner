@@ -552,7 +552,7 @@ export interface GlassMinerSettings {
   radioactiveJettisonOres: string[];
   jettisonGas: string[];
   jettisonIce: string[];
-  depletionTimeoutHours: number;
+  depletionTimeoutMinutes: number;
   ignoreDepletion: boolean;
   stayOutUntilFull: boolean;
   maxJumps: number;
@@ -694,7 +694,7 @@ async function getGlassMinerSettings(username?: string): Promise<GlassMinerSetti
     radioactiveJettisonOres: (m.radioactiveJettisonOres as string[]) || [],
     jettisonGas: (m.jettisonGas as string[]) || [],
     jettisonIce: (m.jettisonIce as string[]) || [],
-    depletionTimeoutHours: (m.depletionTimeoutHours as number) || 3,
+    depletionTimeoutMinutes: (m.depletionTimeoutMinutes as number) || 180,
     ignoreDepletion: (m.ignoreDepletion as boolean) ?? false,
     stayOutUntilFull: (m.stayOutUntilFull as boolean) ?? false,
     maxJumps: (m.maxJumps as number) ?? 10,
@@ -1330,7 +1330,7 @@ async function findBestMiningTarget(
   onlySystemId?: string,
 ): Promise<{ systemId: string; poiId: string; resourceId: string; poiName: string } | null> {
   const { bot } = ctx;
-  const depletionTimeoutMs = settings.depletionTimeoutHours * 60 * 60 * 1000;
+  const depletionTimeoutMs = settings.depletionTimeoutMinutes * 60 * 1000;
   
   const candidateOres: string[] = [];
   if (miningType === "ore") {
@@ -2534,9 +2534,9 @@ export const glassMinerRoutine: Routine = async function* (ctx: RoutineContext) 
           await tryRefuel(ctx, { skipApprovedCheck: true });
           // Stay DOCKED (cloaked, zero fuel burn) for the whole replenish wait.
           // Undocking only wastes fuel — the next navigation undocks automatically.
-          const waitHours = settings.depletionTimeoutHours;
-          ctx.log("system", `Docked and waiting ${waitHours} h (Depletion Timeout) for the depleted POI to replenish before returning to ${target.systemId}/${target.poiId}`);
-          await ctx.sleep(waitHours * 60 * 60 * 1000);
+           const waitMinutes = settings.depletionTimeoutMinutes;
+           ctx.log("system", `Docked and waiting ${waitMinutes} min (Depletion Timeout) for the depleted POI to replenish before returning to ${target.systemId}/${target.poiId}`);
+           await ctx.sleep(waitMinutes * 60 * 1000);
           // Re-check fuel after the wait: if the docked refuel failed (station had
           // no fuel and we carry no cells), do NOT undock — staying docked burns no
           // fuel and keeps us safe. The top of the loop keeps retrying the docked
@@ -2554,15 +2554,15 @@ export const glassMinerRoutine: Routine = async function* (ctx: RoutineContext) 
           ctx.log("error", `Could not reach home system ${homeSystem} — will retry after the replenish wait`);
           // Still wait out the depletion timer before retrying, even if we never
           // made it home (no point hammering the exhausted seam).
-          const waitHours = settings.depletionTimeoutHours;
-          ctx.log("system", `Waiting ${waitHours} h (Depletion Timeout) for the depleted POI to replenish before retrying`);
-          await ctx.sleep(waitHours * 60 * 60 * 1000);
+           const waitMinutes = settings.depletionTimeoutMinutes;
+           ctx.log("system", `Waiting ${waitMinutes} min (Depletion Timeout) for the depleted POI to replenish before retrying`);
+           await ctx.sleep(waitMinutes * 60 * 1000);
         }
       } else if (!homeSystem) {
         ctx.log("warn", "No home system configured — cannot return to deposit; waiting for the POI to replenish instead");
-        const waitHours = settings.depletionTimeoutHours;
-        ctx.log("system", `Waiting ${waitHours} h (Depletion Timeout) for the depleted POI to replenish`);
-        await ctx.sleep(waitHours * 60 * 60 * 1000);
+        const waitMinutes = settings.depletionTimeoutMinutes;
+        ctx.log("system", `Waiting ${waitMinutes} min (Depletion Timeout) for the depleted POI to replenish`);
+        await ctx.sleep(waitMinutes * 60 * 1000);
       }
       continue;
     }

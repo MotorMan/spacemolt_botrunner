@@ -137,6 +137,59 @@ export function getBlacklistedRecipes(): Set<string> {
   return new Set([...DEFAULT_BLACKLISTED_RECIPES, ...userBlacklisted]);
 }
 
+/** Lowercase/trim an identifier for blacklist comparison. */
+function normalizeBlacklistKey(value: string): string {
+  return (value || "").trim().toLowerCase();
+}
+
+/** Turn a display name into the slug an operator would type, e.g.
+ *  "Onboard Legacy Smelting" -> "onboard_legacy_smelting". */
+function slugifyName(value: string): string {
+  return normalizeBlacklistKey(value).replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+}
+
+/**
+ * Every identifier a recipe may be blacklisted under: its recipe_id, display
+ * name, output item id, and the slugified display name. The web UI's block list
+ * is free text, so an operator naturally types the recipe NAME (or its slug)
+ * rather than the internal recipe_id — matching only recipe_id made those
+ * entries silently do nothing.
+ */
+export function recipeBlacklistKeys(recipe: Recipe): Set<string> {
+  const keys = new Set<string>();
+  const add = (value?: string) => {
+    const k = normalizeBlacklistKey(value || "");
+    if (k) keys.add(k);
+  };
+  add(recipe.recipe_id);
+  add(recipe.name);
+  add(recipe.output_item_id);
+  add(slugifyName(recipe.name || ""));
+  return keys;
+}
+
+/**
+ * True when the recipe is on the operator's block list. Matches any of the
+ * recipe's identifiers (id, name, output item, name slug) so a name typed into
+ * the UI actually blocks the recipe.
+ */
+export function isRecipeBlacklisted(
+  recipe: Recipe,
+  blacklisted: Iterable<string> | null | undefined,
+): boolean {
+  if (!blacklisted) return false;
+  const set = new Set<string>();
+  for (const entry of blacklisted) {
+    const k = normalizeBlacklistKey(entry);
+    if (k) set.add(k);
+  }
+  if (set.size === 0) return false;
+  for (const key of recipeBlacklistKeys(recipe)) {
+    if (set.has(key)) return true;
+  }
+  return false;
+}
+
 const PENALTY_RECIPES: Record<string, number> = {
   "synthesize_bio_polymer": -1000,
 };
@@ -157,7 +210,7 @@ export function scoreRecipeAvailability(
   countItemFn: (itemId: string) => number,
 ): number {
   const blacklistedRecipes = getBlacklistedRecipes();
-  if (blacklistedRecipes.has(recipe.recipe_id)) {
+  if (isRecipeBlacklisted(recipe, blacklistedRecipes)) {
     return -Infinity;
   }
 
@@ -247,7 +300,7 @@ export function findRecipeForItem(
   allowedFacilityRecipeIds?: Set<string>,
 ): Recipe | null {
   const blacklistedRecipes = getBlacklistedRecipes();
-  const candidates = recipes.filter(r => r.output_item_id === itemId && isRecipeCraftable(r, allowedFacilityRecipeIds).ok && !blacklistedRecipes.has(r.recipe_id));
+  const candidates = recipes.filter(r => r.output_item_id === itemId && isRecipeCraftable(r, allowedFacilityRecipeIds).ok && !isRecipeBlacklisted(r, blacklistedRecipes));
 
   if (candidates.length === 0) return null;
   if (candidates.length === 1) return candidates[0];
@@ -460,7 +513,7 @@ export function findAllRecipesForItem(
   allowedFacilityRecipeIds?: Set<string>,
 ): Recipe[] {
   const blacklistedRecipes = getBlacklistedRecipes();
-  const candidates = recipes.filter(r => r.output_item_id === itemId && isRecipeCraftable(r, allowedFacilityRecipeIds).ok && !blacklistedRecipes.has(r.recipe_id));
+  const candidates = recipes.filter(r => r.output_item_id === itemId && isRecipeCraftable(r, allowedFacilityRecipeIds).ok && !isRecipeBlacklisted(r, blacklistedRecipes));
   if (candidates.length === 0) return [];
 
   const unwrapCandidates = candidates.filter(isUnwrapRecipe);

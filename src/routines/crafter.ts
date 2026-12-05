@@ -10,6 +10,8 @@ import {
   calculateMultiGoalPlan,
   formatCraftingPlan,
   isRecipeCraftable as isRecipeCraftableNew,
+  isRecipeBlacklisted,
+  getBlacklistedRecipes,
   findRecipeForItem,
   hasRecipeMaterials,
 } from "./craft-goals.js";
@@ -1116,6 +1118,7 @@ export async function processRecipeTriggers(
   if (!recipeTriggers || Object.keys(recipeTriggers).length === 0) return result;
 
   const recipeIndex = new Map(recipes.map(r => [r.recipe_id, r]));
+  const blacklistedRecipes = getBlacklistedRecipes();
   const allowedFacilityRecipeIds = new Set(
     Object.keys(settings.recipeFacilityLinks || {}),
   );
@@ -1142,6 +1145,10 @@ export async function processRecipeTriggers(
       );
     if (!recipe) {
       log("warn", `Material trigger: recipe "${recipeId}" not found - skipping`);
+      continue;
+    }
+    if (isRecipeBlacklisted(recipe, blacklistedRecipes)) {
+      log("debug", `Material trigger: recipe "${recipeId}" (${recipe.name}) is blacklisted - skipping`);
       continue;
     }
     const craftableCheck = isRecipeCraftableNew(recipe, allowedFacilityRecipeIds);
@@ -2113,13 +2120,13 @@ async function craftFromCategories(
   };
 
   const candidates: Array<{ recipe: Recipe; priority: number }> = [];
+  const blacklisted = getBlacklistedRecipes();
 
   for (const recipe of recipes) {
     const recipeCategory = recipe.category || "";
     if (!enabledCategories.includes(recipeCategory)) continue;
 
-    const blacklisted = new Set((await getCrafterSettings()).blacklistedRecipes);
-    if (blacklisted.has(recipe.recipe_id)) continue;
+    if (isRecipeBlacklisted(recipe, blacklisted)) continue;
     if (recipe.components.length === 0) continue;
     if (!isRecipeCraftableNew(recipe, new Set(Object.keys(settings.recipeFacilityLinks || {}))).ok) continue;
 
@@ -2436,21 +2443,48 @@ export async function* runCrafterCycle(
     // fetch), which would make `tracker.getProgress()` report 0 pending and lead
     // to re-queueing past the limit — so always size deficits against this.
     const livePendingRuns = await computeLivePendingRuns(bot, recipes, true);
+    const blacklistedRecipes = getBlacklistedRecipes();
 
     for (const [recipeId, limit] of Array.from(effectiveQuotas.entries())) {
       if (bot.state !== "running") break;
 
-      const recipe = recipeIndex.get(recipeId) ||
+      // A craftLimit key may be a recipe id/name OR an OUTPUT ITEM id (e.g.
+      // "solarian_legacy_alloy"). Resolve an exact recipe first, but if that
+      // recipe is missing, blacklisted, or not craftable, fall back to the best
+      // craftable, non-blacklisted recipe that PRODUCES that item. Without this
+      // fallback a single Ship Passive recipe (onboard_legacy_smelting) shadows
+      // the real smelting recipe (refine_solarian_legacy_ore) and the goal is
+      // never produced.
+      let recipe = recipeIndex.get(recipeId) ||
         recipes.find(r =>
           r.recipe_id === recipeId ||
           r.name === recipeId ||
-          r.name.toLowerCase() === recipeId.toLowerCase() ||
-          r.output_item_id === recipeId ||
-          r.output_item_id.toLowerCase() === recipeId.toLowerCase()
+          r.name.toLowerCase() === recipeId.toLowerCase()
         );
+
+      if (!recipe
+        || isRecipeBlacklisted(recipe, blacklistedRecipes)
+        || !isRecipeCraftableNew(recipe, allowedFacilityRecipeIds).ok) {
+        const alt = findRecipeForItem(
+          recipeId.toLowerCase(),
+          recipes,
+          countItem,
+          facilityAvailableRecipes,
+          allowedFacilityRecipeIds,
+        );
+        if (alt) recipe = alt;
+      }
 
       if (!recipe) {
         ctx.log("error", `Recipe "${recipeId}" not found`);
+        continue;
+      }
+
+      // Honor the operator's block list even for explicit craftLimits: a
+      // blacklisted recipe must never be planned/attempted (it used to fall
+      // through to the craftable check and spam an error every cycle).
+      if (isRecipeBlacklisted(recipe, blacklistedRecipes)) {
+        ctx.log("craft", `Skipping blacklisted recipe "${recipe.recipe_id}" (${recipe.name})`);
         continue;
       }
 

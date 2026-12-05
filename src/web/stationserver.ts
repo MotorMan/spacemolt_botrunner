@@ -662,13 +662,21 @@ export class StationWebServer {
     status: BotStatus | undefined,
   ): { combatAlert: boolean; battleId: string | null; stationInvolved: boolean } {
     const cb = bot?.currentBattle;
-    const battleId = (cb?.battleId as string | null) ?? null;
+    // Gate on the bot's authoritative in-battle check rather than the raw
+    // `battleId`. A docked drone that only received a passive `battle_alert` is
+    // not a battle participant, so it never gets a `battle_ended` push and
+    // `currentBattle.battleId` would stay set forever — leaving the station
+    // alert stuck on after the first battle. isInBattle() applies the staleness
+    // timeout that clears such an abandoned state, so the alert reflects only a
+    // battle that is actually still active.
+    const inBattle = bot ? bot.isInBattle() : false;
+    const battleId = inBattle ? ((cb?.battleId as string | null) ?? null) : null;
     // NOTE: `currentBattle.inBattle` is set by the bot's `battle_alert` handler for
     // ANY battle in the drone's system while docked — it does NOT mean our station
     // (or the drone) is involved. A player farming creatures elsewhere in-system
     // trips it. The real signal is whether our station (or the docked drone) is an
     // actual participant of the battle, so we gate on that, not on `inBattle`.
-    const participantsRaw = Array.isArray(cb?.participants)
+    const participantsRaw = inBattle && Array.isArray(cb?.participants)
       ? (cb!.participants as Array<Record<string, unknown>>)
       : [];
     const participants = participantsRaw

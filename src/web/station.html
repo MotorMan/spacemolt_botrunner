@@ -1234,7 +1234,30 @@
     const banner = detailState.combatAlert
       ? `<div class="combat-banner">⚠ GATE UNDER ATTACK${detailState.battleId ? " · " + esc(detailState.battleId) : ""}</div>`
       : (!online ? `<div class="combat-banner">⚠ GATE OFFLINE — upkeep not covered</div>` : "");
-    if (ov) ov.innerHTML = banner + barRow("HULL", num(g.hull), num(g.maxHull)) + stats;
+    const access = g.factionOnly ? "faction" : (g.alliesOnly ? "allies" : "public");
+    const settings = `
+      <div class="detail-card collapsible" style="margin-top:12px;">
+        <button type="button" class="collapsible-head" id="gate-settings-toggle" aria-expanded="false">
+          <span class="coll-arrow">▸</span>
+          <span>Gate settings (owner/admin, docked bot required)</span>
+        </button>
+        <div class="collapsible-body" id="gate-settings-body" style="display:none;">
+          <div class="setting-row"><label>Access</label>
+            <select id="gate-access">
+              <option value="public" ${access === "public" ? "selected" : ""}>Public</option>
+              <option value="allies" ${access === "allies" ? "selected" : ""}>Allies</option>
+              <option value="faction" ${access === "faction" ? "selected" : ""}>Faction only</option>
+            </select>
+            <button class="small-btn" id="btn-gate-access">Set</button>
+          </div>
+          <div class="setting-row"><label>Toll (cr/ship)</label>
+            <input type="number" id="gate-toll" min="0" max="1000000" step="1" value="${num(g.toll)}" placeholder="0-1000000" />
+            <button class="small-btn" id="btn-gate-toll">Set</button>
+          </div>
+        </div>
+      </div>`;
+    if (ov) ov.innerHTML = banner + barRow("HULL", num(g.hull), num(g.maxHull)) + stats + settings;
+    wireGateSettings();
 
     if (itemsEl) {
       const items = Array.isArray(g.items) ? g.items : [];
@@ -1261,6 +1284,52 @@
         : "";
       itemsEl.innerHTML = html + short;
     }
+  }
+
+  // Re-read the gate block live (station_info) and merge the access/toll fields
+  // back into the snapshot, then re-render. The polled snapshot lags a mutation.
+  async function refreshGateInfo() {
+    const res = await apiAction("facility", { action: "station_info" });
+    if (res.ok && res.data) {
+      const info = res.data;
+      const g = info.gate;
+      if (g && detailState.gate) {
+        detailState.gate.online = g.online === true;
+        detailState.gate.built = g.built === true;
+        detailState.gate.partnerBuilt = g.partner_built === true;
+        detailState.gate.factionOnly = g.faction_only === true;
+        detailState.gate.alliesOnly = g.allies_only === true;
+        detailState.gate.toll = num(g.toll);
+      }
+    }
+    renderGateDetail();
+  }
+
+  function wireGateSettings() {
+    const q = (id) => document.getElementById(id);
+    const toggle = q("gate-settings-toggle");
+    if (toggle) {
+      toggle.onclick = () => {
+        const body = document.getElementById("gate-settings-body");
+        const open = body.style.display !== "none";
+        body.style.display = open ? "none" : "block";
+        toggle.setAttribute("aria-expanded", open ? "false" : "true");
+        toggle.querySelector(".coll-arrow").textContent = open ? "▸" : "▾";
+      };
+    }
+    if (q("btn-gate-access")) q("btn-gate-access").onclick = async () => {
+      const v = q("gate-access").value;
+      const r = await apiAction("facility", { action: "set_gate_access", access: v });
+      if (r.ok) { setMsg("Gate access updated.", "ok"); await refreshGateInfo(); }
+      else setMsg("set_gate_access failed: " + (r.error || "unknown"), "err");
+    };
+    if (q("btn-gate-toll")) q("btn-gate-toll").onclick = async () => {
+      const v = parseInt(q("gate-toll").value, 10);
+      if (isNaN(v) || v < 0 || v > 1000000) { setMsg("Toll must be 0-1000000.", "err"); return; }
+      const r = await apiAction("facility", { action: "set_toll", price: v });
+      if (r.ok) { setMsg("Gate toll updated.", "ok"); await refreshGateInfo(); }
+      else setMsg("set_toll failed: " + (r.error || "unknown"), "err");
+    };
   }
 
   function barRow(label, value, max) {

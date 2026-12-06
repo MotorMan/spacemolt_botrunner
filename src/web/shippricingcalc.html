@@ -79,6 +79,7 @@
         Overrides: <b id="overrideCount" style="color:var(--yellow)">0</b>
       </span>
       <button onclick="refreshMarketData()">Refresh Market Data</button>
+      <button id="massSellBtn" onclick="massSellShips()" style="background:var(--green);color:#000;border-color:var(--green)" title="List every loaded, unlisted ship for sale at its computed (tax-estimate) price">Mass Sell All</button>
       <div id="overrideList" style="display:none;width:100%;margin-top:4px;padding:6px 8px;background:var(--bg-card);border:1px solid var(--border);border-radius:4px;flex-wrap:wrap;gap:4px;align-items:center"></div>
     </div>
     <div class="spc-content" id="spcContent">
@@ -1203,6 +1204,58 @@
       } catch (e) {
         alert('List for sale failed: ' + e.message);
       }
+    }
+
+    async function massSellShips() {
+      const bot = fetchBot;
+      if (!bot) return alert('Select a bot and fetch ships first');
+      const btn = document.getElementById('massSellBtn');
+      const eligible = [];
+      for (const s of shipList) {
+        const shipId = s.id || s.ship_id || '';
+        if (shipStates.get(shipId) !== 'loaded') continue;
+        const listingEntry = listingMap.get(shipId);
+        if (listingEntry && listingEntry.price != null) continue;
+        const pricing = shipPricing.get(shipId);
+        if (!pricing || !pricing.total || pricing.total <= 0) continue;
+        eligible.push({ shipId, price: pricing.total });
+      }
+      if (eligible.length === 0) {
+        return alert('No eligible ships to sell.\nOnly loaded, unlisted ships with a computed price are included.');
+      }
+      const totalCredits = eligible.reduce((sum, e) => sum + e.price, 0);
+      const totalFee = Math.floor(totalCredits * 0.01);
+      if (!confirm('Mass sell ' + eligible.length + ' ship(s) for a total of ' + totalCredits.toLocaleString() + 'cr?\nA 1% listing fee (~' + totalFee.toLocaleString() + 'cr, non-refundable) will be charged.')) return;
+      let ok = 0;
+      const failures = [];
+      const originalLabel = 'Mass Sell All';
+      for (let i = 0; i < eligible.length; i++) {
+        const e = eligible[i];
+        if (btn) btn.textContent = 'Selling ' + (i + 1) + '/' + eligible.length + '...';
+        try {
+          const res = await fetch('/api/ship-pricing/list-ship-for-sale', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ bot, ship_id: e.shipId, price: e.price })
+          });
+          const json = await res.json();
+          if (json.ok) {
+            const listingId = json.listingId || null;
+            listingMap.set(e.shipId, { listingId, price: e.price });
+            refreshShipListingBadge(e.shipId);
+            ok++;
+          } else {
+            failures.push(e.shipId + ': ' + (json.error || 'unknown'));
+          }
+        } catch (err) {
+          failures.push(e.shipId + ': ' + err.message);
+        }
+        await new Promise(r => setTimeout(r, 1000));
+      }
+      if (btn) btn.textContent = originalLabel;
+      let summary = 'Mass sell complete: ' + ok + ' listed, ' + failures.length + ' failed.';
+      if (failures.length > 0) summary += '\n\nFailures:\n' + failures.join('\n');
+      alert(summary);
     }
 
     function esc(s) {

@@ -143,7 +143,8 @@ import type { Bot } from "../bot.js";
 import { fleetStatus, fleetDock, fleetUndock } from "./fleet.js";
 import type { PirateTier, NearbyEntity } from "./battle.js";
 import type { PrizeInfo } from "../types/game.js";
-import { executePathfinderJumpToBearing, calculateBearingToTarget } from "./pathfinder.js";
+import { executePathfinderJumpToBearing } from "./pathfinder.js";
+import { travelToSystemSmart, buildFrontierTravelConfig } from "./frontierTravel.js";
 import {
   parseNearby,
   isPirateTarget,
@@ -4067,65 +4068,25 @@ function validateRepeaterRoute(
  */
 const REPEATER_PATHFINDER_MAX_JUMPS = 10;
 
-/** Compute a pathfinder bearing from one system toward another using map.json. */
-function computeBearingToSystem(fromSystem: string, targetSystem: string): number | null {
-  const safe = mapStore.computeSafePathfinderBearing(fromSystem, targetSystem);
-  if (safe && typeof safe.bearing === "number" && !isNaN(safe.bearing)) return safe.bearing;
-  const from = mapStore.getSystem(fromSystem);
-  const to = mapStore.getSystem(targetSystem);
-  if (from?.position && to?.position) {
-    return calculateBearingToTarget(from.position.x, from.position.y, to.position.x, to.position.y);
-  }
-  return null;
-}
-
 /**
- * Pathfinder-jump toward a target system, recomputing the bearing from map.json
- * each hop (with mid-flight storm correction) until we arrive or run out of jumps.
- */
-async function pathfinderJumpToSystem(
-  ctx: RoutineContext,
-  targetSystem: string,
-  maxJumps: number = REPEATER_PATHFINDER_MAX_JUMPS,
-): Promise<boolean> {
-  const { bot } = ctx;
-  const targetLower = targetSystem.toLowerCase();
-  for (let hop = 1; hop <= maxJumps && bot.state === "running"; hop++) {
-    await bot.refreshLocation();
-    if ((bot.system || "").toLowerCase() === targetLower) return true;
-    if (!bot.hasPathfinderDrive) await bot.refreshShipMods();
-    if (!bot.hasPathfinderDrive) {
-      ctx.log("error", `Pathfinder travel to ${targetSystem} requested but no Pathfinder Drive fitted`);
-      return false;
-    }
-    const bearing = computeBearingToSystem(bot.system || "", targetSystem);
-    if (bearing === null) {
-      ctx.log("error", `Cannot compute pathfinder bearing to ${targetSystem} (missing map position)`);
-      return false;
-    }
-    const originSys = mapStore.getSystem(bot.system || "");
-    const originPos = originSys?.position ? { x: originSys.position.x, y: originSys.position.y } : null;
-    const rounded = Math.round(bearing * 100) / 100;
-    ctx.log("travel", `Pathfinder jump ${hop}/${maxJumps} toward ${targetSystem} at bearing ${rounded} deg from ${bot.system}`);
-    const jump = await executePathfinderJumpToBearing(ctx, bearing, originPos, { waitForCompletion: true, targetSystemId: targetSystem });
-    if (!jump.success) {
-      ctx.log("error", `Pathfinder jump toward ${targetSystem} failed (hop ${hop}/${maxJumps})`);
-      return false;
-    }
-    await bot.refreshLocation();
-    ctx.log("travel", `Pathfinder landed in ${bot.system} (target ${targetSystem})`);
-  }
-  await bot.refreshLocation();
-  const reached = (bot.system || "").toLowerCase() === targetLower;
-  if (!reached) {
-    ctx.log("warn", `Pathfinder travel to ${targetSystem} did not arrive after ${maxJumps} jumps (at ${bot.system})`);
-  }
-  return reached;
-}
-
-/**
- * Navigate to a system normally, falling back to pathfinder jumps whose bearings
- * are computed from map.json (so the user only names the destination system).
+ * Navigate to a system, bridging the main <-> Frontier gap with a Pathfinder
+ * jump ONLY when there is genuinely no normal (jump-gate) route.
+ *
+ * This delegates the "check normal jump routing to the closest pathfinder jump
+ * point" work to the frontier-aware router (frontierTravel.travelToSystemSmart):
+ *   - Same side of the gap (both main or both Frontier) -> normal jump-gate
+ *     routing only. It NEVER pathfinds between linked systems, so a combat-
+ *     interrupted jump mid-loop is retried normally instead of being "solved"
+ *     with a blind jump from the wrong origin (the old bug: pathfinding toward
+ *     exit 2 from an arbitrary mid-route system while exit 1 was the real
+ *     staging point).
+ *   - Opposite sides -> stage the crossing from the closest SAFE main-network
+ *     hub (reached by normal jumps) and refuse a landing that is blocked/void,
+ *     so we never jump from the wrong origin or into an occupied system.
+ *
+ * A live battle blocks all pathfinding: a crossing strands the ship in the void
+ * for minutes, unable to fight or flee (normal navigation self-aborts in combat
+ * too, so we just report failure and let the caller retry after the fight).
  */
 async function navigateToSystemOrPathfinder(
   ctx: RoutineContext,
@@ -4139,42 +4100,41 @@ async function navigateToSystemOrPathfinder(
   const targetLower = targetSystem.toLowerCase();
   if ((bot.system || "").toLowerCase() === targetLower) return true;
 
-  // Does a normal (in-graph) route exist? If so, a navigation failure is
-  // transient (e.g. a combat interruption) - never pathfinder between linked
-  // systems. Pathfinder is only for genuine frontier gaps with no normal route.
-  const route = mapStore.findRoute(bot.system || "", targetSystem, []);
-  const hasNormalRoute = Array.isArray(route) && route.length > 1;
+  // Never cross the frontier gap while in combat.
+  if (await getBattleStatus(ctx)) {
+    ctx.log("warn", `In battle - cannot pathfinder to ${targetSystem} yet`);
+    return false;
+  }
 
-  ctx.log("travel", `Navigating to ${targetSystem}`);
-  const ok = await navigateToSystem(ctx, targetSystem, {
+  const safetyOpts = {
     fuelThresholdPct: settings.refuelThreshold,
     hullThresholdPct: settings.repairThreshold,
     autoCloak: settings.autoCloak,
     skipBlacklist: true,
     isCombatBot: true,
     joinBattles: true,
-  });
+    blacklist: [] as string[],
+  };
+
+  // Frontier-aware routing: normal jump-gates whenever possible, otherwise a
+  // safe Pathfinder crossing staged from the closest reachable hub.
+  const frontierCfg = buildFrontierTravelConfig(
+    { pathfinderFrontierMaxJumps: maxJumps },
+    bot.hasPathfinderDrive,
+  );
+
+  ctx.log("travel", `Navigating to ${targetSystem}`);
+  const ok = await travelToSystemSmart(ctx, targetSystem, safetyOpts, frontierCfg);
   if (ok) {
     await bot.refreshLocation();
     if ((bot.system || "").toLowerCase() === targetLower) {
       await resubscribeObservationAfterMove(bot);
       return true;
     }
+  } else {
+    ctx.log("warn", `Could not reach ${targetSystem} (no normal route and no safe pathfinder crossing)`);
   }
-
-  if (hasNormalRoute) {
-    ctx.log("warn", `Normal navigation to ${targetSystem} failed (a route exists) - not pathfinding; will retry`);
-    return false;
-  }
-
-  // Genuine frontier gap: pathfinder there, but never while in combat.
-  const battle = await getBattleStatus(ctx);
-  if (battle) {
-    ctx.log("warn", `In battle - cannot pathfinder to ${targetSystem} yet`);
-    return false;
-  }
-  ctx.log("warn", `No normal route to ${targetSystem} - using pathfinder drive`);
-  return await pathfinderJumpToSystem(ctx, targetSystem, maxJumps);
+  return false;
 }
 
 async function* executeRepeaterRouteStep(

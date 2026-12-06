@@ -7795,7 +7795,9 @@ async function fleetModeRefuel(
     }
     await bot.refreshShip();
     fuelPct = bot.maxFuel > 0 ? Math.round((bot.fuel / bot.maxFuel) * 100) : 100;
-    if (fuelPct >= 95) break;
+    // Stop as soon as we are above the threshold — each refuel burns a whole
+    // MFC, so topping to full would waste cells the fleet may need later.
+    if (fuelPct >= threshold) break;
   }
 
   await bot.refreshShip();

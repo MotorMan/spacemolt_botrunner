@@ -785,6 +785,7 @@ export function getHunterSettings(username?: string): {
   ambushPoi: string;
   ambushLootPoi: string;
   ambushCargoFullPct: number;
+  ambushProtectScan: boolean;
   repeaterHunterRoute: RepeaterHunterRoute;
   repeaterDesiredAmmo: number;
   repeaterDesiredShieldCharges: number;
@@ -896,6 +897,7 @@ export function getHunterSettings(username?: string): {
     ambushPoi: (botOverrides.ambushPoi as string) ?? (h.ambushPoi as string) ?? "",
     ambushLootPoi: (botOverrides.ambushLootPoi as string) ?? (h.ambushLootPoi as string) ?? "",
     ambushCargoFullPct: (botOverrides.ambushCargoFullPct as number) ?? (h.ambushCargoFullPct as number) ?? 90,
+    ambushProtectScan: (botOverrides.ambushProtectScan as boolean) ?? (h.ambushProtectScan as boolean) ?? false,
     repeaterHunterRoute: parseRepeaterHunterRoute(h.repeaterHunterRoute),
     // Repeater-specific consumable targets. 0 = unconfigured (the mode refuses
     // to run until the user sets all three explicitly).
@@ -7974,6 +7976,9 @@ async function* fleetArenaModeRoutine(ctx: RoutineContext): AsyncGenerator<strin
 //   ambushPoi          — safe POI id to wait at
 //   ambushLootPoi      — hazard POI id to travel to and loot
 //   ambushCargoFullPct — cargo % that triggers a return-home (default 90)
+//   ambushProtectScan  — when true, also scan for pirates while on standby and
+//                        engage them first after a 3-tick delay (protect_here
+//                        behaviour), keeping the loot + resupply support.
 
 const AMBUSH_SUPPLY_CHECK_MS = 15000;
 
@@ -8054,6 +8059,8 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
   let ignoredBattleId = "";
   let consecutiveReengages = 0;
   let battleCount = 0;
+  // Protect-scan 3-tick delay tracking (protect_here parity), per-target.
+  const protectWaitTicks = new Map<string, number>();
 
   await goToSafePoi();
 
@@ -8099,6 +8106,114 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
         ctx.log("info", "POI Ambush: standby — waiting for the next spawn/battle.");
         standbyLogged = true;
       }
+
+      // Protect-scan (attack-first) — optional per-bot. Mirrors protect_here:
+      // while on standby, scan for pirates and engage them first after a 3-tick
+      // delay (their flee window), then fall through to the normal loot/resupply
+      // handling below. Only runs when the bot's ambushProtectScan flag is set.
+      if (settings.ambushProtectScan) {
+        yield "scan_for_targets";
+        await ensureObservationSubscribed();
+        const obsResult = await getObservationOrNearby(bot);
+        const nearbyData = obsResult.result;
+
+        if (!nearbyData) {
+          ctx.log("error", `POI Ambush: no observation/nearby data at ${safePoi}`);
+        } else {
+          if (obsResult.isObservation) {
+            ctx.log("debug", `obs: ${getObservationDebugLine(bot)}`);
+          }
+          bot.trackNearbyPlayers(nearbyData);
+          bot.trackWildlife(nearbyData);
+          bot.trackRepeaters(nearbyData);
+
+          // If the scan pulled us into a battle, let the fleet fighter take over.
+          await handleUnexpectedBattle(ctx, settings.maxAttackTier, settings.minPiratesToFlee, settings.fleeThreshold, settings.fleeFromTier, settings.repairThreshold, settings.onlyNPCs, settings.boardingEnabled, settings.boardingShieldThreshold, settings.boardingMarines, settings.shieldRechargePct, settings.cloakOnStart);
+
+          const entities = parseNearby(nearbyData);
+          let pirate_targets = entities.filter(
+            (e) => isPirateTarget(e, settings.onlyNPCs, settings.maxAttackTier) && !isStationEntity(e),
+          );
+          pirate_targets = pickUnclaimedBoardingTarget(pirate_targets, bot.username);
+          const targetsToEngage = sortTargetsByPriority(pirate_targets);
+
+          // 3-tick delay bookkeeping (same as protect_here): only engage targets
+          // we've now seen for 3+ scans.
+          const currentTargetIds = new Set(targetsToEngage.map((t) => t.id || t.name));
+          for (const trackedId of [...protectWaitTicks.keys()]) {
+            if (!currentTargetIds.has(trackedId)) protectWaitTicks.delete(trackedId);
+          }
+
+          const readyTargets: NearbyEntity[] = [];
+          for (const target of targetsToEngage) {
+            const key = target.id || target.name;
+            const ticksSeen = protectWaitTicks.get(key) || 0;
+            protectWaitTicks.set(key, ticksSeen + 1);
+            if (ticksSeen >= 3) {
+              readyTargets.push(target);
+            } else {
+              ctx.log("combat", `⏳ ${target.name} detected — waiting ${3 - ticksSeen} more tick(s) before engaging (pirate flee time)`);
+            }
+          }
+
+          if (readyTargets.length === 0 && targetsToEngage.length > 0) {
+            ctx.log("combat", `Protect-scan: ${targetsToEngage.length} pirate(s) at ${safePoi} — still in 3-tick delay`);
+          }
+
+          for (const target of readyTargets) {
+            if (bot.state !== "running") break;
+
+            await bot.refreshShip();
+            const preHull = bot.maxHull > 0 ? Math.round((bot.hull / bot.maxHull) * 100) : 100;
+            if (preHull <= settings.repairThreshold) {
+              ctx.log("system", `Hull at ${preHull}% — too low for another fight`);
+              break;
+            }
+
+            await useRepairKits(ctx);
+
+            const hasAmmo = await ensureAmmoLoaded(ctx, settings.ammoThreshold, settings.maxReloadAttempts, settings.ammoReloadAbsoluteThreshold, settings.ammoReloadPercentThreshold);
+            if (!hasAmmo && !settings.meatShield) {
+              ctx.log("combat", "Out of ammo — aborting to resupply");
+              break;
+            }
+
+            yield "engage";
+            ctx.log("combat", `Protect-scan: engaging ${target.name} after 3-tick delay`);
+            const won = await hunterEngage(ctx, target, settings.fleeThreshold, settings.fleeFromTier, settings.minPiratesToFlee, settings.maxAttackTier, undefined, settings.disableScanCommandForPirates, settings.repairThreshold, settings.onlyNPCs, settings.cloakOnStart);
+            const key = target.id || target.name;
+
+            if (won) {
+              protectWaitTicks.delete(key);
+              ctx.log("combat", "Kill — looting wreck before next target...");
+              if (!settings.disableWreckSalvaging) {
+                yield "loot";
+                await scavengeWrecks(ctx);
+              }
+
+              await topUpShields(ctx, (settings.shieldRechargePct ?? 80) / 100);
+              await useRepairKits(ctx);
+
+              const postAmmo = await ensureAmmoLoaded(ctx, settings.ammoThreshold, settings.maxReloadAttempts, settings.ammoReloadAbsoluteThreshold, settings.ammoReloadPercentThreshold);
+              if (!postAmmo && !settings.meatShield) {
+                ctx.log("combat", "No ammo after kill — aborting to resupply");
+                break;
+              }
+
+              await bot.refreshCargo();
+              if (isLowOnFieldConsumables(bot.inventory)) {
+                ctx.log("combat", "Low on repair kits or shield charges — stopping to resupply");
+                break;
+              }
+              standbyLogged = false;
+            } else {
+              ctx.log("combat", `Could not engage ${target.name} (already gone, fighting, or retreated) — skipping`);
+              await ctx.sleep(800);
+            }
+          }
+        }
+      }
+
       // Return-home triggers: cargo full (by %) or low hull. Throttled so standby
       // stays quiet; only checked while not in a battle.
       if (Date.now() - lastSupplyCheck >= AMBUSH_SUPPLY_CHECK_MS) {

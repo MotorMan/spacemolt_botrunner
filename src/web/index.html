@@ -5714,7 +5714,11 @@
         <span class="profile-ore-label" style="margin-left:8px" title="Hazard POI to travel to and loot wrecks">Loot POI:</span>
         <select id="profile-ambushLootPoi" onchange="saveProfileHunterAmbush()" style="width:auto;padding:2px 6px;font-size:11px">${buildAmbushPoiOpts(ambushLootPoi)}</select>
         <span class="profile-ore-label" style="margin-left:8px" title="Cargo % that triggers a return-home to deposit + resupply">Cargo %:</span>
-        <input type="number" id="profile-ambushCargoFullPct" value="${ambushCargoFullPct}" min="1" max="100" style="width:60px" onchange="saveProfileHunterAmbush()">`;
+        <input type="number" id="profile-ambushCargoFullPct" value="${ambushCargoFullPct}" min="1" max="100" style="width:60px" onchange="saveProfileHunterAmbush()">
+        <label class="profile-ore-label" style="cursor:pointer;display:inline-flex;align-items:center;gap:4px;margin-left:8px" title="Scan for pirates while waiting and attack first after a 3-tick delay (like Protect Here), while keeping the loot + deposit/resupply behaviour. Only affects this bot.">
+        <input type="checkbox" id="profile-ambushProtectScan" onchange="saveProfileHunterAmbush()"${botSettings.ambushProtectScan ? " checked" : ""}>
+        Protect Scan (attack first)
+      </label>`;
           }
         }
 
@@ -6281,6 +6285,7 @@
         const waitSel = document.getElementById("profile-ambushPoi");
         const lootSel = document.getElementById("profile-ambushLootPoi");
         const cargoInp = document.getElementById("profile-ambushCargoFullPct");
+        const protectScanChk = document.getElementById("profile-ambushProtectScan");
         const existing = settings[bot.username] || {};
         const updated = Object.assign({}, existing, {
           ambushSystem: sysSel.value,
@@ -6289,6 +6294,7 @@
           ambushCargoFullPct: cargoInp
             ? parseInt(cargoInp.value, 10) || 90
             : 90,
+          ambushProtectScan: protectScanChk ? protectScanChk.checked : false,
         });
         send({
           type: "saveSettings",

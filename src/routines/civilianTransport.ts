@@ -199,6 +199,47 @@ function isPirateDestination(stationId: string, systemId: string | undefined): b
   return false;
 }
 
+interface PoiRef {
+  id: string;
+  baseId: string;
+  name: string;
+  system: string;
+}
+
+// Passenger destinations are usually the station's BASE id (the docked base /
+// Transit Lounge) while the blacklist stores the POI station id (or vice
+// versa). Without this index isBlockedStation() cannot tell that a passenger
+// bound for base 13f00057... is really bound for blacklisted station
+// 3257e391... (DF Beta), which is exactly how banned-destination passengers
+// kept getting loaded.
+let poiRefIndex: Map<string, PoiRef> | null = null;
+
+function getPoiRefIndex(): Map<string, PoiRef> {
+  if (poiRefIndex && poiRefIndex.size > 0) return poiRefIndex;
+  const index = new Map<string, PoiRef>();
+  try {
+    const allSystems = mapStore.getAllSystems() as unknown as Record<string, { pois?: Array<{ id?: string; base_id?: string | null; name?: string }> }>;
+    for (const [sysId, sysData] of Object.entries(allSystems)) {
+      for (const poi of (sysData?.pois || [])) {
+        const id = String(poi.id || "");
+        if (!id) continue;
+        const ref: PoiRef = {
+          id,
+          baseId: String(poi.base_id || ""),
+          name: String(poi.name || ""),
+          system: sysId,
+        };
+        index.set(id.toLowerCase(), ref);
+        if (ref.baseId) index.set(ref.baseId.toLowerCase(), ref);
+      }
+    }
+  } catch {
+    /* map not ready — fall back to no extra candidates */
+  }
+  poiRefIndex = index;
+  return index;
+}
+
 function isBlockedStation(poiId: string, stationName?: string): boolean {
   const settings = getCivilianTransportSettings();
   // Mirror travel avoidance: a station is "blocked" if it is in the configured
@@ -247,6 +288,21 @@ function isBlockedStation(poiId: string, stationName?: string): boolean {
       add(`${info.system_id}|${info.station_id}`);
       add(`${info.system_id}|${info.underline_station_name}`);
     }
+  }
+
+  // The identifier spaces differ: passenger destinations are base ids, the
+  // blacklist holds POI station ids. Pull in every identifier the map knows for
+  // this POI so either direction matches.
+  const poiRef = lower ? getPoiRefIndex().get(lower) : undefined;
+  if (poiRef) {
+    add(poiRef.id);
+    add(poiRef.baseId);
+    add(poiRef.name);
+    if (poiRef.system) {
+      add(`${poiRef.system}|${poiRef.id}`);
+      if (poiRef.baseId) add(`${poiRef.system}|${poiRef.baseId}`);
+    }
+    if (!info && poiRef.name) add(poiRef.name);
   }
 
   for (const entry of blocked) {

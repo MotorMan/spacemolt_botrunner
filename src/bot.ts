@@ -102,8 +102,10 @@ export interface BotStatus {
    * dashboard with a jail-bars indicator next to the bot name when non-empty.
    * Empty object = no bounties / unknown.
    */
-     bounties: Record<string, number>;
-     prizeRecoveries: PrizeRecoveryInfo[];
+bounties: Record<string, number>;
+  /** Per-faction reputation from get_status standings. */
+  reputation?: Record<string, number>;
+  prizeRecoveries: PrizeRecoveryInfo[];
    inBattle?: boolean;
   battleId?: string | null;
   /**
@@ -401,6 +403,10 @@ docked = false;
   private _ewsFallbackTriggered = false;
   /** Outstanding bounties (credits) keyed by faction. Parsed in applyStatusResult. */
   bounties: Record<string, number> = {};
+  /** Per-faction reputation keyed by faction, parsed from get_status
+   *  `player.standings[faction].reputation`. Used by navigation to avoid
+   *  systems the bot is kill-on-sight with (any negative value). */
+  reputation: Record<string, number> = {};
   /** Prize recovery records. Parsed from get_status prize_recoveries. */
   prizeRecoveries: PrizeRecoveryInfo[] = [];
   lastKnownTick?: number;
@@ -1848,11 +1854,17 @@ if (command === "get_status") {
       ?? (r.standings as Record<string, Record<string, unknown>> | undefined);
     if (standings && typeof standings === "object") {
       const parsed: Record<string, number> = {};
+      const rep: Record<string, number> = {};
       for (const [faction, data] of Object.entries(standings)) {
         const amt = (data?.outstanding_bounty as number) ?? (data?.bounty as number) ?? 0;
         if (amt > 0) parsed[faction] = amt;
+        const reputation = data?.reputation;
+        if (typeof reputation === "number" && Number.isFinite(reputation)) {
+          rep[faction] = reputation;
+        }
       }
       this.bounties = parsed;
+      this.reputation = rep;
     }
     // Parse prize_recoveries from get_status (claimant-private capture state)
     const prizeRecoveriesRaw = (r.prize_recoveries as Array<Record<string, unknown>> | undefined);
@@ -5716,6 +5728,7 @@ if (this.craftQueueTracker && jobId && recipeId) {
       isCloaked: this.isCloaked,
       hasEmergencyWarpStabilizer: this.hasEmergencyWarpStabilizer,
       bounties: this.bounties,
+      reputation: this.reputation,
       prizeRecoveries: this.prizeRecoveries,
       inBattle: this.currentBattle.inBattle,
       battleId: this.currentBattle.battleId,

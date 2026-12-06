@@ -26,61 +26,10 @@ import {
   clearActiveTransport,
   getTrackingFilePath,
 } from "./fuelServiceTracking.js";
+import { EMPIRE_STATIONS, getAllStationsForEmpire, getEmpireForStation } from "../empireStations.js";
 
 const STATION_API_RATE_LIMIT_MS = 1000;
 const factionStorageApiLastCalled: Map<string, number> = new Map();
-
-// Empire station mapping
-interface EmpireStation {
-  systemId: string;
-  poiId: string;
-  poiName: string;
-}
-
-export const EMPIRE_STATIONS: Record<string, EmpireStation[]> = {
-  solarian: [
-    { systemId: "sol", poiId: "sol_central", poiName: "Confederacy Central Command" },
-    { systemId: "alpha_centauri", poiId: "alpha_centauri_colonial_station", poiName: "Alpha Centauri Colonial Station" },
-    { systemId: "sirius", poiId: "sirius_observatory_station", poiName: "Sirius Observatory Station" },
-    { systemId: "nova_terra", poiId: "nova_terra_central", poiName: "Nova Terra Central" },
-    { systemId: "procyon", poiId: "procyon_colonial_station", poiName: "Procyon Colonial Station" },
-  ],
-  voidborn: [
-    { systemId: "nexus_prime", poiId: "the_core", poiName: "Central Nexus" },
-    { systemId: "node_alpha", poiId: "node_alpha_processing_station", poiName: "Node Alpha Processing Station" },
-    { systemId: "node_beta", poiId: "node_beta_industrial_station", poiName: "Node Beta Industrial Station" },
-    { systemId: "synchrony", poiId: "synchrony_hub", poiName: "Synchrony Hub" },
-  ],
-  nebula: [
-    { systemId: "gold_run", poiId: "gold_run_extraction_hub", poiName: "Gold Run Extraction Hub" },
-    { systemId: "haven", poiId: "grand_exchange", poiName: "Grand Exchange Station" },
-    { systemId: "cargo_lanes", poiId: "cargo_lanes_freight_depot", poiName: "Cargo Lanes Freight Depot" },
-  ],
-  crimson: [
-    { systemId: "the_rampart", poiId: "the_rampart_checkpoint", poiName: "The Rampart Checkpoint" },
-    { systemId: "the_crucible", poiId: "the_crucible_garrison", poiName: "The Crucible Garrison" },
-    { systemId: "krynn", poiId: "war_citadel", poiName: "Crimson War Citadel" },
-  ],
-  outerrim: [
-    { systemId: "last_light", poiId: "ramens_rest", poiName: "Ramen's Rest" },
-    { systemId: "starfall", poiId: "starfall_salvage_station", poiName: "Starfall Salvage Station" },
-  ],
-};
-
-function getEmpireForStation(stationId: string): string | null {
-  for (const [empire, stations] of Object.entries(EMPIRE_STATIONS)) {
-    if (stations.some(s => s.poiId === stationId)) {
-      return empire;
-    }
-  }
-  return null;
-}
-
-function getAllStationsForEmpire(empire: string): string[] {
-  const stations = EMPIRE_STATIONS[empire.toLowerCase()];
-  if (!stations) return [];
-  return stations.map(s => `${s.systemId}|${s.poiId}`);
-}
 
 export function getAllStationsForEmpires(empireList: string[]): string[] {
   const result: string[] = [];

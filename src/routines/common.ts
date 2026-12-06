@@ -23,6 +23,7 @@ import {
 } from "../customs.js";
 import { join } from "path";
 import { GAME_TICK_MS } from "../readRepeatGate.js";
+import { getKoSEmpireSystems } from "../reputation.js";
 
 // ── Emergency Warp Stabilizer ────────────────────────────────
 
@@ -3761,6 +3762,7 @@ async function resolveNextSystemViaServer(
   bypassBlacklist: boolean,
   allowWormholes: boolean,
   normalizeSystemName: (name: string) => string,
+  kosSystems: Set<string>,
   contextSuffix = "",
 ): Promise<{ nextSystem: string | null; alreadyAtTarget: boolean }> {
   const routeResp = await bot.exec("find_route", { target_system: targetSystemId });
@@ -3781,13 +3783,21 @@ async function resolveNextSystemViaServer(
     const blacklistedOnRoute = systemsToCheck.find(
       sysId => blacklist.some(b => b.toLowerCase() === sysId.toLowerCase())
     );
+    // Kill-on-sight systems are ALWAYS rejected — even for a cloaked ship that
+    // would otherwise bypass the blacklist — because an uncloaked bot is
+    // destroyed on arrival and a cloaked one cannot dock anywhere.
+    const kosOnRoute = systemsToCheck.find(
+      sysId => kosSystems.has((sysId || "").toLowerCase())
+    );
     const routeStartsHere = serverRouteSystemIds[0] &&
       normalizeSystemName(serverRouteSystemIds[0]) === normalizeSystemName(bot.system);
     const hasWormhole = routeHasWormhole(routeData.route);
     const hasGate = routeHasGate(routeData.route);
     const blockedGate = findBlockedGate(routeData.route, getOwnGateSystems());
 
-    if (blacklistedOnRoute && !bypassBlacklist) {
+    if (kosOnRoute) {
+      ctx.log("warn", `Server route passes through kill-on-sight system ${kosOnRoute} — rejecting route${contextSuffix}`);
+    } else if (blacklistedOnRoute && !bypassBlacklist) {
       ctx.log("warn", `Server route passes through blacklisted system ${blacklistedOnRoute} — rejecting server route${contextSuffix}`);
     } else if (blacklistedOnRoute && bypassBlacklist) {
       ctx.log("travel", `Server route passes through blacklisted system ${blacklistedOnRoute} — cloaked/skipBlacklist, using route${contextSuffix}`);
@@ -3842,6 +3852,23 @@ export async function navigateToSystem(
   const allowWormholes = opts.allowWormholes === true;
   const bypassBlacklist = (ignoreBlacklistWhenCloaked && bot.isCloaked) || !!opts.skipBlacklist;
 
+  // Kill-on-sight reputation check. Cache the bot's per-faction reputation if we
+  // have never read it, then resolve the set of empire systems the bot must not
+  // enter (any negative reputation). These are enforced ALWAYS — even while
+  // cloaked or with skipBlacklist — because an uncloaked bot is destroyed on
+  // arrival and a cloaked one cannot dock anywhere.
+  if (Object.keys(bot.reputation ?? {}).length === 0) {
+    try { await bot.refreshStatus(true); } catch { /* best-effort */ }
+  }
+  const kosSystems = getKoSEmpireSystems(bot.reputation);
+  if (kosSystems.size > 0) {
+    ctx.log("system", `Kill-on-sight reputation — avoiding ${kosSystems.size} empire system(s): ${[...kosSystems].join(", ")}`);
+  }
+  // Local route blacklist always includes KoS systems (never bypassed).
+  const routeBlacklist = kosSystems.size > 0
+    ? [...new Set([...blacklist, ...kosSystems])]
+    : blacklist;
+
   // Normalize system names for comparison (replace underscores with spaces, lowercase)
   const normalizeSystemName = (name: string) => name.toLowerCase().replace(/_/g, ' ').trim();
 
@@ -3866,10 +3893,18 @@ export async function navigateToSystem(
       return true;
     }
 
+    // Never route INTO a system the bot is kill-on-sight with (e.g. goto /
+    // return home to an empire station it is KoS with). Checked before any path
+    // is plotted so we never even attempt the jump.
+    if (kosSystems.has(targetSystemId.toLowerCase())) {
+      ctx.log("error", `Refusing to navigate to ${targetSystemId} — it belongs to an empire the bot is kill-on-sight with (negative reputation). Route blocked.`);
+      return false;
+    }
+
     // Plan route from current position. When preferServerRoute is set, the
     // server's find_route (which knows wormhole shortcuts the local BFS
     // cannot express) is tried FIRST and only falls back to the local map.
-    let route = preferServerRoute ? null : computeLocalRoute(bot, targetSystemId, blacklist, allowWormholes);
+    let route = preferServerRoute ? null : computeLocalRoute(bot, targetSystemId, routeBlacklist, allowWormholes);
     let nextSystem: string | null = null;
 
     if (preferServerRoute) {
@@ -3882,6 +3917,7 @@ export async function navigateToSystem(
         bypassBlacklist,
         allowWormholes,
         normalizeSystemName,
+        kosSystems,
       );
       if (resolved.alreadyAtTarget) {
         ctx.log("travel", `Server confirms we are already at ${targetSystemId}`);
@@ -3890,7 +3926,7 @@ export async function navigateToSystem(
       nextSystem = resolved.nextSystem;
       if (!nextSystem) {
         // Fall back to the local BFS map before giving up.
-        route = computeLocalRoute(bot, targetSystemId, blacklist, allowWormholes);
+        route = computeLocalRoute(bot, targetSystemId, routeBlacklist, allowWormholes);
       }
     }
 
@@ -3907,6 +3943,7 @@ export async function navigateToSystem(
         bypassBlacklist,
         allowWormholes,
         normalizeSystemName,
+        kosSystems,
       );
       if (resolved.alreadyAtTarget) {
         ctx.log("travel", `Server confirms we are already at ${targetSystemId}`);
@@ -4005,7 +4042,7 @@ export async function navigateToSystem(
     if (normalizeSystemName(bot.system) === normalizeSystemName(targetSystemId)) return true;
 
     // Recalculate route from CURRENT position (ensureFueled may have moved us, use blacklist)
-    const postFuelRoute = preferServerRoute ? null : computeLocalRoute(bot, targetSystemId, blacklist, allowWormholes);
+    const postFuelRoute = preferServerRoute ? null : computeLocalRoute(bot, targetSystemId, routeBlacklist, allowWormholes);
     if (postFuelRoute && postFuelRoute.length > 1) {
       nextSystem = postFuelRoute[1];
       ctx.log("travel", `Route recalculated from ${bot.system}: ${postFuelRoute.length - 1} jump${postFuelRoute.length - 1 !== 1 ? "s" : ""} remaining`);
@@ -4019,6 +4056,7 @@ export async function navigateToSystem(
         bypassBlacklist,
         allowWormholes,
         normalizeSystemName,
+        kosSystems,
         " (post-fuel)",
       );
       if (resolvedPostFuel.alreadyAtTarget) {
@@ -4027,7 +4065,7 @@ export async function navigateToSystem(
       }
       nextSystem = resolvedPostFuel.nextSystem;
       if (preferServerRoute && !nextSystem) {
-        const localFallback = mapStore.findRoute(bot.system, targetSystemId, blacklist);
+        const localFallback = mapStore.findRoute(bot.system, targetSystemId, routeBlacklist);
         if (localFallback && localFallback.length > 1) {
           nextSystem = localFallback[1];
           ctx.log("travel", `Server route unavailable — using local map route from ${bot.system}: ${localFallback.length - 1} jumps`);

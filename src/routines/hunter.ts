@@ -4606,6 +4606,18 @@ async function* repeaterHunterRouteRoutine(ctx: RoutineContext): AsyncGenerator<
   let justResupplied = false;
 
   while (bot.state === "running") {
+    // Fleet integration: a repeater hunter that is a fleet MEMBER (not the leader)
+    // does not fly its own route. It stays with the fleet, auto-resupplies whenever
+    // it is docked at home base, and otherwise sits on fleet/arena standby until a
+    // battle pulls it in. The leader (or a solo hunter) runs the normal route below.
+    const roster = await getFleetRoster(ctx);
+    if (roster.inFleet && !isSelfFleetLeader(roster, bot.username)) {
+      const memberResult = yield* repeaterFleetMemberRoutine(ctx);
+      if (memberResult === "stopped") return;
+      // "resume_route": the bot left the fleet or became the leader — re-evaluate.
+      continue;
+    }
+
     const settings = getHunterSettings(bot.username);
     const route = settings.repeaterHunterRoute;
 
@@ -7776,35 +7788,40 @@ async function fleetModeRefuel(
   }
 }
 
-async function* fleetArenaModeRoutine(ctx: RoutineContext): AsyncGenerator<string, void, void> {
+interface FleetStandbyLoopOptions {
+  /** Tag prefixed to log lines, e.g. "Fleet mode" or "Repeater hunter (fleet)". */
+  logTag: string;
+  /** Re-read the fleet roster this often (ms). */
+  rosterRefreshMs: number;
+  /** When true, exit with "resume_route" if we are no longer a fleet wingman. */
+  exitWhenNotWingman: boolean;
+  /** Honour the low-fuel-cells return-home check (fleet arena only). */
+  returnHomeOnLowFuelCells: boolean;
+  /** Extra per-standby-tick work (home-base resupply for the repeater wingman). */
+  onStandbyTick?: (settings: ReturnType<typeof getHunterSettings>, roster: FleetRoster) => Promise<void>;
+  /** Log the verbose post-battle status line. */
+  verbosePostBattleStatus: boolean;
+}
+
+/**
+ * Shared fleet/arena standby loop: do nothing until a battle we are part of is
+ * detected, then wake up and fight, then stand down and top up. Both the
+ * fleet-arena hunter and the repeater-hunter fleet wingman run this, differing
+ * only via the options (log tag, roster refresh cadence, home-base resupply hook).
+ */
+async function* fleetStandbyLoop(
+  ctx: RoutineContext,
+  opts: FleetStandbyLoopOptions,
+): AsyncGenerator<string, "stopped" | "resume_route", void> {
   const { bot } = ctx;
 
-  await bot.refreshLocation();
-
   let roster = await getFleetRoster(ctx);
-  if (roster.inFleet) {
-    ctx.log("info", `Fleet mode: in fleet (leader ${roster.leader || "unknown"}, ${roster.members.size} member(s)).`);
-  } else {
-    ctx.log("warn", "Fleet mode: not currently in a fleet â€” standing by anyway; the bot still reacts to any battle it gets pulled into.");
-  }
-  ctx.log(
-    "info",
-    `Fleet mode: standby at ${bot.poi || "(no POI)"} in ${bot.system || "(unknown system)"} â€” doing nothing until a battle starts, then engaging the fleet's target.`,
-  );
-
-  // Join the fleet fuel/refuel coordination channel so the primary knows our tank
-  // and MFC reserve, and we learn when it docks to refuel.
-  ensureFleetCoordListener(bot.username);
-  if (roster.inFleet) {
-    await bot.refreshCargo();
-    broadcastFleetFuelReport(ctx, "wingman");
-  }
-
   let battleCount = 0;
   let lastProbe = 0;
   let lastStatusRefresh = Date.now();
   let lastDeathCheck = Date.now();
   let lastFuelCheck = 0;
+  let lastRosterRefresh = Date.now();
   let standbyLogged = true;
   let ignoredBattleId = "";
   let consecutiveReengages = 0;
@@ -7815,29 +7832,37 @@ async function* fleetArenaModeRoutine(ctx: RoutineContext): AsyncGenerator<strin
     const confirmSeconds = settings.fleetBattleConfirmSeconds ?? 10;
     const confirmMs = confirmSeconds > 0 ? Math.max(5000, confirmSeconds * 1000) : 0;
 
-    // â”€â”€ Death recovery (respects stopOnDeath) â”€â”€
-    // Throttled: standby must stay quiet on the wire. A death can only happen in
-    // a battle, and the post-battle path forces a check by clearing lastDeathCheck.
+    // Periodically re-read the roster: pick up a fleet formed after we started and,
+    // for a repeater wingman, hand control back if we are no longer a wingman.
+    if (Date.now() - lastRosterRefresh >= opts.rosterRefreshMs) {
+      lastRosterRefresh = Date.now();
+      roster = await getFleetRoster(ctx);
+      if (opts.exitWhenNotWingman && (!roster.inFleet || isSelfFleetLeader(roster, bot.username))) {
+        ctx.log("info", `${opts.logTag}: no longer a fleet wingman (left the fleet or now the leader) - resuming the normal repeater route.`);
+        return "resume_route";
+      }
+    }
+
+    // Death recovery (throttled - a death can only happen in a battle).
     if (Date.now() - lastDeathCheck >= FLEET_DEATH_CHECK_MS) {
       lastDeathCheck = Date.now();
       const death = await handleDeath(ctx, settings);
-      if (death === "stop") return;
+      if (death === "stop") return "stopped";
       if (death === "wait") continue;
     }
 
-    // Fleet/Arena mode never performs cargo or fuel checks while standing by.
-    if (!isFleetArenaMode(settings.mode)) {
-      // â”€â”€ Low fuel cells check â”€â”€
+    // (Fleet arena only) return home when out of fuel cells.
+    if (opts.returnHomeOnLowFuelCells && !isFleetArenaMode(settings.mode)) {
       await bot.refreshCargo();
       const fuelCellCount = countFuelCellsInInventory(bot.inventory);
       if (settings.returnHomeOnFuelCellsRemaining > 0 && fuelCellCount <= settings.returnHomeOnFuelCellsRemaining) {
-        ctx.log("system", `Only ${fuelCellCount} fuel cell(s) remaining â€” returning home to deposit and resupply`);
+        ctx.log("system", `Only ${fuelCellCount} fuel cell(s) remaining - returning home to deposit and resupply`);
         await returnToHomeAndResupply(ctx, settings);
         continue;
       }
     }
 
-    // â”€â”€ Detect: push flag first (free), slow API probe as missed-push insurance â”€â”€
+    // Detect: push flag first (free), slow API probe as missed-push insurance.
     const pushDetected = bot.isInBattle();
     let status: FleetBattleSnapshot | null = null;
     if (pushDetected) {
@@ -7848,45 +7873,41 @@ async function* fleetArenaModeRoutine(ctx: RoutineContext): AsyncGenerator<strin
       lastProbe = Date.now();
       status = await probeFleetBattle(ctx);
       if (status) {
-        ctx.log("combat", "Battle found by fallback poll (no push event arrived) â€” waking up");
+        ctx.log("combat", `${opts.logTag}: battle found by fallback poll (no push event arrived) - waking up`);
         syncFleetBattleState(bot, status);
       }
     }
 
-    // â”€â”€ Standby: genuinely do nothing â”€â”€
+    // Standby: genuinely do nothing.
     if (!status || !isFleetBattleParticipant(status, bot.username, pushDetected)) {
       if (status && ignoredBattleId !== status.battle_id) {
         ignoredBattleId = status.battle_id;
-        ctx.log("combat", `Battle ${status.battle_id} visible but we are not a participant â€” staying on standby.`);
+        ctx.log("combat", `Battle ${status.battle_id} visible but we are not a participant - staying on standby.`);
       }
       if (!standbyLogged) {
-        ctx.log("info", "Fleet mode: standby â€” waiting for the fleet's next fight.");
+        ctx.log("info", `${opts.logTag}: standby - waiting for the fleet's next fight.`);
         standbyLogged = true;
       }
       if (Date.now() - lastStatusRefresh >= FLEET_STANDBY_STATUS_REFRESH_MS) {
         lastStatusRefresh = Date.now();
-        // Re-check fleet membership so a fleet formed after we started is picked up.
-        roster = await getFleetRoster(ctx);
         yield "get_status";
         await bot.refreshStatus();
         logStatus(ctx);
       }
-      // Keep the wingman fuelled so a low tank never stalls the whole fleet at
-      // the next jump. Throttled so standby stays quiet on the wire, and skipped
-      // while a battle is live (handled after the fight). When docked this also
-      // restocks MFCs; when the primary signals a refuel we run it immediately.
+
+      // Optional per-tick hook (the repeater wingman auto-resupplies at home here).
+      if (opts.onStandbyTick) {
+        await opts.onStandbyTick(settings, roster);
+      }
+
+      // Keep the wingman fuelled so a low tank never stalls the whole fleet at the
+      // next jump. Throttled, skipped while a battle is live, and a no-op when solo.
       const refuelIntent = fleetRefuelIntentPending.delete(bot.username);
       const dueCheck = Date.now() - lastFuelCheck >= FLEET_FUEL_CHECK_MS;
-      // A refuel intent only helps when we are actually docked (a solo primary
-      // dock does not dock the wingmen), so refresh location to check before
-      // acting on it — otherwise an undocked wingman would just burn cargo cells.
       if (refuelIntent && !dueCheck) await bot.refreshLocation();
       if (dueCheck || (refuelIntent && bot.docked)) {
         lastFuelCheck = Date.now();
-        // Refresh location so we notice the fleet docking (which docks us too).
         await bot.refreshLocation();
-        // announce=true only when we are actually in a fleet, so a solo standby
-        // bot never broadcasts (and never triggers a primary's dock).
         await fleetModeRefuel(ctx, settings, roster.inFleet);
       }
       yield "waiting";
@@ -7894,47 +7915,37 @@ async function* fleetArenaModeRoutine(ctx: RoutineContext): AsyncGenerator<strin
       continue;
     }
 
-    // â”€â”€ Wake up and fight â”€â”€
+    // Wake up and fight.
     battleCount++;
     standbyLogged = false;
     ignoredBattleId = "";
-    ctx.log("combat", `âš”ï¸ Fleet mode wake-up: joined battle ${status.battle_id} (fleet battle #${battleCount}) â€” engaging!`);
+    ctx.log("combat", `${opts.logTag} wake-up: joined battle ${status.battle_id} (fleet battle #${battleCount}) - engaging!`);
 
     yield "engage";
     const won = await fleetModeFight(ctx, settings, status);
 
-    // â”€â”€ Stand down â”€â”€
-    // Force a death check on the next iteration: this is the only place a fleet
-    // wingman can actually die.
+    // Stand down. Force a death check next iteration (the only place a wingman dies).
     lastDeathCheck = 0;
     await ctx.sleep(1000);
     const after = await probeFleetBattle(ctx);
     lastProbe = Date.now();
     syncFleetBattleState(bot, after);
     if (after && isFleetBattleParticipant(after, bot.username, bot.isInBattle())) {
-      // Still in it: either the fight is genuinely ongoing or we could not act
-      // (e.g. the server refused the undock). Back off progressively so a stuck
-      // battle can never turn into a hot loop of engage attempts.
       consecutiveReengages++;
       const backoffMs = Math.min(30000, 3000 * consecutiveReengages);
-      ctx.log("combat", `Battle ${after.battle_id} still active after the combat loop â€” re-engaging in ${Math.round(backoffMs / 1000)}s.`);
+      ctx.log("combat", `Battle ${after.battle_id} still active after the combat loop - re-engaging in ${Math.round(backoffMs / 1000)}s.`);
       await ctx.sleep(backoffMs);
       continue;
     }
     consecutiveReengages = 0;
 
     if (bot.hull <= 0 || bot.isDead) {
-      // Dead â€” let the throttled death handler take over on the next iteration
-      // instead of trying to loot/reload a destroyed ship.
       continue;
     }
 
-    ctx.log(
-      "combat",
-      won
-        ? `âœ… Fleet battle #${battleCount} over â€” standing down.`
-        : `Fleet battle #${battleCount} ended (retreated or disengaged) â€” standing down.`,
-    );
+    ctx.log("combat", won
+      ? `${opts.logTag} battle #${battleCount} over - standing down.`
+      : `${opts.logTag} battle #${battleCount} ended (retreated or disengaged) - standing down.`);
 
     if (!settings.disableWreckSalvaging && !bot.docked) {
       yield "loot";
@@ -7942,22 +7953,51 @@ async function* fleetArenaModeRoutine(ctx: RoutineContext): AsyncGenerator<strin
     }
     await topUpShields(ctx, (settings.shieldRechargePct ?? 80) / 100);
     await useRepairKits(ctx);
-    await ensureAmmoLoaded(
-      ctx,
-      settings.ammoThreshold,
-      settings.maxReloadAttempts,
-      settings.ammoReloadAbsoluteThreshold,
-      settings.ammoReloadPercentThreshold,
-    );
+    await ensureAmmoLoaded(ctx, settings.ammoThreshold, settings.maxReloadAttempts, settings.ammoReloadAbsoluteThreshold, settings.ammoReloadPercentThreshold);
     await bot.refreshShip();
-    const standbyFuelPct = bot.maxFuel > 0 ? Math.round((bot.fuel / bot.maxFuel) * 100) : 100;
-    ctx.log(
-      "info",
-      `Fleet mode: back on standby â€” hull ${bot.hull}/${bot.maxHull} | shields ${bot.shield}/${bot.maxShield} | ammo ${bot.ammo} | fuel ${standbyFuelPct}%`,
-    );
+    if (opts.verbosePostBattleStatus) {
+      const postFuelPct = bot.maxFuel > 0 ? Math.round((bot.fuel / bot.maxFuel) * 100) : 100;
+      ctx.log("info", `${opts.logTag}: back on standby - hull ${bot.hull}/${bot.maxHull} | shields ${bot.shield}/${bot.maxShield} | ammo ${bot.ammo} | fuel ${postFuelPct}%`);
+    }
     lastStatusRefresh = Date.now();
     standbyLogged = true;
   }
+
+  return "stopped";
+}
+
+async function* fleetArenaModeRoutine(ctx: RoutineContext): AsyncGenerator<string, void, void> {
+  const { bot } = ctx;
+
+  await bot.refreshLocation();
+
+  const roster = await getFleetRoster(ctx);
+  if (roster.inFleet) {
+    ctx.log("info", `Fleet mode: in fleet (leader ${roster.leader || "unknown"}, ${roster.members.size} member(s)).`);
+  } else {
+    ctx.log("warn", "Fleet mode: not currently in a fleet - standing by anyway; the bot still reacts to any battle it gets pulled into.");
+  }
+  ctx.log(
+    "info",
+    `Fleet mode: standby at ${bot.poi || "(no POI)"} in ${bot.system || "(unknown system)"} - doing nothing until a battle starts, then engaging the fleet's target.`,
+  );
+
+  // Join the fleet fuel/refuel coordination channel so the primary knows our tank
+  // and MFC reserve, and we learn when it docks to refuel.
+  ensureFleetCoordListener(bot.username);
+  if (roster.inFleet) {
+    await bot.refreshCargo();
+    broadcastFleetFuelReport(ctx, "wingman");
+  }
+
+  yield* fleetStandbyLoop(ctx, {
+    logTag: "Fleet mode",
+    rosterRefreshMs: FLEET_STANDBY_STATUS_REFRESH_MS,
+    exitWhenNotWingman: false,
+    returnHomeOnLowFuelCells: true,
+    onStandbyTick: undefined,
+    verbosePostBattleStatus: true,
+  });
 }
 
 // â”€â”€ Patrol Systems Routine (cycle through configured list) â”€â”€â”€â”€â”€â”€â”€â”€
@@ -8357,6 +8397,106 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
     await bot.refreshShip();
     standbyLogged = false;
   }
+}
+
+// ─── Repeater Hunter: fleet-member standby ───
+//
+// A repeater hunter that is a fleet MEMBER (not the leader) does not fly its own
+// route. The leader commands the fleet's jumps/docks, so the member simply:
+//   1. Detects when the fleet has brought it home and docked, then deposits loot,
+//      restocks ammo/repair/shield/fuel cells, repairs, and refuels (once per dock).
+//   2. Otherwise sits on the same standby loop as fleet/arena mode — doing nothing
+//      until a battle it is part of is detected, then waking up to fight.
+// When the bot is no longer a member (left/kicked) or becomes the leader, control
+// returns to the normal repeater route driver.
+
+/** True when `username` is the fleet leader according to the roster. */
+function isSelfFleetLeader(roster: FleetRoster, username: string): boolean {
+  const me = (username || "").toLowerCase();
+  return !!me && (roster.leader || "").toLowerCase() === me;
+}
+
+/**
+ * True when the bot is docked at the configured home base. The home station may
+ * be a bare system, a "system|poi" pair, or just a POI id (resolved against the
+ * current system). Requires positive evidence (a matching system or POI) so an
+ * unconfigured home base never triggers a "helpful" dock-and-dump.
+ */
+function isDockedAtHomeBase(bot: Bot, homeSystem: string, homeStation: string): boolean {
+  if (!bot.docked) return false;
+  const parts = splitHomeStation(homeStation);
+  const effSystem = parts.system || homeSystem;
+  if (effSystem && (bot.system || "").toLowerCase() !== effSystem.toLowerCase()) return false;
+  if (parts.poi && bot.poi !== parts.poi) return false;
+  return !!(effSystem || parts.poi);
+}
+
+/** How often a standby fleet member re-checks its own fleet membership. */
+const FLEET_MEMBER_RECHECK_MS = 15 * 1000;
+/** How often a standby fleet member checks whether it is docked at home base. */
+const REPEATER_HOME_RESUPPLY_CHECK_MS = 10 * 1000;
+
+/**
+ * Standby loop for a repeater hunter that is a fleet wingman. Auto-resupplies at
+ * home base and otherwise waits for the fleet's next battle (fleet/arena parity).
+ * Returns "resume_route" when the bot is no longer a wingman, "stopped" on stop.
+ */
+async function* repeaterFleetMemberRoutine(
+  ctx: RoutineContext,
+): AsyncGenerator<string, "resume_route" | "stopped", void> {
+  const { bot } = ctx;
+
+  await bot.refreshLocation();
+
+  const roster = await getFleetRoster(ctx);
+  ctx.log(
+    "info",
+    `Repeater hunter: fleet member (leader ${roster.leader || "unknown"}, ${roster.members.size} member(s)) - staying with the fleet, auto-resupplying at home base, and standing by for the fleet's next battle.`,
+  );
+
+  ensureFleetCoordListener(bot.username);
+  await bot.refreshCargo();
+  broadcastFleetFuelReport(ctx, "wingman");
+
+  let resuppliedAtThisDock = false;
+  let lastHomeResupplyCheck = 0;
+
+  // Home-base auto-resupply hook: when the leader has docked the fleet at home,
+  // deposit loot + restock + refuel once per dock (re-armed on undock / leaving).
+  const onStandbyTick = async (
+    settings: ReturnType<typeof getHunterSettings>,
+    _roster: FleetRoster,
+  ): Promise<void> => {
+    if (Date.now() - lastHomeResupplyCheck < REPEATER_HOME_RESUPPLY_CHECK_MS) return;
+    lastHomeResupplyCheck = Date.now();
+    await bot.refreshLocation();
+    if (!bot.docked || !isDockedAtHomeBase(bot, settings.homeSystem, settings.homeStation)) {
+      resuppliedAtThisDock = false;
+      return;
+    }
+    if (resuppliedAtThisDock) return;
+    ctx.log("system", "Repeater hunter (fleet): docked at home base - depositing loot, restocking, and refuelling.");
+    // ensureHunterResupply deposits non-protected loot, repairs, refuels, and
+    // withdraws ammo / repair kits / shield charges / fuel cells using the repeater
+    // consumable targets. No-op if the ship is not docked.
+    await ensureHunterResupply(ctx);
+    await collectFromStorage(ctx);
+    await ensureAmmoLoaded(ctx, settings.ammoThreshold, settings.maxReloadAttempts, settings.ammoReloadAbsoluteThreshold, settings.ammoReloadPercentThreshold);
+    await ensureInsured(ctx);
+    await bot.checkSkills();
+    resuppliedAtThisDock = true;
+    await bot.refreshCargo();
+    broadcastFleetFuelReport(ctx, "wingman");
+  };
+
+  return yield* fleetStandbyLoop(ctx, {
+    logTag: "Repeater hunter (fleet)",
+    rosterRefreshMs: FLEET_MEMBER_RECHECK_MS,
+    exitWhenNotWingman: true,
+    returnHomeOnLowFuelCells: false,
+    onStandbyTick,
+    verbosePostBattleStatus: false,
+  });
 }
 
 // ─── Patrol Systems Routine (cycle through configured list) ───

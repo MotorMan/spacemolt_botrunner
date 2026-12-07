@@ -34611,7 +34611,9 @@ ${generateMissionStepsHtml()}
           const r = repeaterRouteEnsure();
           const sel = document.getElementById("repeater-loop-system-select");
           const sysId = sel ? sel.value : "";
-          if (sysId && !r.loopSystems.includes(sysId)) {
+          // Duplicates are allowed: adding the same system more than once lets
+          // the loop end back in the right system after a full pass.
+          if (sysId) {
             r.loopSystems.push(sysId);
             renderHunterSettings(document.getElementById("settingsContent"));
           }

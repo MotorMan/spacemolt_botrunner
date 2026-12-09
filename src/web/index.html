@@ -7389,10 +7389,13 @@
         const ammoSelect = document.getElementById("mc-ammo-select");
         if (ammoSelect) {
           const currentValue = ammoSelect.value;
-          const ammoItems = cargoItems.filter((i) => {
-            const catalogItem = catalog.items?.[i.itemId];
-            return catalogItem?.effect?.type === "ammo";
-          });
+           const ammoItems = cargoItems.filter((i) => {
+             const catalogItem = catalog.items?.[i.itemId];
+             return (
+               catalogItem?.effect?.type === "ammo" ||
+               catalogItem?.category === "ammo"
+             );
+           });
           let opts = ammoItems
             .map(
               (a) =>
@@ -7810,24 +7813,22 @@
                 .join("")
             : '<option value="">No items</option>';
 
-        // Build weapon reload section - show if bot has ammo in cargo or is a hunter
+        // Build weapon reload section - always show (weapons may have ammo in cargo)
         let weaponReloadSection = "";
 
         // Check if bot has ammo items in cargo
         const ammoItems = freshCargo.filter((i) => {
           const catalogItem = catalog.items?.[i.itemId];
-          return catalogItem?.effect?.type === "ammo";
+          return (
+            catalogItem?.effect?.type === "ammo" ||
+            catalogItem?.category === "ammo"
+          );
         });
 
-        // Show weapon reload section if:
-        // 1. Bot is a hunter routine, OR
-        // 2. Bot has ammo in cargo (likely has weapons)
-        const isHunterBot = bot.routine === "hunter";
+        // Ammo items are always listed; section is shown regardless of cargo contents
         const hasAmmoInCargo = ammoItems.length > 0;
-        const shouldShowWeapons = isHunterBot || hasAmmoInCargo;
 
-        if (shouldShowWeapons) {
-          weaponReloadSection = `
+        weaponReloadSection = `
     <div class="cmd-group" style="border-top:1px solid var(--border);padding-top:10px;margin-top:10px">
       <label style="color:var(--text-bright);font-weight:600">Weapon Reload</label>
     </div>
@@ -7848,7 +7849,6 @@
         <button class="primary sm" onclick="mcReloadWeapon()">Reload</button>
       </div>
     </div>`;
-        }
 
         // Build context-sensitive item action buttons (only for items
         // currently in cargo — see MC_ITEM_ACTIONS registry above)
@@ -8467,9 +8467,13 @@
                   modType.includes("missile") ||
                   modType.includes("launcher") ||
                   modType.includes("torpedo") ||
+                  modType.includes("mine") ||
                   modId.includes("weapon") ||
                   modId.includes("missile") ||
-                  modId.includes("launcher");
+                  modId.includes("launcher") ||
+                  modId.includes("torpedo") ||
+                  modId.includes("mine") ||
+                  !!mod.ammo_type;
                 return isWeapon;
               })
               .map((mod) => {
@@ -8508,7 +8512,10 @@
             // Get ammo items from ship cargo
             const ammoItems = shipCargo.filter((i) => {
               const catalogItem = catalog.items?.[i.item_id];
-              return catalogItem?.effect?.type === "ammo";
+              return (
+                catalogItem?.effect?.type === "ammo" ||
+                catalogItem?.category === "ammo"
+              );
             });
 
             // Update weapon dropdown
@@ -47315,9 +47322,8 @@ function saveFuelServiceSettings() {
           return;
         }
 
-        // Filter weapon modules that use ammo
         const weapons = commander.modules.filter(
-          (m) => m.type === "weapon" && m.ammo_type,
+          (m) => m.ammo_type,
         );
 
         if (weapons.length === 0) {

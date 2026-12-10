@@ -4103,7 +4103,7 @@
 
       // ── Bulk Start Idle Bots ────────────────────────────────────
       const BULK_START_DELAY_MS = 10; // small gap between bot starts to keep the UI responsive during bulk start/stop
-      const BULK_START_SLOW_DELAY_MS = 10000; // 10 second delay for slow start (5s hold)
+      const BULK_START_SLOW_DELAY_MS = 1000; // 1 second delay for slow start (5s hold)
 
       let bulkStartHoldTimer = null;
       let bulkStartHeld = false;

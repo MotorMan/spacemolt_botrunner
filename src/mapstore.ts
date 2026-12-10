@@ -58,6 +58,15 @@ export interface OreRecord {
   seed?: boolean;
 }
 
+/** Mine data from get_poi scan (placed mines visible to this ship). */
+export interface MineRecord {
+  mine_type: string;
+  tier: number;
+  count: number;
+  yours?: number;
+  last_seen: string;
+}
+
 /** Resource data from get_poi scan */
 export interface ResourceRecord {
   resource_id: string;
@@ -189,6 +198,8 @@ export interface StoredPOI {
   ores_found: OreRecord[];
   /** Undefined when a POI has never been scan-scanned (or is a seed hint). An empty [] means a real scan found nothing. */
   resources?: ResourceRecord[];
+  /** Placed mines visible at this POI (from get_poi / scan). Omitted when none seen. */
+  mines?: MineRecord[];
   market: MarketRecord[];
   orders: OrderRecord[];
   missions: MissionRecord[];
@@ -724,19 +735,18 @@ class MapStore {
           // `resources` remain authoritative via ores_found until a real get_poi
           // scan populates `resources`. A genuinely scanned-empty POI gets []
           // from updatePoiResources, preserving the "ore not present" guard.
-          resources: prev?.resources,
-          market: prev?.market ?? [],
-          orders: prev?.orders ?? [],
-          missions: prev?.missions ?? [],
-          last_explored: prev?.last_explored ?? null,
-          last_updated: now(),
-          // Preserve hidden flag: once a POI is marked hidden, it stays hidden
-          // even if the API doesn't return the flag (hidden POIs revealed by survey
-          // should remain tracked as hidden for explorer reference)
-          hidden: (p.hidden as boolean) || prev?.hidden || false,
-          reveal_difficulty: (p.reveal_difficulty as number) ?? prev?.reveal_difficulty,
-          deep_core_only: prev?.deep_core_only,
-          deep_core_only_at: prev?.deep_core_only_at,
+           resources: prev?.resources,
+           market: prev?.market ?? [],
+           orders: prev?.orders ?? [],
+           missions: prev?.missions ?? [],
+           last_explored: prev?.last_explored ?? null,
+           last_updated: now(),
+           // Preserve hidden flag: once a POI is marked hidden, it stays hidden
+           hidden: (p.hidden as boolean) || prev?.hidden || false,
+           reveal_difficulty: (p.reveal_difficulty as number) ?? prev?.reveal_difficulty,
+           deep_core_only: prev?.deep_core_only,
+           deep_core_only_at: prev?.deep_core_only_at,
+           mines: prev?.mines,
         };
       });
 
@@ -967,7 +977,35 @@ class MapStore {
     this.scheduleSave();
   }
 
-  /** Mark a POI as explored (sets last_explored timestamp). */
+  /** Update placed mines at a POI from a get_poi/scan response. */
+  updatePoiMines(systemId: string, poiId: string, mines: Array<{
+    mine_type: string;
+    tier: number;
+    count: number;
+    yours?: number;
+  }>): void {
+    const sys = this.data.systems[systemId];
+    if (!sys) return;
+    const poi = sys.pois.find((p) => p.id === poiId);
+    if (!poi) return;
+    const ts = now();
+    const prevByKey = new Map((poi.mines ?? []).map((m) => [`${m.mine_type}|${m.tier}`, m]));
+    const fresh: MineRecord[] = [];
+    for (const m of mines) {
+      fresh.push({
+        mine_type: m.mine_type,
+        tier: m.tier,
+        count: m.count,
+        yours: m.yours,
+        last_seen: ts,
+      });
+      prevByKey.delete(`${m.mine_type}|${m.tier}`);
+    }
+    for (const prev of prevByKey.values()) fresh.push(prev);
+    poi.mines = fresh.length > 0 ? fresh : poi.mines;
+    poi.last_updated = ts;
+    this.scheduleSave();
+  }
   markExplored(systemId: string, poiId: string): void {
     const sys = this.data.systems[systemId];
     if (!sys) return;
@@ -1163,6 +1201,12 @@ class MapStore {
       depletion_percent: number;
       supported_power?: number;
     }>;
+    mines?: Array<{
+      mine_type: string;
+      tier: number;
+      count: number;
+      yours?: number;
+    }>;
   }): void {
     let sys = this.data.systems[systemId];
     if (!sys) {
@@ -1192,16 +1236,17 @@ class MapStore {
         base_name: null,
         base_type: null,
         services: [],
-        ores_found: [],
-        resources: [],
-        market: [],
-        orders: [],
-        missions: [],
-        last_explored: null,
-        last_updated: now(),
-        hidden: poiData.hidden ?? false,
-        reveal_difficulty: poiData.reveal_difficulty,
-      };
+         ores_found: [],
+         resources: [],
+         market: [],
+         orders: [],
+         missions: [],
+         last_explored: null,
+         last_updated: now(),
+         hidden: poiData.hidden ?? false,
+         reveal_difficulty: poiData.reveal_difficulty,
+         mines: poiData.mines ? poiData.mines.map(m => ({ ...m, last_seen: now() })) : undefined,
+       };
       sys.pois.push(poi);
     }
 
@@ -1233,6 +1278,24 @@ class MapStore {
             ...(keepDepleted ? { depleted: true, depleted_at: prev!.depleted_at } : {}),
           };
         });
+    }
+    // Update mines if provided (merge by mine_type+tier, preserve last_seen for unseen)
+    if (poiData.mines) {
+      const ts = now();
+      const prevByKey = new Map((poi.mines ?? []).map((m) => [`${m.mine_type}|${m.tier}`, m]));
+      const fresh: MineRecord[] = [];
+      for (const m of poiData.mines) {
+        fresh.push({
+          mine_type: m.mine_type,
+          tier: m.tier,
+          count: m.count,
+          yours: m.yours,
+          last_seen: ts,
+        });
+        prevByKey.delete(`${m.mine_type}|${m.tier}`);
+      }
+      for (const prev of prevByKey.values()) fresh.push(prev);
+      poi.mines = fresh.length > 0 ? fresh : poi.mines;
     }
 
     this.scheduleSave();

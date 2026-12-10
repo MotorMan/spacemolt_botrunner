@@ -827,9 +827,22 @@
                 <option value="ore_amount_jumps">
                   &nbsp; Most Available + Fewest Jumps
                 </option>
-                <option value="ore_price_jumps">
-                  &nbsp; Best Price + Fewest Jumps
-                </option>
+                 <option value="ore_price_jumps">
+                   &nbsp; Best Price + Fewest Jumps
+                 </option>
+                 <option
+                   value=""
+                   disabled
+                   style="font-weight: 500; color: var(--text-dim)"
+                 >
+                   — Mine Sorting —
+                 </option>
+                 <option value="mines_count">
+                   &nbsp; Most Placed Mines
+                 </option>
+                 <option value="mines_recent">
+                   &nbsp; Recently Seen Mines
+                 </option>
               </select>
               <div
                 style="
@@ -13700,6 +13713,31 @@
         return total;
       }
 
+      /** Get total placed mine count for a system */
+      function getSystemMineCount(sys) {
+        let total = 0;
+        for (const poi of sys.pois || []) {
+          for (const m of poi.mines || []) {
+            total += m.count || 0;
+          }
+        }
+        return total;
+      }
+
+      /** Get most recent last_seen timestamp among mines in a system */
+      function getSystemLatestMineSeen(sys) {
+        let newest = 0;
+        for (const poi of sys.pois || []) {
+          for (const m of poi.mines || []) {
+            if (m.last_seen) {
+              const t = new Date(m.last_seen).getTime();
+              if (t > newest) newest = t;
+            }
+          }
+        }
+        return newest;
+      }
+
       /** Get most recent scan time for a specific ore (for "newest first" sorting) */
       function getBestOreScanTime(sys, oreIds) {
         if (!oreIds || oreIds.size === 0) return 0;
@@ -13933,6 +13971,19 @@
             return aJumps - bJumps;
           }
 
+          // Mine sorting
+          if (sortBy === "mines_count") {
+            const aMines = getSystemMineCount(a);
+            const bMines = getSystemMineCount(b);
+            if (bMines !== aMines) return bMines - aMines;
+            return (a.name || a.id || "").localeCompare(b.name || b.id || "");
+          }
+          if (sortBy === "mines_recent") {
+            const aTime = getSystemLatestMineSeen(a);
+            const bTime = getSystemLatestMineSeen(b);
+            return bTime - aTime;
+          }
+
           return 0;
         });
 
@@ -14061,6 +14112,11 @@
                       <span class="poi-icon">${poi.type === "station" ? "🛰️" : poi.type === "asteroid" ? "☄️" : "📍"}</span>
                       <span class="poi-name">${esc(poi.name || poi.id)}</span>
                       <span class="poi-type-badge">${esc(poi.type || "unknown")}</span>
+                      ${
+                        (poi.mines || []).length > 0
+                          ? `<span class="poi-type-badge" style="background:rgba(244,67,54,0.2);color:#f44336">💣 ${(poi.mines || []).reduce((a, m) => a + (m.count || 0), 0)} mines</span>`
+                          : ""
+                      }
                     </div>
                     ${
                       resources.length > 0

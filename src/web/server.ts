@@ -2416,6 +2416,25 @@ if (!this.settings.fuel_service) {
               return Response.json({ ok: false, error: "invalid json" }, { status: 500, headers: cors });
             }
           }
+          if (url.pathname === "/api/client-sync/credit-topoff-primary" && req.method === "GET") {
+            // Shared credit top-off primary: the single bot (across ALL connected
+            // clients) designated to run the credit top-off background loop. Read
+            // by every client's rescue routine so they agree on the same primary.
+            return Response.json({ username: this.syncMaster?.getDesignatedCreditTopOffPrimary() ?? null }, { headers: cors });
+          }
+          if (url.pathname === "/api/client-sync/credit-topoff-primary" && req.method === "POST") {
+            // Set (or clear with "") the shared credit top-off primary. The browser UI
+            // posts the selected bot here; the master persists it and every
+            // client reads it back, so one selection is authoritative everywhere.
+            try {
+              const body = await req.json() as { username?: string };
+              this.syncMaster?.setDesignatedCreditTopOffPrimary((body.username || "").trim() || null);
+              saveSettings(this.settings);
+              return Response.json({ ok: true, username: this.syncMaster?.getDesignatedCreditTopOffPrimary() ?? null }, { headers: cors });
+            } catch {
+              return Response.json({ ok: false, error: "invalid json" }, { status: 500, headers: cors });
+            }
+          }
           if (url.pathname === "/api/client-sync/poi-update" && req.method === "POST") {
             const body = await req.json() as PoiPayload;
             const ok = this.syncMaster?.poiUpdate(body);

@@ -32609,7 +32609,7 @@ async function fetchPersonalFacilityTypes(username) {
       <div class="setting-row">
         <div>
           <div class="setting-label">Minimum Fuel Cells</div>
-          <div class="setting-hint">Required number of fuel cells the miner must carry to leave the station. Default 20 prevents stranding at distant stations.</div>
+          <div class="setting-hint">Required number of fuel cells the miner must carry to leave the station. Default 20 prevents stranding at distant stations. Set to 0 (together with Return Home threshold below) to disable the fuel-cell reserve entirely — for ships that run on tank fuel and refuel at stations, with no faction storage to draw cells from.</div>
         </div>
         <input type="number" id="set-miner-minimumFuelCells" min="0" max="1000" value="${m.minimumFuelCells ?? 20}" style="width:80px" />
       </div>
@@ -34297,8 +34297,8 @@ async function fetchPersonalFacilityTypes(username) {
             ignoreDepletion: document.getElementById("set-glass_miner-ignoreDepletion").checked,
             stayOutUntilFull: document.getElementById("set-glass_miner-stayOutUntilFull").checked,
             maxJumps: parseInt(document.getElementById("set-glass_miner-maxJumps").value) || 10,
-            minimumFuelCells: parseInt(document.getElementById("set-glass_miner-minimumFuelCells").value) || 20,
-            returnHomeOnFuelCellsRemaining: parseInt(document.getElementById("set-glass_miner-returnHomeOnFuelCellsRemaining").value) || 2,
+            minimumFuelCells: (() => { const v = parseInt(document.getElementById("set-glass_miner-minimumFuelCells").value); return Number.isNaN(v) ? 20 : v; })(),
+            returnHomeOnFuelCellsRemaining: (() => { const v = parseInt(document.getElementById("set-glass_miner-returnHomeOnFuelCellsRemaining").value); return Number.isNaN(v) ? 2 : v; })(),
             noMidMiningRetarget: document.getElementById("set-glass_miner-noMidMiningRetarget").checked,
             enableCloak: document.getElementById("set-glass_miner-enableCloak").checked,
             cloakIgnoreBlacklist: document.getElementById("set-glass_miner-cloakIgnoreBlacklist").checked,
@@ -35367,9 +35367,12 @@ ignoreBlacklist: document.getElementById(
              "set-salvager-ignoreBlacklist",
            ).checked,
           minimumFuelCells:
-            parseInt(
-              document.getElementById("set-salvager-minimumFuelCells").value,
-            ) || 3,
+            (() => {
+              const v = parseInt(
+                document.getElementById("set-salvager-minimumFuelCells").value,
+              );
+              return Number.isNaN(v) ? 3 : v;
+            })(),
         };
         send({ type: "saveSettings", routine: "salvager", settings: s });
         settings.salvager = s;
@@ -36382,9 +36385,12 @@ ignoreBlacklist: document.getElementById(
               document.getElementById("set-hunter-refuelThreshold").value,
             ) || 40,
           returnHomeOnFuelCellsRemaining:
-            parseInt(
-              document.getElementById("set-hunter-returnHomeOnFuelCellsRemaining").value,
-            ) || 2,
+            (() => {
+              const v = parseInt(
+                document.getElementById("set-hunter-returnHomeOnFuelCellsRemaining").value,
+              );
+              return Number.isNaN(v) ? 2 : v;
+            })(),
           repairThreshold:
             parseInt(
               document.getElementById("set-hunter-repairThreshold").value,

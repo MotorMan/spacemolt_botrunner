@@ -280,6 +280,17 @@ async function checkFuelCellAdequacy(
   const { fuel: currentFuel, cells, summary } = getCargoFuelCells(bot);
   const settings = await getMinerSettings(bot.username);
   const returnHomeThreshold = settings.returnHomeOnFuelCellsRemaining ?? 2;
+  const minimumFuelCells = settings.minimumFuelCells ?? 20;
+
+  // Both thresholds at 0 disables the cargo fuel-cell reserve entirely: the
+  // ship runs on tank fuel (refuelling at stations via ensureFueled/travel)
+  // and carries no cells. This is for efficient ships that make many jumps
+  // per tank and have no faction storage to draw cells from. Without this
+  // opt-out the checks below would fail forever on `cells <= 0` and the
+  // miner would loop home without ever departing.
+  if (minimumFuelCells <= 0 && returnHomeThreshold <= 0) {
+    return { adequate: true, reason: "fuel-cell reserve disabled (Minimum Fuel Cells = 0, Return Home threshold = 0) — relying on tank fuel" };
+  }
 
   if (cells <= 0) {
     return { adequate: false, reason: `no fuel cells in cargo (${summary})` };
@@ -297,7 +308,7 @@ async function checkFuelCellAdequacy(
   if (toHome) estimatedTripFuel += toHome.estimatedFuel;
 
   if (estimatedTripFuel <= 0) {
-    return { adequate: true, reason: `cannot estimate route fuel, but ${cells} cells is above return-home threshold` };
+    return { adequate: true, reason: `cannot estimate route fuel, but ${cells} fuel cell(s) in cargo` };
   }
 
   const bufferedNeed = estimatedTripFuel * 1.2;
@@ -2954,7 +2965,11 @@ export const minerRoutine: Routine = async function* (ctx: RoutineContext) {
       await bot.refreshCargo();
       const startupFuelCells = getCargoFuelCells(bot);
       const returnHomeThreshold = settings0.returnHomeOnFuelCellsRemaining ?? 2;
-      const needsRestock = startupFuelCells.cells <= returnHomeThreshold;
+      // Threshold 0 disables this check (same `> 0` guard as the main-loop
+      // low-fuel-cells check): with 0 cells aboard and threshold 0,
+      // `cells <= threshold` would otherwise always be true (0 <= 0) and the
+      // miner would fly home on every startup.
+      const needsRestock = returnHomeThreshold > 0 && startupFuelCells.cells <= returnHomeThreshold;
       if (needsRestock) {
         const adequacy = await checkFuelCellAdequacy(ctx, homeSystem, homeSystem, bot);
         ctx.log("mining", `Started in the field with low fuel cells (${startupFuelCells.summary}) — ${adequacy.reason} — returning to home system ${homeSystem} to stock up before mining`);

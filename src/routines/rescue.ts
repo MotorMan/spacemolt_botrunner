@@ -250,6 +250,12 @@ async function enableRescueCloak(ctx: RoutineContext, settings: ReturnType<typeo
  * Returns true if this bot is the primary credit top-off bot, or if no assignment exists (legacy behavior).
  */
 function isPrimaryCreditTopOffBot(botUsername: string): boolean {
+  // Prefer the cross-process election (see refreshCreditTopOffPrimary). It picks
+  // exactly ONE primary across all connected clients (and within a single client)
+  // so the credit top-off loop never runs twice and double-tops bots.
+  if (crossClientCreditTopOffPrimary) {
+    return botUsername === crossClientCreditTopOffPrimary;
+  }
   const settings = getRescueSettings();
   if (!settings.creditTopOffBot) {
     return true;
@@ -362,6 +368,17 @@ let crossClientMaydayPrimaryAt = 0;
 let crossClientMaydayActive = false;
 const PRIMARY_ELECTION_TTL_MS = 30000;
 
+// ── Cross-client credit top-off primary election ─────────────────────────────
+// Elects exactly ONE credit-top-off primary across EVERY connected client using
+// the master's combined fleet, so multiple rescue bots / clients no longer run
+// the credit top-off loop concurrently and double-top bots. A user-set
+// `creditTopOffBot` is honored when that bot is present in the combined fleet;
+// otherwise we fall back to a deterministic lexicographic-first pick, so leaving
+// the assignment blank still yields exactly one global primary.
+let crossClientCreditTopOffPrimary: string | null = null;
+let crossClientCreditTopOffPrimaryAt = 0;
+let crossClientCreditTopOffActive = false;
+
 async function refreshMaydayPrimary(ctx: RoutineContext): Promise<void> {
   const now = Date.now();
   if (crossClientMaydayPrimary && now - crossClientMaydayPrimaryAt < PRIMARY_ELECTION_TTL_MS) {
@@ -417,6 +434,46 @@ async function refreshMaydayPrimary(ctx: RoutineContext): Promise<void> {
 }
 
 /**
+ * Elect a single credit top-off primary across connected clients.
+ *
+ * Unlike MAYDAY (where single-client setups keep "any bot may answer"), credit
+ * top-off must never run on more than one bot: concurrent loops withdraw and
+ * deposit the same amounts and double-top the target. So even in a single
+ * client we elect exactly one primary (lexicographic-first among eligible bots)
+ * instead of letting every bot run the loop.
+ */
+async function refreshCreditTopOffPrimary(ctx: RoutineContext): Promise<void> {
+  const now = Date.now();
+  if (crossClientCreditTopOffPrimary && now - crossClientCreditTopOffPrimaryAt < PRIMARY_ELECTION_TTL_MS) {
+    return;
+  }
+  const settings = getRescueSettings();
+  const configured = (settings.creditTopOffBot || "").trim();
+  try {
+    const fleet = (await ctx.getFleetStatusAsync?.()) || ctx.getFleetStatus?.() || [];
+    const eligible = fleet.filter(
+      (b) => !!b.username && (b.state === "running" || b.state === "idle"),
+    );
+
+    const designated = await getSharedCreditTopOffPrimary();
+    if (designated && eligible.some((b) => b.username === designated)) {
+      crossClientCreditTopOffPrimary = designated;
+    } else if (configured && eligible.some((b) => b.username === configured)) {
+      crossClientCreditTopOffPrimary = configured;
+    } else if (eligible.length > 0) {
+      crossClientCreditTopOffPrimary = [...eligible]
+        .sort((a, b) => a.username.localeCompare(b.username))[0].username;
+    } else {
+      // No fleet info available — fall back to configured or null (legacy).
+      crossClientCreditTopOffPrimary = configured || null;
+    }
+    crossClientCreditTopOffPrimaryAt = now;
+  } catch {
+    // Keep last elected primary (or null). Never throw out of a scan loop.
+  }
+}
+
+/**
  * Read the MAYDAY primary designated on the master (shared across all clients).
  * On the master process this is read directly; on a slave/light client we fetch
  * it from the master's `/api/client-sync/mayday-primary` endpoint. Returns null
@@ -446,6 +503,35 @@ async function getSharedMaydayPrimary(): Promise<string | null> {
   }
 }
 
+/**
+ * Read the credit top-off primary designated on the master (shared across all clients).
+ * On the master process this is read directly; on a slave/light client we fetch
+ * it from the master's `/api/client-sync/credit-topoff-primary` endpoint. Returns
+ * null if none is designated or the master is unreachable.
+ */
+async function getSharedCreditTopOffPrimary(): Promise<string | null> {
+  try {
+    const masterGlobal = (globalThis as { syncMaster?: { getDesignatedCreditTopOffPrimary?: () => string | null } }).syncMaster;
+    if (masterGlobal?.getDesignatedCreditTopOffPrimary) {
+      return masterGlobal.getDesignatedCreditTopOffPrimary() || null;
+    }
+    const sync = (globalThis as { syncLight?: any; syncSlave?: any }).syncLight
+      || (globalThis as { syncLight?: any; syncSlave?: any }).syncSlave;
+    const masterUrl: string =
+      (sync?.settings?.masterUrl as string)
+      || (sync?.settings?.selfUrl as string)
+      || (globalThis as { clientSyncMasterUrl?: string }).clientSyncMasterUrl
+      || "";
+    if (!masterUrl) return null;
+    const url = masterUrl.replace(/\/+$/, "") + "/api/client-sync/credit-topoff-primary";
+    const r = await fetch(url);
+    if (!r.ok) return null;
+    const j = (await r.json()) as { username?: string };
+    return (j.username || "").trim() || null;
+  } catch {
+    return null;
+  }
+}
 /**
  * Check if this bot is the primary assigned for MAYDAY rescue operations.
  * Returns true if this bot is the primary MAYDAY rescue bot, or if no assignment exists (legacy behavior).
@@ -2350,20 +2436,26 @@ function startCreditTopOffBackground(ctx: RoutineContext, targetAmount: number):
   const intervalMs = 30 * 1000; // 30 seconds
   ctx.log("rescue", `💰 Credit top-off background loop started (target: ${targetAmount}cr, interval: ${intervalMs / 1000}s)`);
 
-  const loop = async () => {
-    // Re-entrancy guard: setInterval fires every 30s regardless of whether the
-    // previous async iteration finished. On a laggy client with 181 fleet members
-    // (each requiring a getBotFreshStatus API call), one iteration easily exceeds
-    // 30s, so concurrent iterations race past the cooldown check and dump credits
-    // into bots that were already topped off. This guard makes overlap impossible.
-    if (creditTopOffLoopRunning) {
-      return;
-    }
-    creditTopOffLoopRunning = true;
-    try {
-      const { bot } = ctx;
+   const loop = async () => {
+     // Re-entrancy guard...
+     if (creditTopOffLoopRunning) {
+       return;
+     }
+     creditTopOffLoopRunning = true;
+     try {
+       const { bot } = ctx;
 
-      // Stop if routine is no longer active
+       // Re-elect / verify this bot is still the credit top-off primary. If
+       // another bot took over (or settings changed), stop this loop to avoid
+       // duplicate top-offs.
+       await refreshCreditTopOffPrimary(ctx);
+       if (!isCreditTopOffEnabledFor(bot.username)) {
+         ctx.log("rescue", `💰 This bot is no longer the credit top-off primary — stopping loop`);
+         stopCreditTopOffBackground();
+         return;
+       }
+
+       // Stop if routine is no longer active
       if (!creditTopOffRoutineActive) {
         ctx.log("rescue", "💰 Stopping credit top-off background loop — routine is no longer active");
         stopCreditTopOffBackground();
@@ -2501,9 +2593,13 @@ function cleanupQueuedRescue(
     const settings = getRescueSettings();
     const { homeSystem, homeStation } = getHomeBaseForRescueType('creditTopOff', bot.system);
 
-    await enableRescueCloak(ctx, settings);
+     await enableRescueCloak(ctx, settings);
 
-    ctx.log("system", "FuelTransfer bot online — ready to refuel stranded ships...");
+     // Elect a single credit top-off primary across all connected clients before
+     // deciding whether this bot should run the credit top-off loop.
+     await refreshCreditTopOffPrimary(ctx);
+
+     ctx.log("system", "FuelTransfer bot online — ready to refuel stranded ships...");
 
     // Check if this bot should ONLY do credit top-off (no rescue operations)
     if (shouldOnlyCreditTopOff(bot.username)) {
@@ -5958,9 +6054,14 @@ async function findPlayerId(ctx: RoutineContext, username: string): Promise<stri
     // ship; enableRescueCloak re-docks afterward when this bot runs credit
     // top-off so the background loop stays docked+cloaked (the server no longer
     // drains fuel for cloaked ships at a station).
-    await enableRescueCloak(ctx, settings);
+     await enableRescueCloak(ctx, settings);
 
-    // Check if this bot should ONLY do credit top-off (no rescue operations)
+     // Elect a single credit top-off primary across all connected clients before
+     // deciding whether this bot should run the credit top-off loop. Prevents
+     // multiple bots/clients from running it concurrently (which double-tops).
+     await refreshCreditTopOffPrimary(ctx);
+
+     // Check if this bot should ONLY do credit top-off (no rescue operations)
     if (shouldOnlyCreditTopOff(bot.username)) {
       ctx.log("rescue", "💰 CREDIT TOP-OFF ONLY MODE: Fleet and MAYDAY bots are not assigned to this bot");
       ctx.log("rescue", "💰 Will ONLY perform credit top-off operations, skipping all rescue missions");

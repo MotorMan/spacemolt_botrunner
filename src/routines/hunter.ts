@@ -829,7 +829,7 @@ export function getHunterSettings(username?: string): {
     system: (botOverrides.system as string) || (h.system as string) || "",
     refuelThreshold: (h.refuelThreshold as number) || 40,
     repairThreshold: (h.repairThreshold as number) || 30,
-    returnHomeOnFuelCellsRemaining: (h.returnHomeOnFuelCellsRemaining as number) || 2,
+    returnHomeOnFuelCellsRemaining: (h.returnHomeOnFuelCellsRemaining as number) ?? 2,
     fleeThreshold: (h.fleeThreshold as number) || 20,
     shieldRechargePct: (h.shieldRechargePct as number) || 80,
      onlyNPCs: h.onlyNPCs !== false && h.onlyNPCs !== "false",

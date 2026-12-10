@@ -78,6 +78,13 @@ export class ClientSyncMaster {
    * same primary even though each client only knows its own local settings.
    */
   private designatedMaydayPrimary: string | null = null;
+  /**
+   * The credit top-off bot designated by the user, shared across every connected
+   * client. A single selection on any client is stored here on the master and
+   * read by all clients' rescue routines, so they all agree on the same primary
+   * even though each client only knows its own local settings.
+   */
+  private designatedCreditTopOffPrimary: string | null = null;
   private creatureClaims = new Map<string, { claimer: string; targetName: string; system: string; poi: string; expiresAt: number }>();
 
   // ── Wildlife / creature sync (light client incremental) ──────────────────
@@ -317,6 +324,20 @@ export class ClientSyncMaster {
   public setDesignatedMaydayPrimary(username: string | null): void {
     const s = this.settings as Record<string, unknown>;
     s.designatedMaydayPrimary = username || null;
+    this.saveSettings();
+  }
+
+  /** The user-designated credit top-off primary, shared across all connected clients. */
+  public getDesignatedCreditTopOffPrimary(): string | null {
+    const s = this.settings as Record<string, unknown>;
+    return typeof s.designatedCreditTopOffPrimary === "string" ? (s.designatedCreditTopOffPrimary as string) : null;
+  }
+
+  /** Set (or clear, with `null`) the shared credit top-off primary. Persisted via
+   *  the master settings so it survives a restart. */
+  public setDesignatedCreditTopOffPrimary(username: string | null): void {
+    const s = this.settings as Record<string, unknown>;
+    s.designatedCreditTopOffPrimary = username || null;
     this.saveSettings();
   }
 

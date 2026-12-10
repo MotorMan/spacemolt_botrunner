@@ -105,10 +105,10 @@ export class ClientSyncMaster {
   private wildlifeChangeLog: Array<{ version: number; systemId: string; data: SystemWildlife }> = [];
   /** Drop changelog entries beyond this many — old enough that no connected
    *  light client still cares (they'd have re-synced by then). */
-  private readonly WILDLIFE_CHANGELOG_MAX = 500;
+  private readonly WILDLIFE_CHANGELOG_MAX = 5000;
   /** If a client's version is more than this many bumps behind the current one,
    *  the changelog can't catch them up — they must do a full re-sync. */
-  private readonly WILDLIFE_MAX_DELTA_GAP = 50;
+  private readonly WILDLIFE_MAX_DELTA_GAP = 500;
 
   // ── Catalog orchestration ──────────────────────────────────
   // Instead of every connected client independently downloading the gameserver's

@@ -2299,7 +2299,15 @@ if (!this.settings.fuel_service) {
             // Light clients use this endpoint for their one-time full sync on
             // connect (or when the deltas endpoint signals needsFull). It returns
             // the master's authoritative wildlife snapshot, memoized for 10 s.
-            return new Response(this.getWildlifeJson(), {
+            const json = this.getWildlifeJson();
+            const accept = req.headers.get("accept-encoding") || "";
+            if (accept.includes("gzip")) {
+              const gz = Bun.gzipSync(json);
+              return new Response(gz, {
+                headers: { ...cors, "Content-Type": "application/json", "Content-Encoding": "gzip" },
+              });
+            }
+            return new Response(json, {
               headers: { ...cors, "Content-Type": "application/json" },
             });
           }
@@ -2312,12 +2320,14 @@ if (!this.settings.fuel_service) {
             const since = parseInt(url.searchParams.get("since") || "0", 10) || 0;
             const cid = req.headers.get("x-client-id") || "";
             const result = this.syncMaster?.getWildlifeDeltas(since, cid) ?? { version: 0, systems: {}, needsFull: true };
-            return Response.json({
-              ok: true,
-              version: result.version,
-              systems: result.systems,
-              needsFull: result.needsFull,
-            }, { headers: cors });
+            const payload = { ok: true, version: result.version, systems: result.systems, needsFull: result.needsFull };
+            const json = JSON.stringify(payload);
+            const accept = req.headers.get("accept-encoding") || "";
+            if (accept.includes("gzip")) {
+              const gz = Bun.gzipSync(json);
+              return new Response(gz, { headers: { ...cors, "Content-Type": "application/json", "Content-Encoding": "gzip" } });
+            }
+            return new Response(json, { headers: { ...cors, "Content-Type": "application/json" } });
           }
           // Current master wildlife version. Light clients can use this for a
           // sub-KB pre-check before deciding whether to fetch deltas.
@@ -2493,7 +2503,13 @@ if (!this.settings.fuel_service) {
                 console.error(`[ClientSync] Master catalog fetch failed:`, err);
               }
             }
-            return Response.json(result, { headers: cors });
+            const _catalogJson = JSON.stringify(result);
+            const _catalogAccept = req.headers.get("accept-encoding") || "";
+            if (_catalogAccept.includes("gzip")) {
+              const gz = Bun.gzipSync(_catalogJson);
+              return new Response(gz, { headers: { ...cors, "Content-Type": "application/json", "Content-Encoding": "gzip" } });
+            }
+            return new Response(_catalogJson, { headers: { ...cors, "Content-Type": "application/json" } });
           }
           if (url.pathname === "/api/client-sync/catalog-upload" && req.method === "POST") {
             // A designated client uploads its (freshly fetched) catalog so the
@@ -3930,6 +3946,7 @@ if (!this.settings.fuel_service) {
       },
 
       websocket: {
+        perMessageDeflate: true,
         open: (ws: ServerWebSocket<WSData>) => {
           console.log(`WebSocket connection opened (id: ${ws.data.id})`);
           this.clients.add(ws);
@@ -4159,13 +4176,20 @@ if (!this.settings.fuel_service) {
     return this.statsCache;
   }
 
+  private mapUpdateTimer: ReturnType<typeof setTimeout> | null = null;
+
   updateMapData(): void {
     this.mapDataCache = null;
-    this.broadcast({
-      type: "mapUpdate",
-      mapData: mapStore.getAllSystems(),
-      knownOres: mapStore.getAllKnownOres(),
-    });
+    if (this.mapUpdateTimer) return;
+    this.mapUpdateTimer = setTimeout(() => {
+      this.mapUpdateTimer = null;
+      this.broadcast({
+        type: "mapUpdate",
+        mapData: mapStore.getAllSystems(),
+        knownOres: mapStore.getAllKnownOres(),
+      });
+    }, 5000);
+    (this.mapUpdateTimer as unknown as { unref?: () => void }).unref?.();
   }
 
   // ── Stats flushing ──────────────────────────────────────────

@@ -3270,7 +3270,7 @@ async function main(): Promise<void> {
     if (generation === lastMapGeneration) return;
     lastMapGeneration = generation;
     server.updateMapData();
-  }, 15000));
+  }, 60000));
 
   // Periodic stats flush (every 60s)
   intervals.push(setInterval(() => {

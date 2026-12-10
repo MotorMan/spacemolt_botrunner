@@ -138,37 +138,54 @@ async function monitorFactionStorage(
     const label = w.itemName || w.itemId;
     ctx.log("trade", `Station Keeping: ${label} at ${have} > target ${w.targetQuantity} - moving ${excess} to station storage to sell`);
 
-    // Move the excess from faction storage into the station's OWN storage
-    // (target "self"). Sell orders draw from station storage, not the ship's
-    // cargo hold — the hold is far too small for bulk goods (the old
-    // withdraw-to-cargo path failed with cargo_full).
-    const dResp = await bot.exec("storage", {
-      action: "deposit",
-      target: "self",
-      source: "faction",
-      item_id: w.itemId,
-      quantity: excess,
-    });
-    if (dResp.error) {
-      const msg = dResp.error.message || "";
-      // "must be docked" style errors are expected if the bot isn't at the
-      // monitored station; surface them but keep going.
-      ctx.log("warn", `Station Keeping: deposit ${excess}x ${label} to station storage failed: ${msg}`);
-      continue;
-    }
+    // Station (personal) storage has a hard per-item cap (100k). Deposit/sell
+    // the excess in batches no larger than that, escrowing each batch into a
+    // sell order (which frees the space) before depositing the next one.
+    const STATION_STORAGE_CAP = 100000;
+    let remaining = excess;
+    let soldTotal = 0;
+    while (remaining > 0 && bot.state === "running") {
+      try { await bot.refreshStorage(); } catch { /* ignore */ }
+      const stationQty = bot.storage.find(
+        (i) => i.itemId.toLowerCase() === w.itemId.toLowerCase(),
+      )?.quantity || 0;
+      const space = STATION_STORAGE_CAP - stationQty;
+      if (space <= 0) {
+        ctx.log("warn", `Station Keeping: station storage full for ${label} (has ${stationQty}, cap ${STATION_STORAGE_CAP}) - cannot deposit more this cycle`);
+        break;
+      }
+      const batch = Math.min(space, remaining, STATION_STORAGE_CAP);
 
-    const toSell = excess;
-    const sResp = await bot.exec("create_sell_order", {
-      item_id: w.itemId,
-      quantity: toSell,
-      price_each: w.priceEach,
-    });
-    if (sResp.error) {
-      ctx.log("error", `Station Keeping: create_sell_order ${label} failed: ${sResp.error.message}`);
-      continue;
+      const dResp = await bot.exec("storage", {
+        action: "deposit",
+        target: "self",
+        source: "faction",
+        item_id: w.itemId,
+        quantity: batch,
+      });
+      if (dResp.error) {
+        const msg = dResp.error.message || "";
+        ctx.log("warn", `Station Keeping: deposit ${batch}x ${label} to station storage failed: ${msg}`);
+        break;
+      }
+
+      const sResp = await bot.exec("create_sell_order", {
+        item_id: w.itemId,
+        quantity: batch,
+        price_each: w.priceEach,
+      });
+      if (sResp.error) {
+        ctx.log("error", `Station Keeping: create_sell_order ${label} failed: ${sResp.error.message}`);
+        break;
+      }
+      ctx.log("trade", `Station Keeping: listed ${batch}x ${label} @ ${w.priceEach}cr`);
+      bot.stats.totalTrades++;
+      soldTotal += batch;
+      remaining -= batch;
     }
-    ctx.log("trade", `Station Keeping: listed ${toSell}x ${label} @ ${w.priceEach}cr`);
-    bot.stats.totalTrades++;
+    if (soldTotal > 0 && soldTotal < excess) {
+      ctx.log("warn", `Station Keeping: only moved ${soldTotal} of ${excess}x ${label} this cycle (cap-limited)`);
+    }
   }
 }
 

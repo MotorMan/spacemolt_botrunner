@@ -1848,20 +1848,29 @@ if (nearbyResp.result && typeof nearbyResp.result === "object") {
 
 // ── POI visit sub-routines ───────────────────────────────────
 
-/**
- * Check if the ship has a ship scanner (i/ii/iii) installed.
- */
+const _shipScannerCache = new Map<string, { value: boolean; time: number }>();
+
+/** Check if the ship has a ship scanner (i/ii/iii) installed. */
 async function hasShipScanner(ctx: RoutineContext): Promise<boolean> {
   const { bot } = ctx;
+  const key = bot.username || "default";
+  const cached = _shipScannerCache.get(key);
+  if (cached && Date.now() - cached.time < 10 * 60 * 1000) return cached.value;
+
   const shipResp = await bot.exec("get_ship");
-  if (shipResp.error || !shipResp.result) return false;
+  if (shipResp.error || !shipResp.result) {
+    // Don't cache failures
+    return false;
+  }
 
   const { modules } = extractShipModules(shipResp.result);
+  let value = false;
   for (const mod of modules) {
     const checkStr = moduleHaystack(mod);
-    if (checkStr.includes("ship_scanner")) return true;
+    if (checkStr.includes("ship_scanner")) { value = true; break; }
   }
-  return false;
+  _shipScannerCache.set(key, { value, time: Date.now() });
+  return value;
 }
 async function* scanResourcePoi(
   ctx: RoutineContext,
@@ -1870,26 +1879,6 @@ async function* scanResourcePoi(
 ): AsyncGenerator<string, void, void> {
   const { bot } = ctx;
   yield `scan_${poi.id}`;
-
-  // If ship has a ship scanner, run a scan at this POI to detect placed mines
-  if (await hasShipScanner(ctx)) {
-    try {
-      const scResp = await bot.exec("scan", { target_id: poi.id });
-      if (!scResp.error && scResp.result && typeof scResp.result === "object") {
-        const r = scResp.result as Record<string, unknown>;
-        const mines = (Array.isArray(r.mines) ? r.mines : []) as Array<Record<string, unknown>>;
-        const md = mines.map((m) => ({
-          mine_type: (m.mine_type as string) || "",
-          tier: (m.tier as number) || 0,
-          count: (m.count as number) || 0,
-          yours: (m.yours as number) || undefined,
-        })).filter((m) => m.mine_type);
-        if (md.length > 0) mapStore.updatePoiMines(systemId, poi.id, md);
-      }
-    } catch {
-      // best-effort
-    }
-  }
 
   // Call get_poi to get resource information
   const poiResp = await bot.exec("get_poi", { poi_id: poi.id });
@@ -1916,18 +1905,6 @@ async function* scanResourcePoi(
     []
   ) as Array<Record<string, unknown>>;
 
-  const mines = (
-    Array.isArray(result?.mines) ? result.mines :
-    Array.isArray(poiData?.mines) ? poiData.mines :
-    []
-  ) as Array<Record<string, unknown>>;
-  const mineData = mines.map((m) => ({
-    mine_type: (m.mine_type as string) || "",
-    tier: (m.tier as number) || 0,
-    count: (m.count as number) || 0,
-    yours: (m.yours as number) || undefined,
-  })).filter((m) => m.mine_type);
-
   // Register/update the POI in mapstore with full data from get_poi
   // This captures hidden POIs that aren't in get_system response
   if (poiData) {
@@ -1948,7 +1925,6 @@ async function* scanResourcePoi(
        hidden: poiData.hidden as boolean | undefined,
        reveal_difficulty: poiData.reveal_difficulty as number | undefined,
        resources: resourceData.length > 0 ? resourceData : undefined,
-       mines: mineData.length > 0 ? mineData : undefined,
      });
 
     // Log discovered resources
@@ -1975,9 +1951,6 @@ async function* scanResourcePoi(
     // Store resource data in map
     mapStore.updatePoiResources(systemId, poi.id, resourceData);
 
-    // Store mine data in map
-    if (mineData.length > 0) mapStore.updatePoiMines(systemId, poi.id, mineData);
-
     // Log discovered resources
     const resourceNames = resourceData.map(r => r.name).join(", ");
     ctx.log("exploration", `Scanned ${poi.name}: ${resourceNames}`);
@@ -1992,23 +1965,6 @@ async function* scanResourcePoi(
 async function captureMinesAtPoi(ctx: RoutineContext, systemId: string, poiId: string): Promise<void> {
   const { bot } = ctx;
   if (!(await hasShipScanner(ctx))) return;
-  // Also perform a scan command at the POI (requires ship scanner) to detect placed mines
-  try {
-    const scanResp = await bot.exec("scan", { target_id: poiId });
-    if (!scanResp.error && scanResp.result && typeof scanResp.result === "object") {
-      const r = scanResp.result as Record<string, unknown>;
-      const mines = (Array.isArray(r.mines) ? r.mines : []) as Array<Record<string, unknown>>;
-      const md = mines.map((m) => ({
-        mine_type: (m.mine_type as string) || "",
-        tier: (m.tier as number) || 0,
-        count: (m.count as number) || 0,
-        yours: (m.yours as number) || undefined,
-      })).filter((m) => m.mine_type);
-      if (md.length > 0) mapStore.updatePoiMines(systemId, poiId, md);
-    }
-  } catch {
-    // best-effort
-  }
   const poiResp = await bot.exec("get_poi", { poi_id: poiId });
   if (poiResp.error || !poiResp.result || typeof poiResp.result !== "object") return;
   const result = poiResp.result as Record<string, unknown>;
@@ -2099,10 +2055,6 @@ async function* scanStation(
   poi: SystemPOI,
 ): AsyncGenerator<string, void, void> {
   const { bot } = ctx;
-
-  // Detect placed mines at this station POI when a ship scanner is installed
-  yield `scan_mines_${poi.id}`;
-  await captureMinesAtPoi(ctx, systemId, poi.id);
 
   try {
     yield `dock_${poi.id}`;
@@ -2498,9 +2450,6 @@ async function* visitOtherPoi(
     }
   }
 
-  // Detect placed mines at this POI when a ship scanner is installed
-  await captureMinesAtPoi(ctx, systemId, poi.id);
-
   mapStore.markExplored(systemId, poi.id);
 }
 
@@ -2737,18 +2686,6 @@ async function* deepCoreScanRoutine(ctx: RoutineContext): AsyncGenerator<string,
         []
       ) as Array<Record<string, unknown>>;
 
-      const hiddenMines = (
-        Array.isArray(result?.mines) ? result.mines :
-        Array.isArray(poiData?.mines) ? poiData.mines :
-        []
-      ) as Array<Record<string, unknown>>;
-      const hiddenMineData = hiddenMines.map((m) => ({
-        mine_type: (m.mine_type as string) || "",
-        tier: (m.tier as number) || 0,
-        count: (m.count as number) || 0,
-        yours: (m.yours as number) || undefined,
-      })).filter((m) => m.mine_type);
-
       if (poiData) {
         const resourceData = resources.map((r) => ({
           resource_id: (r.resource_id as string) || "",
@@ -2766,7 +2703,6 @@ async function* deepCoreScanRoutine(ctx: RoutineContext): AsyncGenerator<string,
            hidden: true,
            reveal_difficulty: poiData.reveal_difficulty as number | undefined,
            resources: resourceData.length > 0 ? resourceData : undefined,
-           mines: hiddenMineData.length > 0 ? hiddenMineData : undefined,
          });
 
         if (resourceData.length > 0) {

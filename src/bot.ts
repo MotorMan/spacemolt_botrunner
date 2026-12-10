@@ -1697,7 +1697,7 @@ docked = false;
           const sysData = mapStore.getSystem(this.system);
           if (isEmpireSystem(this.system, this.getEmpire(), sysData?.security_level)) {
             this.log("customs", `⏱️ Post-jump customs wait @ ${this.system} - 2 second delay...`);
-            await sleep(250); //human says it does not need to be much because the cusoms know you are coming the instant you issue the jump command.
+            await sleepInterruptible(this, 250); //human says it does not need to be much because the cusoms know you are coming the instant you issue the jump command.
           }
         }
 
@@ -1712,7 +1712,7 @@ docked = false;
             if (this._state !== "running") {
               this.log("system", "Stop requested — aborting pending action wait");
             } else {
-              await sleep(10_000);
+              await sleepInterruptible(this, 10_000);
               // Re-check stop before issuing the retry
               if (this._state !== "running") {
                 this.log("system", "Stop requested — aborting pending action retry");
@@ -1726,7 +1726,7 @@ docked = false;
                     this.log("system", "Stop requested — aborting pending action wait");
                   } else {
                     this.log("system", "Action still pending — waiting additional 5s...");
-                    await sleep(5_000);
+                    await sleepInterruptible(this, 5_000);
                     // Re-check stop before issuing the final retry
                     if (this._state === "running") {
                       resp = await this.libExec(command, payload);
@@ -3429,7 +3429,7 @@ this.shield = (ship.shield as number) ?? (ship.shields as number) ?? this.shield
     while (this.state === "running") {
       const current = await this.pollCurrentTick();
       if (current !== null && current >= tickNumber) return true;
-      await new Promise(r => setTimeout(r, pollIntervalMs));
+      await sleepInterruptible(this, pollIntervalMs);
     }
     return false;
   }
@@ -3524,7 +3524,7 @@ this.shield = (ship.shield as number) ?? (ship.shields as number) ?? this.shield
       this.log("info", `Jump command accepted. Use get_poi to determine actual transit path.`);
     }
 
-    await new Promise(r => setTimeout(r, 500));
+    await sleepInterruptible(this, 500);
     const poiResp = await this.libExec("get_poi");
     if (!poiResp.result || typeof poiResp.result !== "object") {
       this.log("error", "Pathfinder jump: failed to get initial transit status");
@@ -3549,7 +3549,7 @@ this.shield = (ship.shield as number) ?? (ship.shields as number) ?? this.shield
     let lastLoggedTick: number | null = null;
 
     while (this.state === "running" && poll < maxPolls) {
-      await new Promise(r => setTimeout(r, 5000));
+      await sleepInterruptible(this, 5000);
       poll++;
 
       const poiResp2 = await this.libExec("get_poi");
@@ -3640,7 +3640,7 @@ this.shield = (ship.shield as number) ?? (ship.shields as number) ?? this.shield
                   this.log("travel", `Correction jump issued successfully`);
                   currentBearing = correctionInfo.bearing;
                   correctionIssued = true;
-                  await new Promise(r => setTimeout(r, 1000));
+                  await sleepInterruptible(this, 1000);
                 }
               }
             } else {
@@ -3658,7 +3658,7 @@ this.shield = (ship.shield as number) ?? (ship.shields as number) ?? this.shield
                     this.log("travel", `Correction jump issued successfully`);
                     currentBearing = correctionBearing;
                     correctionIssued = true;
-                    await new Promise(r => setTimeout(r, 1000));
+                    await sleepInterruptible(this, 1000);
                   }
                 } else {
                   this.log("warn", `Correction bearing ${correctionBearing.toFixed(4)}° does not land at target — cannot correct`);
@@ -3698,7 +3698,7 @@ this.shield = (ship.shield as number) ?? (ship.shields as number) ?? this.shield
                   } else {
                     this.log("travel", `[pathfinder] Storm correction jump issued`);
                     currentBearing = desired;
-                    await new Promise(r => setTimeout(r, 1000));
+                    await sleepInterruptible(this, 1000);
                   }
                 } else {
                   this.log("warn", `[pathfinder] Off course by ${diff.toFixed(1)}° but no safe correction landing — holding`);
@@ -4296,7 +4296,7 @@ return {
     const startTime = Date.now();
     
     while (this.customsHold.active && Date.now() - startTime < maxWaitMs) {
-      await sleep(500);
+      await sleepInterruptible(this, 500);
       
       // Check if outcome was set by chat handler
       if (this.customsHold.outcome && this.customsHold.outcome !== "pending") {
@@ -5777,4 +5777,16 @@ function span(value: string, cls: string): string {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function sleepInterruptible(bot: { readonly state: string }, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const timer = setInterval(() => {
+      if (bot.state !== "running" || Date.now() - start >= ms) {
+        clearInterval(timer);
+        resolve();
+      }
+    }, 100);
+  });
 }

@@ -906,6 +906,7 @@ export async function ensureDocked(
 /** Ensure the bot is undocked. */
 export async function ensureUndocked(ctx: RoutineContext): Promise<void> {
   const { bot } = ctx;
+  if (bot.state !== "running") return;
   if (!bot.docked) return;
 
   ctx.log("system", "Undocking...");

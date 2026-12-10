@@ -5471,10 +5471,28 @@ function findFrontierTransition(
 
 async function performFrontierPathfinderJump(ctx: RoutineContext, targetSystemId: string): Promise<boolean> {
   const { bot } = ctx;
+  if (bot.state !== "running") return false;
   await bot.refreshShipMods();
   if (!bot.hasPathfinderDrive) {
     ctx.log("error", "Frontier update pathfinder jump attempted without a Pathfinder Drive.");
     return false;
+  }
+
+  // If a previous jump is still in transit, don't issue a new one — wait for it
+  // to land (or abort if stopped) so we never stack pending jump actions.
+  if (bot.inTransit) {
+    ctx.log("travel", "Frontier pathfinder jump deferred — ship already in transit, waiting to land...");
+    for (let i = 0; i < 120 && bot.state === "running" && bot.inTransit; i++) {
+      await bot.refreshPOI();
+      if (!bot.inTransit) break;
+      await ctx.sleep(5000);
+    }
+    if (bot.state !== "running") return false;
+    await bot.refreshLocation();
+    if (bot.inTransit) {
+      ctx.log("warn", "Frontier pathfinder jump aborted — still in transit");
+      return false;
+    }
   }
 
   await ensureUndocked(ctx);
@@ -5482,6 +5500,7 @@ async function performFrontierPathfinderJump(ctx: RoutineContext, targetSystemId
   // (harmless if already down) so a stale isCloaked flag can't leave us cloaked
   // mid-jump, and remember whether we should re-cloak on the far side.
   const autoCloak = getExplorerSettings(bot.username).autoCloak;
+  if (bot.state !== "running") return false;
   if (bot.isCloaked) {
     ctx.log("travel", "Disabling cloak for frontier pathfinder jump...");
   }
@@ -5489,8 +5508,11 @@ async function performFrontierPathfinderJump(ctx: RoutineContext, targetSystemId
   bot.isCloaked = false;
 
   try {
+    if (bot.state !== "running") return false;
     ctx.log("travel", `Frontier pathfinder jump: ${bot.system} -> ${targetSystemId}`);
     await bot.performPathfinderJump(targetSystemId);
+
+    if (bot.state !== "running") return false;
 
     // performPathfinderJump can return on its "all ticks elapsed" path a poll
     // before get_poi clears in_transit, in which case it never refreshes
@@ -5505,6 +5527,7 @@ async function performFrontierPathfinderJump(ctx: RoutineContext, targetSystemId
       if (!bot.inTransit) break;
       await ctx.sleep(5000);
     }
+    if (bot.state !== "running") return false;
     await bot.refreshShip();
     await bot.refreshLocation();
 
@@ -5530,6 +5553,8 @@ async function travelWithinFrontierUpdateGroup(
   toSystemId: string,
   fuelThresholdPct: number,
 ): Promise<boolean> {
+  const { bot } = ctx;
+  if (bot.state !== "running") return false;
   const path = regularPathInFrontierGroup(group, fromSystemId, toSystemId);
   if (!path) {
     ctx.log("error", `No regular path in frontier group from ${fromSystemId} to ${toSystemId}`);
@@ -5565,13 +5590,17 @@ async function travelFrontierTransition(
   fuelThresholdPct: number,
   state: FrontierUpdateState,
 ): Promise<boolean> {
+  const { bot } = ctx;
+  if (bot.state !== "running") return false;
   if (transition.kind === "direct") {
     const fueled = await ensureFueled(ctx, Math.max(fuelThresholdPct, 50));
+    if (bot.state !== "running") return false;
     if (!fueled) {
       ctx.log("error", "Not enough fuel for frontier pathfinder transition");
       return false;
     }
     const ok = await performFrontierPathfinderJump(ctx, transition.to);
+    if (bot.state !== "running") return false;
     if (ok) state.pathfinderJumps++;
     return ok;
   }
@@ -5579,12 +5608,17 @@ async function travelFrontierTransition(
   if (!transition.viaMain || !transition.toMain) return false;
 
   const fueled = await ensureFueled(ctx, Math.max(fuelThresholdPct, 50));
+  if (bot.state !== "running") return false;
   if (!fueled) {
     ctx.log("error", "Not enough fuel for frontier main-network transition");
     return false;
   }
 
-  if (!await performFrontierPathfinderJump(ctx, transition.viaMain)) return false;
+  if (!await performFrontierPathfinderJump(ctx, transition.viaMain)) {
+    if (bot.state !== "running") return false;
+    return false;
+  }
+  if (bot.state !== "running") return false;
   state.pathfinderJumps++;
 
   if (frontierSystemKey(transition.viaMain) !== frontierSystemKey(transition.toMain)) {
@@ -5593,6 +5627,7 @@ async function travelFrontierTransition(
       hullThresholdPct: 30,
       skipBlacklist: false,
     });
+    if (bot.state !== "running") return false;
     if (!arrived) {
       ctx.log("error", `Could not cross main network to ${transition.toMain}`);
       return false;
@@ -5600,12 +5635,14 @@ async function travelFrontierTransition(
   }
 
   const fueledAgain = await ensureFueled(ctx, Math.max(fuelThresholdPct, 50));
+  if (bot.state !== "running") return false;
   if (!fueledAgain) {
     ctx.log("error", "Not enough fuel for final frontier pathfinder jump");
     return false;
   }
 
   const ok = await performFrontierPathfinderJump(ctx, transition.to);
+  if (bot.state !== "running") return false;
   if (ok) state.pathfinderJumps++;
   return ok;
 }
@@ -5776,6 +5813,7 @@ async function enterFrontierUpdateFromMain(
   fuelThresholdPct: number,
 ): Promise<boolean> {
   const { bot } = ctx;
+  if (bot.state !== "running") return false;
 
   if (mapStore.isFrontierSystem(bot.system)) return true;
 
@@ -5786,13 +5824,16 @@ async function enterFrontierUpdateFromMain(
       hullThresholdPct: 30,
       skipBlacklist: false,
     });
+    if (bot.state !== "running") return false;
     if (!arrived) {
       ctx.log("error", `Could not reach frontier origin ${originSystem}`);
       return false;
     }
   }
+  if (bot.state !== "running") return false;
 
   const routeResp = await bot.exec("find_route", { target_system: entrySystem });
+  if (bot.state !== "running") return false;
   const routeData = routeResp.result as {
     found?: boolean;
     total_jumps?: number;
@@ -5818,16 +5859,19 @@ async function enterFrontierUpdateFromMain(
   }
 
   const fueled = await ensureFueled(ctx, Math.max(fuelThresholdPct, 50));
+  if (bot.state !== "running") return false;
   if (!fueled) {
     ctx.log("error", "Not enough fuel for initial frontier pathfinder jump");
     return false;
   }
+  if (bot.state !== "running") return false;
 
   return performFrontierPathfinderJump(ctx, entrySystem);
 }
 
 async function finishFrontierUpdate(ctx: RoutineContext, originSystem: string, fuelThresholdPct: number): Promise<void> {
   const { bot } = ctx;
+  if (bot.state !== "running") return;
   ctx.log("system", "Frontier Update: returning to the main network...");
 
   const returned = await navigateFrontierToMainNetwork(ctx, {
@@ -5884,9 +5928,13 @@ async function* frontierUpdateRoutine(ctx: RoutineContext): AsyncGenerator<strin
   let entryAttempted = false;
 
   while (bot.state === "running") {
+    if (bot.state !== "running") return;
+
     const alive = await detectAndRecoverFromDeath(ctx);
+    if (bot.state !== "running") return;
     if (!alive) {
       await ctx.sleep(30000);
+      if (bot.state !== "running") return;
       continue;
     }
 
@@ -5986,6 +6034,8 @@ async function* frontierUpdateRoutine(ctx: RoutineContext): AsyncGenerator<strin
         break;
       }
 
+      if (bot.state !== "running") return;
+
       // Remember the group we just scanned so the transition pass below avoids
       // routing straight back to it (prevents the two-group ping-pong loop).
       state.lastGroupIndex = currentGroup.index;
@@ -5999,13 +6049,18 @@ async function* frontierUpdateRoutine(ctx: RoutineContext): AsyncGenerator<strin
     await bot.refreshLocation();
     let moved = false;
 
+    // Stop immediately if requested; do not issue further jumps.
+    if (bot.state !== "running") return;
+
     // Two-pass transition selection: first prefer any group other than the one
     // we just scanned; only fall back to the just-scanned group if nothing else
     // is reachable, so forward progress is favoured over oscillation.
-    for (let pass = 0; pass < 2 && !moved; pass++) {
+    let abortTransitions = false;
+    for (let pass = 0; pass < 2 && !moved && !abortTransitions && bot.state === "running"; pass++) {
       const skipIndex = pass === 0 ? state.lastGroupIndex : undefined;
 
       for (const candidate of groupOrder) {
+        if (bot.state !== "running") break;
         if (candidate.index === currentGroup.index || candidate.staleIds.size === 0) continue;
         if (skipIndex !== undefined && candidate.index === skipIndex) continue;
 
@@ -6031,27 +6086,35 @@ async function* frontierUpdateRoutine(ctx: RoutineContext): AsyncGenerator<strin
             transition.from,
             settings.frontierFuelThreshold,
           );
+          if (bot.state !== "running") break;
           if (!staged) {
             ctx.log("warn", `Could not reach staging system ${transition.from} for next frontier group`);
             continue;
           }
         }
 
+        if (bot.state !== "running") break;
         const travelled = await travelFrontierTransition(
           ctx,
           transition,
           settings.frontierFuelThreshold,
           state,
         );
+        if (bot.state !== "running") break;
         if (!travelled) {
           ctx.log("warn", `Frontier transition to group ${candidate.index + 1} failed`);
-          continue;
+          // A failed pathfinder transition (including an in-transit/stop abort)
+          // must not cascade into trying every other candidate with more jumps.
+          abortTransitions = true;
+          break;
         }
 
         moved = true;
         break;
       }
     }
+
+    if (bot.state !== "running") return;
 
     if (!moved) {
       ctx.log("warn", "Frontier Update: no reachable unsurveyed frontier group from current position");
@@ -6065,6 +6128,8 @@ async function* frontierUpdateRoutine(ctx: RoutineContext): AsyncGenerator<strin
 
     await ctx.sleep(1000);
   }
+
+  if (bot.state !== "running") return;
 
   if (settings.frontierAutoReturn && mapStore.isFrontierSystem(bot.system)) {
     await finishFrontierUpdate(ctx, originSystem, settings.frontierFuelThreshold);

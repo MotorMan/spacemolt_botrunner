@@ -2048,79 +2048,52 @@ async function refreshBotCreditsAfterTopOff(ctx: RoutineContext, username: strin
 
 /**
  * Credit top-off function — redistributes credits from faction treasury
- * to ONE bot that is running low, including self.
+ * to ALL connected bots (across all clients) that are running low,
+ * including self.
  * This is designed to be called repeatedly in a background loop,
- * processing one bot per invocation.
+ * processing all bots that need topping off in a single invocation.
  *
- * @returns true if a bot was topped off, false if no bots needed it
+ * @returns number of bots that were topped off
  */
-async function topOffOneBot(ctx: RoutineContext, targetAmount: number, minThreshold: number): Promise<boolean> {
+async function topOffAllBots(ctx: RoutineContext, targetAmount: number, minThreshold: number): Promise<number> {
   const { bot } = ctx;
 
   if (targetAmount <= 0) {
-    ctx.log("rescue", "💰 topOffOneBot: targetAmount is 0, returning false");
-    return false;
+    ctx.log("rescue", "💰 topOffAllBots: targetAmount is 0, returning 0");
+    return 0;
   }
 
   // Only top off when docked (can't send gifts while undocked)
   if (!bot.docked) {
-    ctx.log("rescue", "💰 topOffOneBot: bot not docked, returning false");
-    return false;
+    ctx.log("rescue", "💰 topOffAllBots: bot not docked, returning 0");
+    return 0;
   }
 
-  const fleet = ctx.getFleetStatus?.() || [];
-  ctx.log("rescue", `💰 topOffOneBot: checking ${fleet.length} fleet members for credits below ${targetAmount}cr (min threshold: ${minThreshold}cr)`);
+  // Get combined fleet status from ALL connected clients (cross-client)
+  const fleet = (await ctx.getFleetStatusAsync?.()) || ctx.getFleetStatus?.() || [];
+  ctx.log("rescue", `💰 topOffAllBots: checking ${fleet.length} fleet members across all clients for credits below ${targetAmount}cr (min threshold: ${minThreshold}cr)`);
 
-  // Find first bot (other than self) that needs topping off
+  let toppedOffCount = 0;
+  const now = Date.now();
+
+  // Process all other bots in the fleet
   for (const member of fleet) {
     if (member.username === bot.username) continue;
     if (member.state !== "running" && member.state !== "idle") continue;
 
-    // Check cooldown BEFORE the expensive getBotFreshStatus call — this avoids
-    // unnecessary get_status API calls for bots we'll skip anyway, and it
-    // closes the race window where a concurrent loop could pass the check
-    // before the first loop sets the cooldown after its deposit.
-    const now = Date.now();
+    // Check cooldown before processing
     const cooldownExpiry = recentlyToppedOff.get(member.username);
     if (cooldownExpiry && now < cooldownExpiry) {
       continue;
     }
 
-    // Fetch fresh credits for this bot using getBotFreshStatus (forces a real get_status)
     if (!shouldContinueCreditTopOff()) {
-      return false;
-    }
-    let currentCredits = member.credits;
-    let freshStatusFailed = false;
-    if (ctx.getBotFreshStatus) {
-      const freshStatus = await ctx.getBotFreshStatus(member.username);
-      if (freshStatus) {
-        currentCredits = freshStatus.credits;
-      } else {
-        // Can't get fresh status — bot may be disconnected or not in local map.
-        // Do NOT fall back to stale member.credits (which may be 0); skip this bot.
-        freshStatusFailed = true;
-      }
+      return toppedOffCount;
     }
 
-    // Check again after async operation
-    if (!shouldContinueCreditTopOff()) {
-      return false;
-    }
-
-    // Re-check cooldown after the async getBotFreshStatus call — a concurrent
-    // iteration could have set the cooldown while we were waiting for the API.
-    const recheckExpiry = recentlyToppedOff.get(member.username);
-    if (recheckExpiry && Date.now() < recheckExpiry) {
-      continue;
-    }
-
-    // If we couldn't get fresh status, skip this bot rather than risk over-topping
-    // based on stale cached data (which often reads 0 for idle bots).
-    if (freshStatusFailed) {
-      ctx.log("rescue", `💰 ${member.username}: fresh status unavailable, skipping (may be disconnected)`);
-      continue;
-    }
+    // Use credits directly from combined fleet status (includes remote bots)
+    // For local bots, this may be stale; for remote bots, this is the latest pushed status
+    const currentCredits = member.credits;
 
     // Normal top-off for bots with credits below the min threshold.
     if (currentCredits > 0) {
@@ -2129,18 +2102,18 @@ async function topOffOneBot(ctx: RoutineContext, targetAmount: number, minThresh
       ctx.log("rescue", `💰 ${member.username} has ${currentCredits}cr, needs ${needed}cr to reach ${targetAmount}cr`);
 
       if (!shouldContinueCreditTopOff()) {
-        return false;
+        return toppedOffCount;
       }
 
       const withdrawResp = await bot.exec("storage", { action: 'withdraw', target: 'faction', item_id: 'credits', quantity: needed });
       if (withdrawResp.error) {
         ctx.log("rescue", `💰 Cannot withdraw ${needed}cr for ${member.username}: ${withdrawResp.error.message}`);
-        return false;
+        return toppedOffCount;
       }
 
       if (!shouldContinueCreditTopOff()) {
         await bot.exec("storage", { action: 'deposit', target: 'faction', item_id: 'credits', quantity: needed });
-        return false;
+        return toppedOffCount;
       }
 
       ctx.log("rescue", `💰 Successfully withdrew ${needed}cr, sending to ${member.username}...`);
@@ -2148,30 +2121,25 @@ async function topOffOneBot(ctx: RoutineContext, targetAmount: number, minThresh
       if (giftResp.error) {
         ctx.log("rescue", `💰 Gift to ${member.username} failed: ${giftResp.error.message}`);
         await bot.exec("storage", { action: 'deposit', target: 'faction', item_id: 'credits', quantity: needed });
-        return false;
+        continue;
       } else {
         ctx.log("rescue", `💰 Sent ${needed}cr to ${member.username} (topped off to ${targetAmount}cr)`);
-        // Set cooldown immediately after the deposit succeeds — before the slow
-        // refreshBotCreditsAfterTopOff call (which sleeps 3s + does another
-        // get_status). This minimizes the window where a concurrent loop
-        // iteration could pass the cooldown check and double-top this bot.
+        // Set cooldown immediately after the deposit succeeds
         recentlyToppedOff.set(member.username, Date.now() + TOP_OFF_COOLDOWN_MS);
-        await refreshBotCreditsAfterTopOff(ctx, member.username);
-        return true;
+        // For local bots, refresh their status to update cached credits
+        if (ctx.getBotFreshStatus) {
+          await refreshBotCreditsAfterTopOff(ctx, member.username);
+        }
+        toppedOffCount++;
       }
+      continue;
     }
 
-    // Bot shows 0 credits — send a 1cr probe instead of waiting for 5 passes
-    // or reading debug logs (which we no longer log). The probe verifies the
-    // bot is actually reachable and was truly at 0, not just disconnected/broken:
-    // send 1cr, force a get_status on the member, and if the 1cr registered
-    // (credits > 0) top off to the full target amount. If still 0, the bot
-    // is likely disconnected/broken — keep probing 1cr each cycle (negligible
-    // over-topping risk with just 1cr).
+    // Bot shows 0 credits — send a 1cr probe to verify it's actually active
     ctx.log("rescue", `💰 ${member.username} shows 0 credits, sending 1cr probe...`);
 
     if (!shouldContinueCreditTopOff()) {
-      return false;
+      return toppedOffCount;
     }
 
     // Withdraw 1cr from faction for the probe
@@ -2196,17 +2164,17 @@ async function topOffOneBot(ctx: RoutineContext, targetAmount: number, minThresh
     await ctx.sleep(6000);
 
     if (!shouldContinueCreditTopOff()) {
-      continue;
+      return toppedOffCount;
     }
 
-    // Force a fresh get_status on the member to verify the 1cr registered
-    const verifiedStatus = await ctx.getBotFreshStatus?.(member.username);
-    if (!verifiedStatus) {
-      ctx.log("rescue", `💰 ${member.username} not reachable after 1cr probe — will retry next cycle`);
-      continue;
+    // Try to verify the 1cr registered - only works for local bots
+    let verifiedCredits = 0;
+    if (ctx.getBotFreshStatus) {
+      const verifiedStatus = await ctx.getBotFreshStatus(member.username);
+      if (verifiedStatus) {
+        verifiedCredits = verifiedStatus.credits;
+      }
     }
-
-    const verifiedCredits = verifiedStatus.credits;
 
     if (verifiedCredits > 0) {
       // Bot received the 1cr — confirmed active and was truly at 0 credits
@@ -2222,12 +2190,12 @@ async function topOffOneBot(ctx: RoutineContext, targetAmount: number, minThresh
       const withdrawResp = await bot.exec("storage", { action: 'withdraw', target: 'faction', item_id: 'credits', quantity: needed });
       if (withdrawResp.error) {
         ctx.log("rescue", `💰 Cannot withdraw ${needed}cr for ${member.username}: ${withdrawResp.error.message}`);
-        return false;
+        continue;
       }
 
       if (!shouldContinueCreditTopOff()) {
         await bot.exec("storage", { action: 'deposit', target: 'faction', item_id: 'credits', quantity: needed });
-        return false;
+        continue;
       }
 
       ctx.log("rescue", `💰 Successfully withdrew ${needed}cr, sending to ${member.username}...`);
@@ -2235,12 +2203,14 @@ async function topOffOneBot(ctx: RoutineContext, targetAmount: number, minThresh
       if (giftResp.error) {
         ctx.log("rescue", `💰 Gift to ${member.username} failed: ${giftResp.error.message}`);
         await bot.exec("storage", { action: 'deposit', target: 'faction', item_id: 'credits', quantity: needed });
-        return false;
+        continue;
       } else {
         ctx.log("rescue", `💰 Sent ${needed}cr to ${member.username} (topped off to ${targetAmount}cr)`);
         recentlyToppedOff.set(member.username, Date.now() + TOP_OFF_COOLDOWN_MS);
-        await refreshBotCreditsAfterTopOff(ctx, member.username);
-        return true;
+        if (ctx.getBotFreshStatus) {
+          await refreshBotCreditsAfterTopOff(ctx, member.username);
+        }
+        toppedOffCount++;
       }
     } else {
       // Bot still shows 0 after 1cr deposit — likely disconnected/broken.
@@ -2252,21 +2222,21 @@ async function topOffOneBot(ctx: RoutineContext, targetAmount: number, minThresh
 
   // Top off self if needed
   if (!shouldContinueCreditTopOff()) {
-    return false;
+    return toppedOffCount;
   }
-  ctx.log("rescue", `💰 No other bots need topping off, checking self...`);
+  ctx.log("rescue", `💰 Checking self for credit top-off...`);
   // bot.credits is already fresh from the background loop's refreshStatus() call
 
   // Skip self if recently topped off
   const selfCooldownExpiry = recentlyToppedOff.get(bot.username);
   if (selfCooldownExpiry && Date.now() < selfCooldownExpiry) {
     ctx.log("rescue", `💰 Self recently topped off, skipping (cooldown)`);
-    return false;
+    return toppedOffCount;
   }
 
   if (bot.credits >= minThreshold || bot.credits >= targetAmount) {
     ctx.log("rescue", `💰 Self credits OK (${bot.credits}cr >= ${minThreshold}cr min threshold), no action needed`);
-    return false;
+    return toppedOffCount;
   }
 
   // Self has credits but below threshold — normal top-off
@@ -2275,18 +2245,19 @@ async function topOffOneBot(ctx: RoutineContext, targetAmount: number, minThresh
     ctx.log("rescue", `💰 Self has ${bot.credits}cr, needs ${needed}cr to reach ${targetAmount}cr`);
 
     if (!shouldContinueCreditTopOff()) {
-      return false;
+      return toppedOffCount;
     }
 
     const withdrawResp = await bot.exec("storage", { action: 'withdraw', target: 'faction', item_id: 'credits', quantity: needed });
     if (withdrawResp.error) {
       ctx.log("rescue", `💰 Cannot withdraw ${needed}cr for self: ${withdrawResp.error.message}`);
-      return false;
+      return toppedOffCount;
     }
 
     ctx.log("rescue", `💰 Withdrew ${needed}cr from faction treasury for self (now at ${bot.credits + needed}cr)`);
     recentlyToppedOff.set(bot.username, Date.now() + TOP_OFF_COOLDOWN_MS);
-    return true;
+    toppedOffCount++;
+    return toppedOffCount;
   }
 
   // Self shows 0 credits — send a 1cr probe from faction storage. Self can
@@ -2298,13 +2269,13 @@ async function topOffOneBot(ctx: RoutineContext, targetAmount: number, minThresh
   ctx.log("rescue", `💰 Self shows 0 credits, sending 1cr probe from faction...`);
 
   if (!shouldContinueCreditTopOff()) {
-    return false;
+    return toppedOffCount;
   }
 
   const probeWithdrawResp = await bot.exec("storage", { action: 'withdraw', target: 'faction', item_id: 'credits', quantity: 1 });
   if (probeWithdrawResp.error) {
     ctx.log("rescue", `💰 Cannot withdraw 1cr probe for self: ${probeWithdrawResp.error.message}`);
-    return false;
+    return toppedOffCount;
   }
 
   // syncCargoFromResponse already updated bot.credits via the storage response
@@ -2315,22 +2286,23 @@ async function topOffOneBot(ctx: RoutineContext, targetAmount: number, minThresh
 
     if (!shouldContinueCreditTopOff()) {
       await bot.exec("storage", { action: 'deposit', target: 'faction', item_id: 'credits', quantity: 1 });
-      return false;
+      return toppedOffCount;
     }
 
     const withdrawResp = await bot.exec("storage", { action: 'withdraw', target: 'faction', item_id: 'credits', quantity: needed });
     if (withdrawResp.error) {
       ctx.log("rescue", `💰 Cannot withdraw ${needed}cr for self: ${withdrawResp.error.message}`);
-      return false;
+      return toppedOffCount;
     }
 
     ctx.log("rescue", `💰 Withdrew ${1 + needed}cr total from faction treasury for self (now at ${targetAmount}cr)`);
     recentlyToppedOff.set(bot.username, Date.now() + TOP_OFF_COOLDOWN_MS);
-    return true;
+    toppedOffCount++;
+    return toppedOffCount;
   } else {
     // Self still shows 0 after withdraw — unusual for self, will retry next cycle
     ctx.log("rescue", `💰 Self still shows 0cr after 1cr probe — will retry next cycle`);
-    return false;
+    return toppedOffCount;
   }
 }
 
@@ -2426,21 +2398,21 @@ function startCreditTopOffBackground(ctx: RoutineContext, targetAmount: number):
 
       ctx.log("rescue", `💰 At ${expectedSystem}, checking fleet credits...`);
 
-      // Check again before the expensive topOffOneBot operation
+      // Check again before the expensive topOffAllBots operation
       if (!creditTopOffRoutineActive) {
         return;
       }
 
       const minThreshold = settings.creditTopOffMinThreshold;
-      const toppedOff = await topOffOneBot(ctx, targetAmount, minThreshold);
+      const toppedOffCount = await topOffAllBots(ctx, targetAmount, minThreshold);
 
       // Check again after async operation
       if (!creditTopOffRoutineActive) {
         return;
       }
 
-      if (toppedOff) {
-        ctx.log("rescue", `💰 Successfully topped off a bot — will check again in ${intervalMs / 1000}s`);
+      if (toppedOffCount > 0) {
+        ctx.log("rescue", `💰 Successfully topped off ${toppedOffCount} bot(s) — will check again in ${intervalMs / 1000}s`);
       } else {
         ctx.log("rescue", `💰 No bots need topping off this cycle`);
       }

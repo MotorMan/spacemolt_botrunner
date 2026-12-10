@@ -3263,15 +3263,6 @@ async function main(): Promise<void> {
     }
   }, 40 * 1000));
 
-  // Periodic map data push (every 15s so dashboard stays current)
-  let lastMapGeneration = mapStore.getMapGeneration();
-  intervals.push(setInterval(() => {
-    const generation = mapStore.getMapGeneration();
-    if (generation === lastMapGeneration) return;
-    lastMapGeneration = generation;
-    server.updateMapData();
-  }, 60000));
-
   // Periodic stats flush (every 60s)
   intervals.push(setInterval(() => {
     const statuses = [...bots.values()].map(b => b.status());

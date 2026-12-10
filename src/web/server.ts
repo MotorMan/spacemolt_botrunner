@@ -4031,6 +4031,11 @@ if (!this.settings.fuel_service) {
               try { ws.send(pong); } catch {}
               return;
             }
+            if (raw && raw.type === "tabState") {
+              if (raw.map || raw.settings) this.mapSubscribers.add(ws);
+              else this.mapSubscribers.delete(ws);
+              return;
+            }
             seq = raw._seq;
             isExec = raw.type === "exec";
             const data = raw as WebAction;
@@ -4064,6 +4069,7 @@ if (!this.settings.fuel_service) {
 
         close: (ws: ServerWebSocket<WSData>) => {
           this.clients.delete(ws);
+          this.mapSubscribers.delete(ws);
         },
       },
     });
@@ -4177,17 +4183,26 @@ if (!this.settings.fuel_service) {
   }
 
   private mapUpdateTimer: ReturnType<typeof setTimeout> | null = null;
+  private mapSubscribers = new Set<ServerWebSocket<WSData>>();
 
   updateMapData(): void {
     this.mapDataCache = null;
+    if (this.mapSubscribers.size === 0) return;
     if (this.mapUpdateTimer) return;
     this.mapUpdateTimer = setTimeout(() => {
       this.mapUpdateTimer = null;
-      this.broadcast({
+      if (this.mapSubscribers.size === 0) return;
+      const msg = JSON.stringify({
         type: "mapUpdate",
         mapData: mapStore.getAllSystems(),
         knownOres: mapStore.getAllKnownOres(),
       });
+      this.trackWsBytesRaw(msg, "mapUpdate");
+      const dead: ServerWebSocket<WSData>[] = [];
+      for (const ws of this.mapSubscribers) {
+        try { ws.send(msg); } catch { dead.push(ws); }
+      }
+      for (const ws of dead) { this.mapSubscribers.delete(ws); this.clients.delete(ws); }
     }, 5000);
     (this.mapUpdateTimer as unknown as { unref?: () => void }).unref?.();
   }

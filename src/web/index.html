@@ -1734,6 +1734,7 @@
         if (tab) tab.classList.add("active");
         const page = document.getElementById(`page-${name}`);
         if (page) page.classList.add("active");
+        try { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "tabState", map: name === "map", settings: name === "settings" })); } catch {}
         // The bot table skips rendering while it is off-screen — catch it up.
         if (name === "dashboard") flushBotsRender();
         if (name === "settings") renderSettingsPanel();
@@ -2504,6 +2505,7 @@
           wsHeartbeatTimer = setInterval(() => {
             try { if (_ws && _ws.readyState === WebSocket.OPEN) _ws.send(JSON.stringify({ type: "ping" })); } catch {}
           }, 15000);
+          try { if (_ws && _ws.readyState === WebSocket.OPEN) _ws.send(JSON.stringify({ type: "tabState", map: !!document.getElementById("page-map")?.classList.contains("active"), settings: !!document.getElementById("page-settings")?.classList.contains("active") })); } catch {}
           // Data watchdog: a socket that stops delivering data is dead even if
           // the browser still reports it OPEN. Force a reconnect.
           clearInterval(wsWatchdogTimer);

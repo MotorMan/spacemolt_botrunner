@@ -4784,6 +4784,29 @@ export async function* fixedRouteRoutine(ctx: RoutineContext): AsyncGenerator<st
       return;
     }
 
+    // ── Escape blacklisted / stranded systems ──
+    // If we're sitting in a blacklisted or pirate system (e.g. stranded with
+    // 0 fuel), burn cargo fuel cells and head home instead of looping.
+    const blacklistSetFR = new Set(getEffectiveSystemBlacklist(bot).map((b) => b.toLowerCase()));
+    if (bot.system && (blacklistSetFR.has(bot.system.toLowerCase()) || isPirateSystem(bot.system))) {
+      ctx.log("warn", `Fixed route: currently in blacklisted system ${bot.system} — attempting to return home`);
+      await ensureFueled(ctx, 10);
+      await bot.refreshShip();
+      const homeFR = getGlobalHomeBase();
+      const homeSystemFR = homeFR.system || "sol";
+      if (bot.system !== homeSystemFR) {
+        await ensureUndocked(ctx);
+        const arrived = await navigateToSystem(ctx, homeSystemFR, { fuelThresholdPct: 10, hullThresholdPct: 30, skipBlacklist: true, homeSystem: homeSystemFR, homeStation: homeFR.station });
+        if (arrived) {
+          ctx.log("system", `Escaped blacklisted system — arrived at ${homeSystemFR}`);
+          await ctx.sleep(5000);
+          continue;
+        }
+      }
+      await ctx.sleep(30000);
+      continue;
+    }
+
     // ── Check fuel cell depletion — return to home base if enabled and out of fuel cells ──
     // Runs before any refuel gate so a stranded bot returns home instead of looping.
     if (modeCheck.returnToHomeOnFuelCellDepletion) {
@@ -4869,9 +4892,11 @@ export async function* fixedRouteRoutine(ctx: RoutineContext): AsyncGenerator<st
         await bot.refreshShip();
         const fuelPct = bot.maxFuel > 0 ? Math.round((bot.fuel / bot.maxFuel) * 100) : 100;
         ctx.log("system", `Startup prep complete — Fuel: ${fuelPct}% | Cargo: ${bot.cargo}/${bot.cargoMax} | Hull: ${hullPct}%`);
-      } else {
-        ctx.log("warn", "Fixed route: no station in current system for startup prep — proceeding with current fuel/cargo");
-      }
+       } else {
+         ctx.log("warn", "Fixed route: no station in current system for startup prep — proceeding with current fuel/cargo");
+         // Still try to burn cargo fuel cells if fuel is low (works undocked).
+         await ensureFueled(ctx, FUEL_THRESHOLD_PCT);
+       }
       await ensureUndocked(ctx);
     }
 
@@ -4897,7 +4922,12 @@ export async function* fixedRouteRoutine(ctx: RoutineContext): AsyncGenerator<st
         
         // Check how many route targets are unreachable from current position
         const currentSystem = bot.system;
-        if (currentSystem) {
+        const mainNetworkSystems = getMainNetworkSystems();
+        const currentInMainNetwork = !!currentSystem && mainNetworkSystems.has(currentSystem.toLowerCase());
+        // Only treat as a frontier pocket when we're NOT in the main network.
+        // In the main network, unreachable targets are caused by blacklist/current
+        // system issues, not by being in a wormhole pocket.
+        if (currentSystem && !currentInMainNetwork) {
           for (const target of fixed.route.slice(fixed.currentIndex, fixed.currentIndex + 20)) {
             const route = mapStore.findRoute(currentSystem, target.systemId, getEffectiveSystemBlacklist(bot));
             if (!route || route.length <= 1) {
@@ -4907,7 +4937,7 @@ export async function* fixedRouteRoutine(ctx: RoutineContext): AsyncGenerator<st
         }
         
         // If we have many new systems AND many unreachable targets, we're likely in a frontier
-        if (newSystemCount > 10 && unreachableCount > 5) {
+        if (!currentInMainNetwork && newSystemCount > 10 && unreachableCount > 5) {
           ctx.log("exploration", `🌌 FRONTIER DETECTED: ${newSystemCount} new systems discovered, ${unreachableCount}/20 next targets unreachable from ${bot.system}`);
           ctx.log("exploration", `Switching to frontier_exploration mode for thorough pocket exploration...`);
           setExplorerMode(bot.username, "frontier_exploration");
@@ -6364,9 +6394,10 @@ async function* frontierExplorationRoutine(ctx: RoutineContext): AsyncGenerator<
         await bot.refreshShip();
         const fuelPct = bot.maxFuel > 0 ? Math.round((bot.fuel / bot.maxFuel) * 100) : 100;
         ctx.log("system", `Frontier startup prep complete — Fuel: ${fuelPct}% | Cargo: ${bot.cargo}/${bot.cargoMax} | Hull: ${hullPct}%`);
-      } else {
-        ctx.log("warn", "Frontier: no station in current system for startup prep — proceeding with current fuel/cargo");
-      }
+       } else {
+         ctx.log("warn", "Frontier: no station in current system for startup prep — proceeding with current fuel/cargo");
+         await ensureFueled(ctx, settings.frontierFuelThreshold || 30);
+       }
       await ensureUndocked(ctx);
     }
 
@@ -7410,9 +7441,10 @@ export async function* frontierSurveyRoutine(ctx: RoutineContext): AsyncGenerato
         await bot.refreshShip();
         const fuelPct = bot.maxFuel > 0 ? Math.round((bot.fuel / bot.maxFuel) * 100) : 100;
         ctx.log("system", `Frontier Survey startup prep complete — Fuel: ${fuelPct}% | Cargo: ${bot.cargo}/${bot.cargoMax} | Hull: ${hullPct}%`);
-      } else {
-        ctx.log("warn", "Frontier Survey: no station in current system for startup prep — proceeding with current fuel/cargo");
-      }
+       } else {
+         ctx.log("warn", "Frontier Survey: no station in current system for startup prep — proceeding with current fuel/cargo");
+         await ensureFueled(ctx, 30);
+       }
       await ensureUndocked(ctx);
     }
 

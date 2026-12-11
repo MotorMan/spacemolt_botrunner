@@ -8320,27 +8320,68 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
          await fleetModeRefuel(ctx, settings);
        }
 
-       // Respond to assistance requests from allied bots (e.g. glass miner)
-       // broadcast on the local bot chat channel.
-       const assistTarget = await checkFactionAlerts(ctx, settings.responseRange);
-       if (assistTarget) {
-         ctx.log("combat", `Assistance request in ${assistTarget} — diverting to assist`);
-          respondedAlerts.set(assistTarget, Date.now());
-          const arrived = await navigateToSystemOrPathfinder(ctx, assistTarget, settings);
-          if (arrived) {
-           await checkAndHandleExistingBattle(ctx, settings);
-         } else {
-           const battleAfterNav = await getBattleStatus(ctx);
-           if (battleAfterNav) {
-             await handleUnexpectedBattle(ctx, settings.maxAttackTier, settings.minPiratesToFlee, settings.fleeThreshold, settings.fleeFromTier, settings.repairThreshold, settings.onlyNPCs, settings.boardingEnabled, settings.boardingShieldThreshold, settings.boardingMarines, settings.shieldRechargePct, settings.cloakOnStart);
-           }
-         }
-         await goToSafePoi();
-         standbyLogged = false;
-         continue;
-       }
+        // Respond to assistance requests from allied bots (e.g. glass miner)
+        // broadcast on the local bot chat channel.
+        const assistTarget = await checkFactionAlerts(ctx, settings.responseRange);
+        if (assistTarget) {
+          ctx.log("combat", `Assistance request in ${assistTarget} — diverting to assist`);
+           respondedAlerts.set(assistTarget, Date.now());
+           const arrived = await navigateToSystemOrPathfinder(ctx, assistTarget, settings);
+           if (arrived) {
+            await checkAndHandleExistingBattle(ctx, settings);
+          } else {
+            const battleAfterNav = await getBattleStatus(ctx);
+            if (battleAfterNav) {
+              await handleUnexpectedBattle(ctx, settings.maxAttackTier, settings.minPiratesToFlee, settings.fleeThreshold, settings.fleeFromTier, settings.repairThreshold, settings.onlyNPCs, settings.boardingEnabled, settings.boardingShieldThreshold, settings.boardingMarines, settings.shieldRechargePct, settings.cloakOnStart);
+            }
+          }
+          await goToSafePoi();
+          standbyLogged = false;
+          continue;
+        }
 
-       yield "waiting";
+        // Same-system assistance: an allied bot (e.g. glass miner) in the same
+        // system is under attack at a different POI. Travel there to join the
+        // fight, then return to the safe POI.
+        {
+          const msgs = botChatChannel.getHistory(undefined, 100);
+          const nowMs = Date.now();
+          let assistPoi: string | null = null;
+          for (const msg of [...msgs].reverse()) {
+            const content = (msg.content as string) || "";
+            if (!content.includes("[HELP REQUEST]")) continue;
+            const ts = (msg.timestamp as number) || 0;
+            if (ts > 0 && nowMs - ts > ALERT_STALENESS_SECS * 1000) continue;
+            const m = content.match(/\|\s*(sys_[a-z0-9_]+)\/(\S+)/i);
+            if (!m) continue;
+            const sys = m[1];
+            const poi = m[2];
+            if (sys.toLowerCase() !== (bot.system || "").toLowerCase()) continue;
+            if (!poi || poi.toLowerCase() === (bot.poi || "").toLowerCase()) continue;
+            const key = `${sys}/${poi}`;
+            const lastMs = respondedAlerts.get(key) ?? 0;
+            if (nowMs - lastMs < ALERT_RESPONSE_COOLDOWN_MS) continue;
+            assistPoi = poi;
+            respondedAlerts.set(key, nowMs);
+            break;
+          }
+          if (assistPoi) {
+            ctx.log("combat", `Assistance request at ${assistPoi} — moving to assist`);
+            const travelResp = await bot.exec("travel", { target_poi: assistPoi });
+            if (travelResp.error && !travelResp.error.message.includes("already")) {
+              ctx.log("error", `POI Ambush: travel to assist POI ${assistPoi} failed: ${travelResp.error.message}`);
+            } else {
+              bot.poi = assistPoi;
+              bot.clearObservationState();
+            }
+            await checkAndHandleExistingBattle(ctx, settings);
+            await goToSafePoi();
+            standbyLogged = false;
+            continue;
+          }
+        }
+
+        yield "waiting";
        await ctx.sleep(idleMs);
        continue;
     }

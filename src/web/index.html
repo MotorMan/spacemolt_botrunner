@@ -33744,13 +33744,6 @@ const activeRouteProfiles = Array.isArray(g.activeRouteProfiles)
           return opts.join("");
         }
 
-        // Build route profile options for activeRouteProfile dropdown
-        const routeProfileOpts = ['<option value="">-- none --</option>'];
-        for (const rp of routeProfiles) {
-          const sel = rp.name === activeRouteProfile ? " selected" : "";
-          routeProfileOpts.push(`<option value="${esc(rp.name)}"${sel}>${esc(rp.name)}</option>`);
-        }
-
         panel.innerHTML = `
     <h3>Glass Miner Settings</h3>
     <div class="settings-desc">Glass Miner — combat-capable mining routine for hazardous areas. Combines mining with hunter-style battle abilities. Designed for seam_glass and other rare ores in hostile POIs with repeater NPCs.</div>

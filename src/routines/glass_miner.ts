@@ -590,6 +590,7 @@ fleeFromSpireMonolith: boolean;
   // Routing profiles
   routeProfiles: GlassMinerRouteProfile[];
   activeRouteProfile: string;
+  activeRouteProfiles: string[];
 }
 
 async function getGlassMinerSettings(username?: string): Promise<GlassMinerSettings> {
@@ -732,6 +733,12 @@ async function getGlassMinerSettings(username?: string): Promise<GlassMinerSetti
     // Routing profiles
     routeProfiles: parseRouteProfiles(m.routeProfiles),
     activeRouteProfile: (botOverrides.activeRouteProfile as string) || (m.activeRouteProfile as string) || "",
+    activeRouteProfiles: (() => {
+      const raw = (botOverrides.activeRouteProfiles as unknown) ?? (m.activeRouteProfiles as unknown);
+      if (Array.isArray(raw)) return raw.filter((x): x is string => typeof x === "string");
+      const single = (botOverrides.activeRouteProfile as string) || (m.activeRouteProfile as string) || "";
+      return single ? [single] : [];
+    })(),
   };
 }
 
@@ -1294,24 +1301,24 @@ function getCurrentSeamGlassTarget(settings: GlassMinerSettings, bot: Bot): { sy
 }
 
 /** Build a mining target from the active route profile (if it defines one). */
-function getRouteProfileTarget(settings: GlassMinerSettings, bot: Bot): { systemId: string; poiId: string; resourceId: string; poiName: string } | null {
-  const activeRoute = getActiveRouteProfile(settings);
-  if (!activeRoute) return null;
-  if (!activeRoute.miningPoiId || !activeRoute.miningResourceId) return null;
+function getRouteProfileTarget(settings: GlassMinerSettings, bot: Bot, activeRoute?: GlassMinerRouteProfile | null): { systemId: string; poiId: string; resourceId: string; poiName: string } | null {
+  const route = activeRoute || getActiveRouteProfile(settings);
+  if (!route) return null;
+  if (!route.miningPoiId || !route.miningResourceId) return null;
 
-  const targetSystemId = activeRoute.pathfinderTargetSystem
-    ? resolveSystemId(activeRoute.pathfinderTargetSystem)
-    : activeRoute.destinationSystem
-    ? resolveSystemId(activeRoute.destinationSystem)
+  const targetSystemId = route.pathfinderTargetSystem
+    ? resolveSystemId(route.pathfinderTargetSystem)
+    : route.destinationSystem
+    ? resolveSystemId(route.destinationSystem)
     : bot.system;
 
   if (!targetSystemId) return null;
 
   return {
     systemId: targetSystemId,
-    poiId: activeRoute.miningPoiId,
-    resourceId: activeRoute.miningResourceId,
-    poiName: activeRoute.miningPoiName || activeRoute.miningPoiId,
+    poiId: route.miningPoiId,
+    resourceId: route.miningResourceId,
+    poiName: route.miningPoiName || route.miningPoiId,
   };
 }
 
@@ -1823,10 +1830,23 @@ interface JumpResult {
   ticksTraveled: number;
 }
 
+/** Get the active route profiles for this bot (multi-select) */
+function getActiveRouteProfiles(settings: GlassMinerSettings): GlassMinerRouteProfile[] {
+  const names = (settings.activeRouteProfiles && settings.activeRouteProfiles.length > 0)
+    ? settings.activeRouteProfiles
+    : (settings.activeRouteProfile ? [settings.activeRouteProfile] : []);
+  const result: GlassMinerRouteProfile[] = [];
+  for (const name of names) {
+    const prof = settings.routeProfiles.find(p => p.name === name);
+    if (prof && !result.includes(prof)) result.push(prof);
+  }
+  return result;
+}
+
 /** Get the active route profile for this bot */
 function getActiveRouteProfile(settings: GlassMinerSettings): GlassMinerRouteProfile | null {
-  if (!settings.activeRouteProfile) return null;
-  return settings.routeProfiles.find(p => p.name === settings.activeRouteProfile) || null;
+  const profiles = getActiveRouteProfiles(settings);
+  return profiles.length > 0 ? profiles[0] : null;
 }
 
 /** Resolve system ID from name or ID */
@@ -1956,6 +1976,7 @@ export const glassMinerRoutine: Routine = async function* (ctx: RoutineContext) 
   // array). After the mining session we return to base and let the POI
   // replenish instead of hammering the same exhausted deposit forever.
   let forceReturnHome = false;
+let routeCursor = 0;
 
   // Cloak whenever a cloaking module is fitted. Cloak persists through travel,
   // docking, undocking and mining, and costs no fuel while docked — so the ship
@@ -1999,6 +2020,17 @@ export const glassMinerRoutine: Routine = async function* (ctx: RoutineContext) 
     await bot.refreshShip();
     await bot.refreshCargo();
 
+    // Select the active route profile for this cycle (supports multi-select
+    // rotation). Computed once per loop iteration so outbound and return paths
+    // use the same route.
+    const activeRouteList = getActiveRouteProfiles(settings);
+    const activeRoute = activeRouteList.length > 0
+      ? activeRouteList[routeCursor % activeRouteList.length]
+      : null;
+    if (activeRouteList.length > 1) {
+      routeCursor = (routeCursor + 1) % activeRouteList.length;
+    }
+
     const alive = await detectAndRecoverFromDeath(ctx);
     if (!alive) { await ctx.sleep(30000); continue; }
 
@@ -2036,9 +2068,7 @@ export const glassMinerRoutine: Routine = async function* (ctx: RoutineContext) 
     if (cargoPct >= settings.cargoThreshold || (settings.stayOutUntilFull && cargoPct >= 95)) {
       ctx.log("system", `Cargo at ${cargoPct.toFixed(1)}% — returning to deposit`);
       yield "return_home";
-      
-      const activeRoute = getActiveRouteProfile(settings);
-      
+
       // Use return route if configured in active profile
       if (activeRoute && activeRoute.returnRouteSystems && activeRoute.returnRouteSystems.length > 0) {
         ctx.log("system", `Using return route from profile: ${activeRoute.name}`);
@@ -2189,7 +2219,6 @@ export const glassMinerRoutine: Routine = async function* (ctx: RoutineContext) 
     const canMineHiddenIce = miningType === "ice" && deepCoreCap.hasExtractor;
 
     // Find mining target - use routing profile if active
-    const activeRoute = getActiveRouteProfile(settings);
 
     // Non-mine-only modes navigate along the route profile's outbound route and
     // optional pathfinder jump before mining. Mine-only mode skips all travel.
@@ -2274,7 +2303,7 @@ export const glassMinerRoutine: Routine = async function* (ctx: RoutineContext) 
       
       // Set target from route profile
       if (!target) {
-        target = getRouteProfileTarget(settings, bot);
+        target = getRouteProfileTarget(settings, bot, activeRoute);
         if (target) {
           ctx.log("system", `Target from route profile: ${target.resourceId} at ${target.poiName} (${target.systemId})`);
         }
@@ -2389,7 +2418,7 @@ export const glassMinerRoutine: Routine = async function* (ctx: RoutineContext) 
       }
 
       // Check cargo
-      await bot.refreshCargo();
+await bot.refreshCargo();
       const cargoPct = bot.cargoMax > 0 ? (bot.cargo / bot.cargoMax) * 100 : 0;
       if (cargoPct >= settings.cargoThreshold || (settings.stayOutUntilFull && cargoPct >= 95)) {
         ctx.log("mining", `Cargo full (${cargoPct.toFixed(1)}%) — ending mining session`);

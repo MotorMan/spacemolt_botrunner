@@ -2791,6 +2791,20 @@
               }
               break;
               case "settings_updated":
+               // Never clobber in-memory settings (and unsaved edits) while the
+               // user is on the settings page or has unsaved edits. Updates are
+               // applied only when the user asks (e.g. via Refresh) or after
+               // leaving the settings page.
+               if (
+                 document
+                   .getElementById("page-settings")
+                   ?.classList.contains("active") ||
+                 settingsPanelDirty()
+               ) {
+                 window._pendingSettingsUpdate = msg.settings;
+                 break;
+               }
+               window._pendingSettingsUpdate = null;
                const prevSystemBlacklist = settings.system_blacklist;
                const prevStationBlacklist = settings.station_blacklist;
                const prevHardBan = settings.hard_ban_systems;
@@ -5794,11 +5808,26 @@
         if (isGlassMiner) {
           const botSettings = settings[bot.username] || {};
           const mineOnly = botSettings.mineOnly === true;
+          const glassSettings = settings.glass_miner || {};
+          const routeProfiles = Array.isArray(glassSettings.routeProfiles) ? glassSettings.routeProfiles : [];
+          const botRouteSelection = Array.isArray(botSettings.activeRouteProfiles)
+            ? botSettings.activeRouteProfiles
+            : (botSettings.activeRouteProfile
+                ? [botSettings.activeRouteProfile]
+                : (Array.isArray(glassSettings.activeRouteProfiles)
+                    ? glassSettings.activeRouteProfiles
+                    : (glassSettings.activeRouteProfile ? [glassSettings.activeRouteProfile] : [])));
           actions += `
       <label class="profile-ore-label" style="cursor:pointer;display:inline-flex;align-items:center;gap:4px;margin-left:8px" title="When enabled, never travel. If already inside a seam_glass POI, mine it and keep shields/hull topped up while the hazard zone drains them.">
         <input type="checkbox" id="profile-glassminer-mineOnly" onchange="saveProfileGlassMinerMineOnly()"${mineOnly ? " checked" : ""}>
         Mine Only (seam_glass)
-      </label>`;
+      </label>
+      <details style="display:inline-block;margin-left:8px;vertical-align:middle">
+        <summary class="profile-ore-label" style="cursor:pointer;list-style:none">Routes (${botRouteSelection.length}/${routeProfiles.length})</summary>
+        <div style="position:absolute;background:#222;border:1px solid #444;padding:6px;z-index:20;max-height:220px;overflow:auto;min-width:160px">
+          ${routeProfiles.length === 0 ? '<span style="color:#888">(no routes defined)</span>' : routeProfiles.map((rp) => `<label style="display:block;margin:2px 0"><input type="checkbox" class="profile-glassminer-route" value="${esc(rp.name)}"${botRouteSelection.includes(rp.name) ? " checked" : ""} onchange="saveProfileGlassMinerRoutes()"> ${esc(rp.name)}</label>`).join("")}
+        </div>
+      </details>`;
         }
 
         // Per-bot station priority + home system (visible for trader and faction_trader)
@@ -6581,6 +6610,25 @@
         if (!cb) return;
         const existing = settings[bot.username] || {};
         const updated = Object.assign({}, existing, { mineOnly: cb.checked });
+        send({
+          type: "saveSettings",
+          routine: bot.username,
+          settings: updated,
+        });
+        settings[bot.username] = updated;
+      }
+
+      function saveProfileGlassMinerRoutes() {
+        const bot = getProfileBot();
+        if (!bot) return;
+        const selected = Array.from(document.querySelectorAll(".profile-glassminer-route"))
+          .filter((cb) => cb.checked)
+          .map((cb) => cb.value);
+        const existing = settings[bot.username] || {};
+        const updated = Object.assign({}, existing, {
+          activeRouteProfiles: selected,
+          activeRouteProfile: selected[0] || "",
+        });
         send({
           type: "saveSettings",
           routine: bot.username,
@@ -14451,6 +14499,9 @@
       }
 
       function scheduleSettingsPanelRefresh() {
+        // Auto-refresh of the settings panel is disabled: updates happen only
+        // when the user explicitly asks (Refresh/Save or tab switch).
+        return;
         if (_settingsRefreshTimer) return;
         _settingsRefreshTimer = setTimeout(() => {
           _settingsRefreshTimer = null;
@@ -14556,6 +14607,12 @@
       }
 
       function renderSettingsPanel() {
+        if (window._pendingSettingsUpdate && !settingsPanelDirty()) {
+          settings = window._pendingSettingsUpdate;
+          window._pendingSettingsUpdate = null;
+          window.currentSettings = settings;
+          applyWindowTitle();
+        }
         const panel = document.getElementById("settingsContent");
         if (!panel) return;
         const dispatch = {
@@ -33529,9 +33586,11 @@ async function fetchPersonalFacilityTypes(username) {
         const cloakOnStart = g.cloakOnStart ?? false;
         const mineOnly = g.mineOnly ?? false;
 
-        // Routing profiles
-        const routeProfiles = g.routeProfiles || [];
-        const activeRouteProfile = g.activeRouteProfile || "";
+// Routing profiles
+const routeProfiles = g.routeProfiles || [];
+const activeRouteProfiles = Array.isArray(g.activeRouteProfiles)
+  ? g.activeRouteProfiles
+  : (g.activeRouteProfile ? [g.activeRouteProfile] : []);
 
         // Complete mineable-resource list from the catalogue
         const catalogMiningOres = Object.values(catalog.items || {})
@@ -34077,10 +34136,13 @@ async function fetchPersonalFacilityTypes(username) {
 
       <div class="setting-row">
         <div>
-          <div class="setting-label">Active Route Profile</div>
-          <div class="setting-hint">Select which routing profile to use for this bot.</div>
+          <div class="setting-label">Active Route Profiles</div>
+          <div class="setting-hint">Select one or more routing profiles to cycle through for this bot/global default.</div>
         </div>
-        <select id="set-glass_miner-activeRouteProfile">${routeProfileOpts.join("")}</select>
+        <div id="set-glass_miner-activeRouteProfiles" style="display:flex;flex-direction:column;gap:4px">
+          ${routeProfiles.map((rp) => `<label class="checkbox-label"><input type="checkbox" class="glassminer-active-route" value="${esc(rp.name)}"${activeRouteProfiles.includes(rp.name) ? " checked" : ""}> ${esc(rp.name)}</label>`).join("")}
+          ${routeProfiles.length === 0 ? '<span style="color:#888">(no route profiles defined)</span>' : ""}
+        </div>
       </div>
 
       <div class="setting-row">
@@ -34392,7 +34454,8 @@ async function fetchPersonalFacilityTypes(username) {
             
             // Routing profiles
             routeProfiles: (settings.glass_miner && settings.glass_miner.routeProfiles) || [],
-            activeRouteProfile: document.getElementById("set-glass_miner-activeRouteProfile").value,
+            activeRouteProfiles: Array.from(document.querySelectorAll(".glassminer-active-route")).filter(cb => cb.checked).map(cb => cb.value),
+            activeRouteProfile: (Array.from(document.querySelectorAll(".glassminer-active-route")).filter(cb => cb.checked).map(cb => cb.value)[0]) || "",
           };
 
           send({ type: "saveSettings", routine: "glass_miner", settings: s });
@@ -34723,11 +34786,15 @@ ${generateMissionStepsHtml()}
       function removeGlassMinerRouteProfile(index) {
         const g = settings.glass_miner || {};
         if (!g.routeProfiles) return;
-        g.routeProfiles.splice(index, 1);
-        // If we removed the active profile, clear it
-        if (g.activeRouteProfile === g.routeProfiles[index]?.name) {
-          g.activeRouteProfile = "";
-        }
+g.routeProfiles.splice(index, 1);
+// If we removed an active profile, clear it from activeRouteProfile/activeRouteProfiles
+const removedName = g.routeProfiles[index]?.name; // not available after splice? 
+if (g.activeRouteProfile && !g.routeProfiles.some(p => p.name === g.activeRouteProfile)) {
+  g.activeRouteProfile = "";
+}
+if (Array.isArray(g.activeRouteProfiles)) {
+  g.activeRouteProfiles = g.activeRouteProfiles.filter(n => g.routeProfiles.some(p => p.name === n));
+}
         settings.glass_miner = g;
         renderGlassMinerSettings(document.getElementById("settingsContent"));
       }
@@ -34745,8 +34812,14 @@ ${generateMissionStepsHtml()}
         } else {
           g.routeProfiles[index][field] = value;
         }
-        settings.glass_miner = g;
-        // Don't re-render for every keystroke - just update the settings object
+if (field === "name" && typeof value === "string") {
+  const oldName = g.routeProfiles[index].name;
+  if (Array.isArray(g.activeRouteProfiles)) {
+    g.activeRouteProfiles = g.activeRouteProfiles.map(n => n === oldName ? value : n);
+  }
+  if (g.activeRouteProfile === oldName) g.activeRouteProfile = value;
+}
+settings.glass_miner = g;
       }
 
       function addGlassMinerJettisonOre() {

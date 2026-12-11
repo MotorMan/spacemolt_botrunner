@@ -159,7 +159,7 @@ function nearestMainHubs(
   const out: HubCandidate[] = [];
   for (const sys of mapStore.getSystems()) {
     if (!sys.position || typeof sys.position.x !== "number" || typeof sys.position.y !== "number") continue;
-    if (mapStore.isFrontierSystem(sys.id)) continue;
+    if (mapStore.isFrontierSystem(sys.id) && !mapStore.isFrontierSystemJumpGateReachable?.(sys.id)) continue;
     if (bl.has(sys.id.toLowerCase())) continue;
     // Never stage a pathfinder jump through a pirate stronghold — that means
     // landing right in the middle of it.

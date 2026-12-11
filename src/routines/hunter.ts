@@ -4097,6 +4097,7 @@ async function navigateToSystemOrPathfinder(
   targetSystem: string,
   settings: ReturnType<typeof getHunterSettings>,
   maxJumpsOverride?: number,
+  maxJumpMinutesOverride?: number,
 ): Promise<boolean> {
   const { bot } = ctx;
   await bot.refreshLocation();
@@ -4125,9 +4126,9 @@ async function navigateToSystemOrPathfinder(
    const frontierCfg = buildFrontierTravelConfig(
      {
        pathfinderFrontierJumpThreshold: settings.pathfinderFrontierJumpThreshold,
-       pathfinderFrontierMaxJumps: maxJumpsOverride ?? settings.pathfinderFrontierMaxJumps,
-       pathfinderJumpTimeLimitMin: settings.pathfinderJumpTimeLimitMin,
-     },
+        pathfinderFrontierMaxJumps: maxJumpsOverride ?? settings.pathfinderFrontierMaxJumps,
+        pathfinderJumpTimeLimitMin: maxJumpMinutesOverride ?? settings.pathfinderJumpTimeLimitMin,
+      },
      bot.hasPathfinderDrive,
    );
 
@@ -8072,41 +8073,9 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
     }
     if (!inAmbushSystem()) {
       ctx.log("travel", `POI Ambush: returning to ambush system ${ambushSystem}...`);
-      // Normal jump-gate route first (handles the case where the ambush system is
-      // on the main network or reachable via a faction gate).
-      let arrived = await navigateToSystem(ctx, ambushSystem, safetyOpts);
-      await bot.refreshLocation();
-      if (!arrived || !inAmbushSystem()) {
-        // Fall back to a direct Pathfinder jump with mid-flight course correction.
-        // The frontier planner's "safe landing must equal target" check is too
-        // strict for isolated frontier systems (e.g. long_ember), so bypass it
-        // and steer onto the target the same way the loot in/out jumps do.
-        if (!bot.hasPathfinderDrive) await bot.refreshShipMods();
-        if (bot.hasPathfinderDrive) {
-          const originSys = mapStore.getSystem(bot.system || "");
-          const originPos = originSys?.position ? { x: originSys.position.x, y: originSys.position.y } : null;
-          const bearing = mapStore.calculatePathfinderBearing(bot.system || "", ambushSystem);
-          if (typeof bearing === "number") {
-            ctx.log("travel", `POI Ambush: pathfinder jump at ${bearing.toFixed(2)}° from ${bot.system} to ${ambushSystem}`);
-            const jump = await executePathfinderJumpToBearing(ctx, bearing, originPos, {
-              waitForCompletion: true,
-              targetSystemId: ambushSystem,
-            });
-            if (jump.success) {
-              await bot.refreshLocation();
-              await bot.refreshStatus(true);
-            } else {
-              ctx.log("error", "POI Ambush: pathfinder jump to ambush system failed");
-            }
-          } else {
-            ctx.log("error", `POI Ambush: cannot calculate pathfinder bearing from ${bot.system} to ${ambushSystem}`);
-          }
-        } else {
-          ctx.log("error", "POI Ambush: pathfinder jump requested but no Pathfinder Drive fitted");
-        }
-      }
+      const arrived = await navigateToSystemOrPathfinder(ctx, ambushSystem, startSettings);
       await bot.refreshStatus(true);
-      if (!inAmbushSystem()) {
+      if (!arrived || !inAmbushSystem()) {
         ctx.log("error", `POI Ambush: could not reach ${ambushSystem} — will retry`);
         return;
       }

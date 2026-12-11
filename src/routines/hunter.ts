@@ -4096,6 +4096,7 @@ async function navigateToSystemOrPathfinder(
   ctx: RoutineContext,
   targetSystem: string,
   settings: ReturnType<typeof getHunterSettings>,
+  maxJumpsOverride?: number,
 ): Promise<boolean> {
   const { bot } = ctx;
   await bot.refreshLocation();
@@ -4124,7 +4125,7 @@ async function navigateToSystemOrPathfinder(
    const frontierCfg = buildFrontierTravelConfig(
      {
        pathfinderFrontierJumpThreshold: settings.pathfinderFrontierJumpThreshold,
-       pathfinderFrontierMaxJumps: settings.pathfinderFrontierMaxJumps,
+       pathfinderFrontierMaxJumps: maxJumpsOverride ?? settings.pathfinderFrontierMaxJumps,
        pathfinderJumpTimeLimitMin: settings.pathfinderJumpTimeLimitMin,
      },
      bot.hasPathfinderDrive,
@@ -8071,7 +8072,7 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
     }
     if (!inAmbushSystem()) {
       ctx.log("travel", `POI Ambush: returning to ambush system ${ambushSystem}...`);
-      const arrived = await navigateToSystemOrPathfinder(ctx, ambushSystem, startSettings);
+       const arrived = await navigateToSystemOrPathfinder(ctx, ambushSystem, startSettings, 100000);
       await bot.refreshStatus(true);
       if (!arrived || !inAmbushSystem()) {
         ctx.log("error", `POI Ambush: could not reach ${ambushSystem} — will retry`);
@@ -8456,7 +8457,7 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
         ctx.log("error", `POI Ambush: cannot auto-calc pathfinder bearing from ${stationedSystem} to ${pfTarget}`);
       } else {
         if ((bot.system || "").toLowerCase() !== stationedSystem.toLowerCase()) {
-          await navigateToSystemOrPathfinder(ctx, stationedSystem, settings);
+          await navigateToSystemOrPathfinder(ctx, stationedSystem, settings, 100000);
           await bot.refreshLocation();
         }
         await bot.refreshShipMods();

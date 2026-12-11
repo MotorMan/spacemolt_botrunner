@@ -5728,6 +5728,8 @@
         <select id="profile-ambushPoi" onchange="saveProfileHunterAmbush()" style="width:auto;padding:2px 6px;font-size:11px">${buildAmbushPoiOpts(ambushPoi)}</select>
         <span class="profile-ore-label" style="margin-left:8px" title="Hazard POI to travel to and loot wrecks">Loot POI:</span>
         <select id="profile-ambushLootPoi" onchange="saveProfileHunterAmbush()" style="width:auto;padding:2px 6px;font-size:11px">${buildAmbushPoiOpts(ambushLootPoi)}</select>
+        <span class="profile-ore-label" style="margin-left:8px" title="Optional spot system to reach via Pathfinder Drive (in/out degrees auto-calculated from stationed system)">PF Spot Sys:</span>
+        <input type="text" id="profile-ambushPathfinderTargetSystem" value="${esc(botSettings.ambushPathfinderTargetSystem || "")}" style="width:120px" onchange="saveProfileHunterAmbush()">
         <span class="profile-ore-label" style="margin-left:8px" title="Cargo % that triggers a return-home to deposit + resupply">Cargo %:</span>
         <input type="number" id="profile-ambushCargoFullPct" value="${ambushCargoFullPct}" min="1" max="100" style="width:60px" onchange="saveProfileHunterAmbush()">
         <label class="profile-ore-label" style="cursor:pointer;display:inline-flex;align-items:center;gap:4px;margin-left:8px" title="Scan for pirates while waiting and attack first after a 3-tick delay (like Protect Here), while keeping the loot + deposit/resupply behaviour. Only affects this bot.">
@@ -6298,19 +6300,21 @@
         const sysSel = document.getElementById("profile-ambushSystem");
         if (!sysSel) return;
         const waitSel = document.getElementById("profile-ambushPoi");
-        const lootSel = document.getElementById("profile-ambushLootPoi");
-        const cargoInp = document.getElementById("profile-ambushCargoFullPct");
-        const protectScanChk = document.getElementById("profile-ambushProtectScan");
-        const existing = settings[bot.username] || {};
-        const updated = Object.assign({}, existing, {
-          ambushSystem: sysSel.value,
-          ambushPoi: waitSel ? waitSel.value : "",
-          ambushLootPoi: lootSel ? lootSel.value : "",
-          ambushCargoFullPct: cargoInp
-            ? parseInt(cargoInp.value, 10) || 90
-            : 90,
-          ambushProtectScan: protectScanChk ? protectScanChk.checked : false,
-        });
+         const lootSel = document.getElementById("profile-ambushLootPoi");
+         const cargoInp = document.getElementById("profile-ambushCargoFullPct");
+         const protectScanChk = document.getElementById("profile-ambushProtectScan");
+         const pfTargetInp = document.getElementById("profile-ambushPathfinderTargetSystem");
+         const existing = settings[bot.username] || {};
+         const updated = Object.assign({}, existing, {
+           ambushSystem: sysSel.value,
+           ambushPoi: waitSel ? waitSel.value : "",
+           ambushLootPoi: lootSel ? lootSel.value : "",
+           ambushCargoFullPct: cargoInp
+             ? parseInt(cargoInp.value, 10) || 90
+             : 90,
+           ambushProtectScan: protectScanChk ? protectScanChk.checked : false,
+           ambushPathfinderTargetSystem: pfTargetInp ? pfTargetInp.value.trim() : (existing.ambushPathfinderTargetSystem || ""),
+         });
         send({
           type: "saveSettings",
           routine: bot.username,

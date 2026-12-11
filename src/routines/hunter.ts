@@ -786,6 +786,7 @@ export function getHunterSettings(username?: string): {
   ambushLootPoi: string;
   ambushCargoFullPct: number;
   ambushProtectScan: boolean;
+  ambushPathfinderTargetSystem: string;
   repeaterHunterRoute: RepeaterHunterRoute;
   repeaterDesiredAmmo: number;
   repeaterDesiredShieldCharges: number;
@@ -898,6 +899,7 @@ export function getHunterSettings(username?: string): {
     ambushLootPoi: (botOverrides.ambushLootPoi as string) ?? (h.ambushLootPoi as string) ?? "",
     ambushCargoFullPct: (botOverrides.ambushCargoFullPct as number) ?? (h.ambushCargoFullPct as number) ?? 90,
     ambushProtectScan: (botOverrides.ambushProtectScan as boolean) ?? (h.ambushProtectScan as boolean) ?? false,
+    ambushPathfinderTargetSystem: (botOverrides.ambushPathfinderTargetSystem as string) ?? (h.ambushPathfinderTargetSystem as string) ?? "",
     repeaterHunterRoute: parseRepeaterHunterRoute(h.repeaterHunterRoute),
     // Repeater-specific consumable targets. 0 = unconfigured (the mode refuses
     // to run until the user sets all three explicitly).
@@ -8062,7 +8064,7 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
     }
     if (!inAmbushSystem()) {
       ctx.log("travel", `POI Ambush: returning to ambush system ${ambushSystem}...`);
-      const arrived = await navigateToSystem(ctx, ambushSystem, safetyOpts);
+      const arrived = await navigateToSystemOrPathfinder(ctx, ambushSystem, startSettings);
       await bot.refreshStatus(true);
       if (!arrived || !inAmbushSystem()) {
         ctx.log("error", `POI Ambush: could not reach ${ambushSystem} — will retry`);
@@ -8323,9 +8325,9 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
        const assistTarget = await checkFactionAlerts(ctx, settings.responseRange);
        if (assistTarget) {
          ctx.log("combat", `Assistance request in ${assistTarget} — diverting to assist`);
-         respondedAlerts.set(assistTarget, Date.now());
-         const arrived = await navigateToSystem(ctx, assistTarget, safetyOpts);
-         if (arrived) {
+          respondedAlerts.set(assistTarget, Date.now());
+          const arrived = await navigateToSystemOrPathfinder(ctx, assistTarget, settings);
+          if (arrived) {
            await checkAndHandleExistingBattle(ctx, settings);
          } else {
            const battleAfterNav = await getBattleStatus(ctx);
@@ -8379,25 +8381,87 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
     );
 
     // Loot trip: travel to the loot POI, sweep wrecks, then return to the safe POI.
-    if (lootPoi && !settings.disableWreckSalvaging) {
+    const pfTarget = (settings.ambushPathfinderTargetSystem || "").trim();
+    if (pfTarget && !settings.disableWreckSalvaging) {
+      // Pathfinder round-trip to the spot the seam glass miner is heading to.
+      // Auto-calc the degree for in (stationed system -> spot) and out (spot -> stationed).
+      const stationedSystem = ambushSystem;
+      // IN: stationed -> spot
+      const inDegree = mapStore.calculatePathfinderBearing(stationedSystem, pfTarget);
+      if (inDegree === null) {
+        ctx.log("error", `POI Ambush: cannot auto-calc pathfinder bearing from ${stationedSystem} to ${pfTarget}`);
+      } else {
+        if ((bot.system || "").toLowerCase() !== stationedSystem.toLowerCase()) {
+          await navigateToSystemOrPathfinder(ctx, stationedSystem, settings);
+          await bot.refreshLocation();
+        }
+        await bot.refreshShipMods();
+        if (!bot.hasPathfinderDrive) {
+          ctx.log("error", "POI Ambush: pathfinder jump requested but no Pathfinder Drive fitted");
+        } else {
+          const originSys = mapStore.getSystem(bot.system || "");
+          const originPos = originSys?.position ? { x: originSys.position.x, y: originSys.position.y } : null;
+          ctx.log("travel", `POI Ambush: pathfinder IN at ${inDegree.toFixed(2)}° from ${bot.system} to ${pfTarget}`);
+          yield "pathfinder_jump";
+          const jumpIn = await executePathfinderJumpToBearing(ctx, inDegree, originPos, { waitForCompletion: true, targetSystemId: pfTarget });
+          if (jumpIn.success) {
+            ctx.log("travel", `POI Ambush: arrived at ${jumpIn.landedSystem} (spot)`);
+            await bot.refreshLocation();
+            // Loot at the spot POI if configured.
+            const spotPoi = lootPoi || bot.poi;
+            if (spotPoi && bot.poi !== spotPoi) {
+              const tr = await bot.exec("travel", { target_poi: spotPoi });
+              if (!tr.error || tr.error.message.includes("already")) bot.poi = spotPoi;
+              await ctx.sleep(1000);
+            }
+            if (!settings.disableWreckSalvaging) {
+              yield "loot";
+              const looted = await sweepWrecksAtPoi(ctx);
+              ctx.log("loot", `POI Ambush: looted ${looted} item(s) at spot`);
+            }
+            // OUT: spot -> stationed
+            const outDegree = mapStore.calculatePathfinderBearing(bot.system || pfTarget, stationedSystem);
+            if (outDegree !== null) {
+              const originSys2 = mapStore.getSystem(bot.system || "");
+              const originPos2 = originSys2?.position ? { x: originSys2.position.x, y: originSys2.position.y } : null;
+              ctx.log("travel", `POI Ambush: pathfinder OUT at ${outDegree.toFixed(2)}° from ${bot.system} to ${stationedSystem}`);
+              yield "pathfinder_jump";
+              const jumpOut = await executePathfinderJumpToBearing(ctx, outDegree, originPos2, { waitForCompletion: true, targetSystemId: stationedSystem });
+              if (!jumpOut.success) ctx.log("error", "POI Ambush: pathfinder OUT failed");
+            } else {
+              ctx.log("error", `POI Ambush: cannot auto-calc pathfinder bearing from ${bot.system} to ${stationedSystem}`);
+            }
+          } else {
+            ctx.log("error", "POI Ambush: pathfinder IN failed");
+          }
+        }
+      }
+      await goToSafePoi();
+    } else if (lootPoi && !settings.disableWreckSalvaging) {
       if (!inAmbushSystem()) {
         await navigateToSystem(ctx, ambushSystem, safetyOpts);
         await bot.refreshLocation();
       }
-      if (inAmbushSystem() && bot.poi !== lootPoi) {
-        ctx.log("travel", `POI Ambush: traveling to loot POI ${lootPoi}...`);
-        const travelResp = await bot.exec("travel", { target_poi: lootPoi });
-        if (travelResp.error && !travelResp.error.message.includes("already")) {
-          ctx.log("error", `POI Ambush: travel to loot POI ${lootPoi} failed: ${travelResp.error.message}`);
-        } else {
-          bot.poi = lootPoi;
-          bot.clearObservationState();
-          await ctx.sleep(1000);
+      if (inAmbushSystem()) {
+        if (bot.poi !== lootPoi) {
+          ctx.log("travel", `POI Ambush: traveling to loot POI ${lootPoi}...`);
+          const travelResp = await bot.exec("travel", { target_poi: lootPoi });
+          if (travelResp.error && !travelResp.error.message.includes("already")) {
+            ctx.log("error", `POI Ambush: travel to loot POI ${lootPoi} failed: ${travelResp.error.message}`);
+          } else {
+            bot.poi = lootPoi;
+            bot.clearObservationState();
+            await ctx.sleep(1000);
+          }
+        }
+        if (bot.poi === lootPoi) {
           yield "loot";
           const looted = await sweepWrecksAtPoi(ctx);
           ctx.log("loot", `POI Ambush: looted ${looted} item(s) at ${lootPoi}`);
         }
       }
+      await goToSafePoi();
+    } else {
       await goToSafePoi();
     }
 

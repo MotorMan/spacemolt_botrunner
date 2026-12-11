@@ -843,7 +843,7 @@ export function getHunterSettings(username?: string): {
     ammoReloadAbsoluteThreshold: (h.ammoReloadAbsoluteThreshold as number) ?? 1,
     ammoReloadPercentThreshold: (h.ammoReloadPercentThreshold as number) || 25,
     maxReloadAttempts: (h.maxReloadAttempts as number) || 3,
-    responseRange: (h.responseRange as number) ?? 3,
+    responseRange: (h.responseRange as number) ?? 4,
     maxAttackTier: ((h.maxAttackTier as PirateTier) || "large") as PirateTier,
     fleeFromTier: ((h.fleeFromTier as PirateTier) || "boss") as PirateTier,
     minPiratesToFlee: (h.minPiratesToFlee as number) || 3,
@@ -2468,28 +2468,24 @@ async function checkFactionAlerts(
 ): Promise<string | null> {
   const { bot } = ctx;
 
-  const chatResp = await bot.exec("get_chat_history", { channel: "faction" });
-  if (chatResp.error || !chatResp.result) return null;
+  // Read from the local bot chat channel (instant, in-process / client-synced)
+  // instead of faction chat. Other bots (e.g. glass miner) broadcast help
+  // requests there when they are attacked.
+  const msgs = botChatChannel.getHistory(undefined, 100);
 
-  const r = chatResp.result as Record<string, unknown>;
-  const msgs = (
-    Array.isArray(chatResp.result) ? chatResp.result :
-    Array.isArray(r.messages) ? r.messages :
-    Array.isArray(r.history) ? r.history :
-    []
-  ) as Array<Record<string, unknown>>;
-
-  const nowSecs = Date.now() / 1000;
   const nowMs = Date.now();
 
   // Walk from newest â†’ oldest (slice().reverse() in case order is oldest-first)
   for (const msg of [...msgs].reverse()) {
-    const content = (msg.content as string) || (msg.message as string) || (msg.text as string) || "";
-    if (!content.includes("[COMBAT WARNING]") && !content.includes("[HULL DAMAGE]")) continue;
+    const content = (msg.content as string) || "";
+    if (!content.includes("[COMBAT WARNING]") && !content.includes("[HULL DAMAGE]") && !content.includes("[HELP REQUEST]")) continue;
 
-    // Check message age if a timestamp is available
-    const ts = (msg.timestamp as number) || (msg.created_at as number) || 0;
-    if (ts > 0 && nowSecs - ts > ALERT_STALENESS_SECS) continue;
+    // Check message age if a timestamp is available (bot chat timestamps are ms)
+    const ts = (msg.timestamp as number) || 0;
+    if (ts > 0) {
+      const ageMs = nowMs - ts;
+      if (ageMs > ALERT_STALENESS_SECS * 1000) continue;
+    }
 
     const alertSystem = extractAlertSystem(content);
     if (!alertSystem) continue;
@@ -8317,13 +8313,34 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
         }
       }
       // Keep fuel topped up while waiting (throttled, skipped during a live battle).
-      if (Date.now() - lastFuelCheck >= FLEET_FUEL_CHECK_MS) {
-        lastFuelCheck = Date.now();
-        await fleetModeRefuel(ctx, settings);
-      }
-      yield "waiting";
-      await ctx.sleep(idleMs);
-      continue;
+       if (Date.now() - lastFuelCheck >= FLEET_FUEL_CHECK_MS) {
+         lastFuelCheck = Date.now();
+         await fleetModeRefuel(ctx, settings);
+       }
+
+       // Respond to assistance requests from allied bots (e.g. glass miner)
+       // broadcast on the local bot chat channel.
+       const assistTarget = await checkFactionAlerts(ctx, settings.responseRange);
+       if (assistTarget) {
+         ctx.log("combat", `Assistance request in ${assistTarget} — diverting to assist`);
+         respondedAlerts.set(assistTarget, Date.now());
+         const arrived = await navigateToSystem(ctx, assistTarget, safetyOpts);
+         if (arrived) {
+           await checkAndHandleExistingBattle(ctx, settings);
+         } else {
+           const battleAfterNav = await getBattleStatus(ctx);
+           if (battleAfterNav) {
+             await handleUnexpectedBattle(ctx, settings.maxAttackTier, settings.minPiratesToFlee, settings.fleeThreshold, settings.fleeFromTier, settings.repairThreshold, settings.onlyNPCs, settings.boardingEnabled, settings.boardingShieldThreshold, settings.boardingMarines, settings.shieldRechargePct, settings.cloakOnStart);
+           }
+         }
+         await goToSafePoi();
+         standbyLogged = false;
+         continue;
+       }
+
+       yield "waiting";
+       await ctx.sleep(idleMs);
+       continue;
     }
 
     // Wake up and fight.

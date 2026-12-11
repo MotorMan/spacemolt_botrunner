@@ -1466,6 +1466,30 @@ async function handleCombatWithShieldMonitor(
   );
 }
 
+/** Broadcast a help request on the local bot chat channel when the glass miner is attacked. */
+function broadcastGlassMinerHelpRequest(ctx: RoutineContext): void {
+  const { bot } = ctx;
+  if (!bot.system || !bot.poi) return;
+  try {
+    const channel = getBotChatChannel();
+    channel.send({
+      sender: bot.username,
+      recipients: [],
+      channel: "coordination",
+      content: `[HELP REQUEST] ${bot.username} under attack | ${bot.system}/${bot.poi}`,
+      metadata: {
+        type: "help_request",
+        system: bot.system,
+        poi: bot.poi,
+        timestamp: Date.now(),
+      },
+    });
+    ctx.log("combat", `Broadcast help request for ${bot.system}/${bot.poi}`);
+  } catch (e) {
+    // non-fatal
+  }
+}
+
 async function checkAndHandleNearbyThreats(
   ctx: RoutineContext,
   settings: GlassMinerSettings,
@@ -1493,6 +1517,7 @@ async function checkAndHandleNearbyThreats(
   }
 
   ctx.log("combat", `⚠️ ${repeaters.length} repeater(s) detected nearby`);
+  broadcastGlassMinerHelpRequest(ctx);
 
   for (const repeater of repeaters) {
     const info = detectRepeater(repeater);
@@ -2386,10 +2411,11 @@ export const glassMinerRoutine: Routine = async function* (ctx: RoutineContext) 
           lastHitTick: null,
           isFleeing: false,
         };
-        const battleDetected = await handleBattleNotifications(ctx, mineResp.notifications, battleState);
-        if (battleDetected) {
-          ctx.log("combat", "Battle detected while mining - engaging!");
-        }
+         const battleDetected = await handleBattleNotifications(ctx, mineResp.notifications, battleState);
+         if (battleDetected) {
+           ctx.log("combat", "Battle detected while mining - engaging!");
+           broadcastGlassMinerHelpRequest(ctx);
+         }
       }
 
       if (mineResp.error) {

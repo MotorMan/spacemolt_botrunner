@@ -391,6 +391,30 @@ function shouldEnforceStandardMiningLimits(oreId: string, hasModulatedLaser: boo
  * Check if the ship has a deep core survey scanner equipped.
  * This is required to detect hidden POIs and deep core ores.
  */
+/** Broadcast a help request on the local bot chat channel when the miner is attacked. */
+function broadcastMinerHelpRequest(ctx: RoutineContext): void {
+  const { bot } = ctx;
+  if (!bot.system || !bot.poi) return;
+  try {
+    const channel = getBotChatChannel();
+    channel.send({
+      sender: bot.username,
+      recipients: [],
+      channel: "coordination",
+      content: `[HELP REQUEST] ${bot.username} under attack | ${bot.system}/${bot.poi}`,
+      metadata: {
+        type: "help_request",
+        system: bot.system,
+        poi: bot.poi,
+        timestamp: Date.now(),
+      },
+    });
+    ctx.log("combat", `Broadcast help request for ${bot.system}/${bot.poi}`);
+  } catch (e) {
+    // non-fatal
+  }
+}
+
 export async function hasDeepCoreSurveyScanner(ctx: RoutineContext): Promise<boolean> {
   const { bot } = ctx;
   const shipResp = await bot.commands.spacemolt.get_ship();
@@ -5957,6 +5981,7 @@ if (miningType === "gas") return isGasCloudPoi(poi?.type || "");
     // CRITICAL: Check WebSocket state FIRST for fastest detection
     if (bot.isInBattle()) {
       ctx.log("combat", `Direct battle check [WebSocket]: IN BATTLE! - checking engagement...`);
+      broadcastMinerHelpRequest(ctx);
 
       // Check for nearby players to decide if we should engage
       const nearbyResp = await bot.commands.spacemolt.get_nearby();
@@ -7160,8 +7185,9 @@ if (miningType === "ore") return isOreBeltPoi(poi?.type || "");
       // Check for battle notifications after mining
       if (mineResp.notifications && Array.isArray(mineResp.notifications)) {
         const battleDetected = await handleBattleNotifications(ctx, mineResp.notifications, battleState);
-        if (battleDetected) {
-          ctx.log("combat", "Battle detected while mining - initiating flee (will re-issue every cycle)!");
+         if (battleDetected) {
+           ctx.log("combat", "Battle detected while mining - initiating flee (will re-issue every cycle)!");
+           broadcastMinerHelpRequest(ctx);
           // Don't break - let the flee handling below re-issue flee every cycle
           battleState.isFleeing = false; // Reset so the loop will re-issue
         }

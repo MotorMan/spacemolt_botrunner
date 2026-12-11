@@ -3105,6 +3105,7 @@ export const minerRoutine: Routine = async function* (ctx: RoutineContext) {
     // of falling back to local mining. Cleared whenever a navigation succeeds.
     const excludedNavSystems = new Set<string>();
     const triedAndRejectedTargets = new Set<string>();
+    const minerAssistCooldown = new Map<string, number>();
 
     while (bot.state === "running") {
       // ── Death recovery ──
@@ -5957,6 +5958,56 @@ if (miningType === "gas") return isGasCloudPoi(poi?.type || "");
       }
     }
 
+    // Same-system assistance: respond to help requests from other bots (hunters/miners)
+    // in the same system that were pulled into a battle, so non-faction miners and
+    // miners at a different POI can join with `battle engage`.
+    if (settings.enableFighting) {
+      const assistMsgs = getBotChatChannel().getHistory(undefined, 100);
+      const nowMs = Date.now();
+      let assistPoi: string | null = null;
+      for (const msg of [...assistMsgs].reverse()) {
+        const content = (msg.content as string) || "";
+        if (!content.includes("[HELP REQUEST]")) continue;
+        const ts = (msg.timestamp as number) || 0;
+        if (ts > 0 && nowMs - ts > 5 * 60 * 1000) continue;
+        const m = content.match(/\|\s*(sys_[a-z0-9_]+)\/(\S+)/i);
+        if (!m) continue;
+        const sys = m[1];
+        const poi = m[2];
+        if (sys.toLowerCase() !== (bot.system || "").toLowerCase()) continue;
+        if (!poi || poi.toLowerCase() === (bot.poi || "").toLowerCase()) continue;
+        const key = `${sys}/${poi}`;
+        const lastMs = minerAssistCooldown.get(key) ?? 0;
+        if (nowMs - lastMs < 5 * 60 * 1000) continue;
+        assistPoi = poi;
+        minerAssistCooldown.set(key, nowMs);
+        break;
+      }
+      if (assistPoi) {
+        ctx.log("combat", `Assistance request at ${assistPoi} — moving to assist`);
+        const travelResp = await bot.exec("travel", { target_poi: assistPoi });
+        if (travelResp.error && !travelResp.error.message.includes("already")) {
+          ctx.log("error", `Travel to assist POI ${assistPoi} failed: ${travelResp.error.message}`);
+        } else {
+          bot.poi = assistPoi;
+          if (typeof bot.clearObservationState === "function") bot.clearObservationState();
+        }
+        // Try to join the active battle at the destination POI
+        try {
+          await bot.exec("battle", { action: "engage" });
+        } catch { /* ignore */ }
+        await ctx.sleep(2000);
+        if (bot.isInBattle()) {
+          ctx.log("combat", "Joined battle at assist POI - engaging!");
+          battleState.inBattle = true;
+          battleState.isFleeing = false;
+          await engageInBattle(ctx);
+          await ctx.sleep(30000);
+          continue;
+        }
+      }
+    }
+
     // Check for pirates at mining location
     const nearbyResp = await bot.commands.spacemolt.get_nearby();
 
@@ -5969,7 +6020,9 @@ if (miningType === "gas") return isGasCloudPoi(poi?.type || "");
       bot.trackWildlife(nearbyResp.structuredContent);
       bot.trackRepeaters(nearbyResp.structuredContent);
       const { checkAndFleeFromPirates } = await import("./common.js");
-      const fled = await checkAndFleeFromPirates(ctx, nearbyResp.structuredContent);
+      const fled = settings.enableFighting
+        ? false
+        : await checkAndFleeFromPirates(ctx, nearbyResp.structuredContent);
       if (fled) {
         ctx.log("error", "Pirates detected - fled mining location, will retry");
         await ctx.sleep(30000);

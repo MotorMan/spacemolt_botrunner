@@ -8387,6 +8387,22 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
     }
 
     // Wake up and fight.
+    // Alert other miners in the same system so they can join the battle.
+    try {
+      botChatChannel.send({
+        sender: bot.username,
+        recipients: [],
+        channel: "coordination",
+        content: `[HELP REQUEST] ${bot.username} under attack | ${bot.system}/${bot.poi}`,
+        metadata: {
+          type: "help_request",
+          system: bot.system,
+          poi: bot.poi,
+          battle_id: status.battle_id,
+          timestamp: Date.now(),
+        },
+      });
+    } catch { /* non-fatal */ }
     battleCount++;
     standbyLogged = false;
     ignoredBattleId = "";

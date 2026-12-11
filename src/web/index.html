@@ -35801,9 +35801,9 @@ ignoreBlacklist: document.getElementById(
     <div class="setting-row">
       <div>
         <div class="setting-label">PVP Target Player</div>
-        <div class="setting-hint">Player name to attack when the hunter is in PVP mode. The bot camps its current POI and sends an attack command every tick (no movement). Override per-bot from the bot's manual control panel. Leave empty to disable PVP attacks.</div>
+        <div class="setting-hint">Comma-separated player name(s) to attack. In PVP mode the bot camps its current POI and attacks every tick. In other hunter modes, any listed player appearing in get_nearby is attacked immediately and creature/pirate hunting is paused until they leave. Override per-bot from the bot's manual control panel. Leave empty to disable.</div>
       </div>
-      <input type="text" id="set-hunter-targetPlayer" placeholder="player_name" value="${esc(h.targetPlayer || "")}" style="width:220px">
+      <input type="text" id="set-hunter-targetPlayer" placeholder="Past Due, Late Fee, Moral Hazard" value="${esc(h.targetPlayer || "")}" style="width:220px">
     </div>
 
     <div class="setting-row">

@@ -715,6 +715,47 @@ function parseRepeaterHunterRoute(raw: unknown): RepeaterHunterRoute {
   };
 }
 
+/**
+ * Parse the (possibly comma-separated) PVP / war-target player list.
+ * Accepts a single name or "A, B, C" (trailing commas ignored).
+ */
+export function parsePvpTargetPlayers(value: string | null | undefined): string[] {
+  if (!value) return [];
+  return String(value)
+    .split(",")
+    .map(s => s.trim())
+    .filter(s => s.length > 0);
+}
+
+// Aliases for the war-target feature (same semantics).
+export const parseWarTargets = parsePvpTargetPlayers;
+export const parseTargetPlayers = parsePvpTargetPlayers;
+export const getPvpTargetPlayers = parsePvpTargetPlayers;
+export const getWarTargets = parsePvpTargetPlayers;
+
+/**
+ * Return the nearby entities that match any of the configured war/PVP targets.
+ * Matching is case-insensitive on both name and id.
+ */
+export function findWarTargetsInNearby(
+  nearbyResult: unknown,
+  targets: string | string[] | null | undefined,
+): any[] {
+  const list = Array.isArray(targets) ? targets : parsePvpTargetPlayers(targets as string);
+  const entities = parseNearby(nearbyResult) as any[];
+  const needles = list.map((t: string) => t.toLowerCase());
+  if (needles.length === 0) return [];
+  return entities.filter((e: any) =>
+    needles.includes((e.name || "").toLowerCase()) ||
+    needles.includes((e.id || "").toLowerCase()),
+  );
+}
+
+export const findWarPlayers = findWarTargetsInNearby;
+export const findWarPlayersInNearby = findWarTargetsInNearby;
+export const getWarTargetsFromNearby = findWarTargetsInNearby;
+export const checkWarTargets = findWarTargetsInNearby;
+
 export function getHunterSettings(username?: string): {
   mode: HunterMode;
   patrolCycleMode: PatrolCycleMode;
@@ -760,6 +801,7 @@ export function getHunterSettings(username?: string): {
   targetRandomly: boolean;
   combatDebug: boolean;
   targetPlayer: string;
+  targetPlayers: string[];
   maxCreaturesPerScan: number;
   creatureFarmLoopsPerSystem: number;
   creatureFarmCargoFullPct: number;
@@ -872,6 +914,7 @@ export function getHunterSettings(username?: string): {
     targetRandomly: (h.targetRandomly as boolean) ?? false,
     combatDebug: (h.combatDebug as boolean) ?? false,
     targetPlayer: (botOverrides.targetPlayer as string) || (h.targetPlayer as string) || "",
+    targetPlayers: parsePvpTargetPlayers((botOverrides.targetPlayer as string) || (h.targetPlayer as string) || ""),
     maxCreaturesPerScan: (h.maxCreaturesPerScan as number) ?? 10,
     creatureFarmLoopsPerSystem: ((botOverrides.creatureFarmLoopsPerSystem as number) || (h.creatureFarmLoopsPerSystem as number) || 3),
     creatureFarmCargoFullPct: ((h.creatureFarmCargoFullPct as number) > 0 ? (h.creatureFarmCargoFullPct as number) : 95) / 100,
@@ -3182,6 +3225,15 @@ async function* creatureFarmRoutine(ctx: RoutineContext): AsyncGenerator<string,
           bot.trackWildlife(afterBattleData); bot.trackRepeaters(afterBattleData);
 
           const entities = parseNearby(afterBattleData);
+          const warTargetsHere = findWarTargetsInNearby(afterBattleData, settings.targetPlayer);
+          if (warTargetsHere.length > 0) {
+            ctx.log("combat", "War target(s) detected in POI - halting creature hunting to attack");
+            for (const wt of warTargetsHere) {
+              if (bot.state !== "running") break;
+              await hunterEngage(ctx, wt, settings.fleeThreshold, settings.fleeFromTier, settings.minPiratesToFlee, settings.maxAttackTier, undefined, settings.disableScanCommandForPirates, settings.repairThreshold, false, settings.cloakOnStart);
+            }
+            break;
+          }
           const creatures = pickCreatureTargets(entities, bot, true, settings.maxCreaturesPerScan, settings.coordinationMode);
           // Repeaters are their own get_nearby section but behave like creatures:
           // engage them on sight (never board them).
@@ -6748,7 +6800,8 @@ async function* pvpRoutine(ctx: RoutineContext): AsyncGenerator<string, void, vo
 
   while (bot.state === "running") {
     const settings = getHunterSettings(bot.username);
-    const targetPlayer = (settings.targetPlayer || "").trim();
+    const warTargets = parsePvpTargetPlayers(settings.targetPlayer);
+    const targetPlayer = (warTargets.length ? warTargets[0] : (settings.targetPlayer || "")).trim();
 
     if (!targetPlayer) {
       ctx.log("error", "PVP mode has no target player set (Settings â–¸ Hunter â–¸ PVP Target Player). Standing by...");

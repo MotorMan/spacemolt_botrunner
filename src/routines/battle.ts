@@ -286,6 +286,27 @@ export interface NearbyEntity {
   shipClass?: string;
 }
 
+export function parsePvpTargetPlayers(value: string | null | undefined): string[] {
+  if (!value) return [];
+  return String(value).split(",").map(s => s.trim()).filter(s => s.length > 0);
+}
+export const parseWarTargets = parsePvpTargetPlayers;
+export const parseTargetPlayers = parsePvpTargetPlayers;
+export const getPvpTargetPlayers = parsePvpTargetPlayers;
+export const getWarTargets = parsePvpTargetPlayers;
+
+export function findWarTargetsInNearby(nearbyResult: unknown, targets: string | string[] | null | undefined): NearbyEntity[] {
+  const list = Array.isArray(targets) ? targets : parsePvpTargetPlayers(targets as string);
+  const entities = parseNearby(nearbyResult);
+  const needles = list.map(t => t.toLowerCase());
+  if (needles.length === 0) return [];
+  return entities.filter(e => needles.includes((e.name || "").toLowerCase()) || needles.includes((e.id || "").toLowerCase()));
+}
+export const findWarPlayers = findWarTargetsInNearby;
+export const findWarPlayersInNearby = findWarTargetsInNearby;
+export const getWarTargetsFromNearby = findWarTargetsInNearby;
+export const checkWarTargets = findWarTargetsInNearby;
+
 export interface WeaponModule {
   instanceId: string;
   moduleId: string;

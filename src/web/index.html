@@ -5742,8 +5742,10 @@
         <select id="profile-ambushPoi" onchange="saveProfileHunterAmbush()" style="width:auto;padding:2px 6px;font-size:11px">${buildAmbushPoiOpts(ambushPoi)}</select>
         <span class="profile-ore-label" style="margin-left:8px" title="Hazard POI to travel to and loot wrecks">Loot POI:</span>
         <select id="profile-ambushLootPoi" onchange="saveProfileHunterAmbush()" style="width:auto;padding:2px 6px;font-size:11px">${buildAmbushPoiOpts(ambushLootPoi)}</select>
-        <span class="profile-ore-label" style="margin-left:8px" title="Optional spot system to reach via Pathfinder Drive (in/out degrees auto-calculated from stationed system)">PF Spot Sys:</span>
-        <input type="text" id="profile-ambushPathfinderTargetSystem" value="${esc(botSettings.ambushPathfinderTargetSystem || "")}" style="width:120px" onchange="saveProfileHunterAmbush()">
+         <span class="profile-ore-label" style="margin-left:8px" title="Optional spot system to reach via Pathfinder Drive (in/out degrees auto-calculated from stationed system)">PF Spot Sys:</span>
+         <input type="text" id="profile-ambushPathfinderTargetSystem" value="${esc(botSettings.ambushPathfinderTargetSystem || "")}" style="width:120px" onchange="saveProfileHunterAmbush()">
+         <span class="profile-ore-label" style="margin-left:8px" title="Max total jumps for a Pathfinder frontier trip (main + 1 + frontier). Default 10.">PF Max Jumps:</span>
+         <input type="number" id="profile-ambushPathfinderMaxJumps" value="${botSettings.pathfinderFrontierMaxJumps ?? 10}" min="1" max="100" style="width:60px" onchange="saveProfileHunterAmbush()">
         <span class="profile-ore-label" style="margin-left:8px" title="Cargo % that triggers a return-home to deposit + resupply">Cargo %:</span>
         <input type="number" id="profile-ambushCargoFullPct" value="${ambushCargoFullPct}" min="1" max="100" style="width:60px" onchange="saveProfileHunterAmbush()">
         <label class="profile-ore-label" style="cursor:pointer;display:inline-flex;align-items:center;gap:4px;margin-left:8px" title="Scan for pirates while waiting and attack first after a 3-tick delay (like Protect Here), while keeping the loot + deposit/resupply behaviour. Only affects this bot.">
@@ -6332,18 +6334,22 @@
          const lootSel = document.getElementById("profile-ambushLootPoi");
          const cargoInp = document.getElementById("profile-ambushCargoFullPct");
          const protectScanChk = document.getElementById("profile-ambushProtectScan");
-         const pfTargetInp = document.getElementById("profile-ambushPathfinderTargetSystem");
-         const existing = settings[bot.username] || {};
-         const updated = Object.assign({}, existing, {
-           ambushSystem: sysSel.value,
-           ambushPoi: waitSel ? waitSel.value : "",
-           ambushLootPoi: lootSel ? lootSel.value : "",
-           ambushCargoFullPct: cargoInp
-             ? parseInt(cargoInp.value, 10) || 90
-             : 90,
-           ambushProtectScan: protectScanChk ? protectScanChk.checked : false,
-           ambushPathfinderTargetSystem: pfTargetInp ? pfTargetInp.value.trim() : (existing.ambushPathfinderTargetSystem || ""),
-         });
+          const pfTargetInp = document.getElementById("profile-ambushPathfinderTargetSystem");
+          const pfMaxJumpsInp = document.getElementById("profile-ambushPathfinderMaxJumps");
+          const existing = settings[bot.username] || {};
+          const updated = Object.assign({}, existing, {
+            ambushSystem: sysSel.value,
+            ambushPoi: waitSel ? waitSel.value : "",
+            ambushLootPoi: lootSel ? lootSel.value : "",
+            ambushCargoFullPct: cargoInp
+              ? parseInt(cargoInp.value, 10) || 90
+              : 90,
+            ambushProtectScan: protectScanChk ? protectScanChk.checked : false,
+            ambushPathfinderTargetSystem: pfTargetInp ? pfTargetInp.value.trim() : (existing.ambushPathfinderTargetSystem || ""),
+            pathfinderFrontierMaxJumps: pfMaxJumpsInp
+              ? parseInt(pfMaxJumpsInp.value, 10) || 10
+              : (existing.pathfinderFrontierMaxJumps ?? 10),
+          });
         send({
           type: "saveSettings",
           routine: bot.username,
@@ -35564,7 +35570,8 @@ ignoreBlacklist: document.getElementById(
 
         const repeaterDesiredAmmo = h.repeaterDesiredAmmo ?? 0;
         const repeaterDesiredShieldCharges = h.repeaterDesiredShieldCharges ?? 0;
-        const repeaterDesiredFuelCells = h.repeaterDesiredFuelCells ?? 0;
+         const repeaterDesiredFuelCells = h.repeaterDesiredFuelCells ?? 0;
+         const pathfinderFrontierMaxJumps = h.pathfinderFrontierMaxJumps ?? 10;
         const repeaterRouteRaw = h.repeaterHunterRoute || {};
         const repeaterEntrance = Array.isArray(repeaterRouteRaw.entrance)
           ? repeaterRouteRaw.entrance
@@ -36685,11 +36692,16 @@ ignoreBlacklist: document.getElementById(
               document.getElementById("set-hunter-repeaterDesiredShieldCharges")?.value,
               10,
             ) || 0,
-          repeaterDesiredFuelCells:
-            parseInt(
-              document.getElementById("set-hunter-repeaterDesiredFuelCells")?.value,
-              10,
-            ) || 0,
+           repeaterDesiredFuelCells:
+             parseInt(
+               document.getElementById("set-hunter-repeaterDesiredFuelCells")?.value,
+               10,
+             ) || 0,
+           pathfinderFrontierMaxJumps:
+             parseInt(
+               document.getElementById("set-hunter-pathfinderFrontierMaxJumps")?.value,
+               10,
+             ) || 10,
         };
         send({ type: "saveSettings", routine: "hunter", settings: s });
         settings.hunter = s;
@@ -45858,9 +45870,18 @@ ignoreBlacklist: document.getElementById(
          </div>
          <input type="number" id="set-market-creditDepositIntervalSec" min="1" value="${creditDepositIntervalSec}" style="width:120px">
        </div>
-     </div>
+         </div>
 
-     <div class="settings-save-bar">
+         <div style="margin-top:18px;padding:10px;border:1px solid #3a4a5a;border-radius:6px;background:#1d2a2a">
+           <div class="setting-label" style="color:#9bc9ff">Pathfinder Frontier Travel Limit</div>
+           <div class="setting-desc" style="margin-bottom:8px">Maximum total jumps for a Pathfinder frontier trip (main-network jumps to the staging hub + 1 pathfinder jump + frontier jumps to the target). Targets beyond this are unreachable via pathfinder. Default 10.</div>
+           <div class="setting-row">
+             <div><div class="setting-label">Pathfinder Frontier Max Jumps</div><div class="setting-hint">Raise this if POI Ambush / hunter cannot reach a frontier ambush system. Default 10.</div></div>
+             <input type="number" id="set-hunter-pathfinderFrontierMaxJumps" min="1" max="1000" value="${pathfinderFrontierMaxJumps}">
+           </div>
+         </div>
+
+         <div class="settings-save-bar">
        <button class="primary" onclick="saveMarketSettings()">Save Settings</button>
      </div>
    `;

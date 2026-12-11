@@ -786,8 +786,11 @@ export function getHunterSettings(username?: string): {
   ambushLootPoi: string;
   ambushCargoFullPct: number;
   ambushProtectScan: boolean;
-  ambushPathfinderTargetSystem: string;
-  repeaterHunterRoute: RepeaterHunterRoute;
+   ambushPathfinderTargetSystem: string;
+   pathfinderFrontierJumpThreshold: number;
+   pathfinderFrontierMaxJumps: number;
+   pathfinderJumpTimeLimitMin: number;
+   repeaterHunterRoute: RepeaterHunterRoute;
   repeaterDesiredAmmo: number;
   repeaterDesiredShieldCharges: number;
   repeaterDesiredFuelCells: number;
@@ -899,8 +902,11 @@ export function getHunterSettings(username?: string): {
     ambushLootPoi: (botOverrides.ambushLootPoi as string) ?? (h.ambushLootPoi as string) ?? "",
     ambushCargoFullPct: (botOverrides.ambushCargoFullPct as number) ?? (h.ambushCargoFullPct as number) ?? 90,
     ambushProtectScan: (botOverrides.ambushProtectScan as boolean) ?? (h.ambushProtectScan as boolean) ?? false,
-    ambushPathfinderTargetSystem: (botOverrides.ambushPathfinderTargetSystem as string) ?? (h.ambushPathfinderTargetSystem as string) ?? "",
-    repeaterHunterRoute: parseRepeaterHunterRoute(h.repeaterHunterRoute),
+     ambushPathfinderTargetSystem: (botOverrides.ambushPathfinderTargetSystem as string) ?? (h.ambushPathfinderTargetSystem as string) ?? "",
+     pathfinderFrontierJumpThreshold: (botOverrides.pathfinderFrontierJumpThreshold as number) ?? (h.pathfinderFrontierJumpThreshold as number) ?? 15,
+     pathfinderFrontierMaxJumps: (botOverrides.pathfinderFrontierMaxJumps as number) ?? (h.pathfinderFrontierMaxJumps as number) ?? 10,
+     pathfinderJumpTimeLimitMin: (botOverrides.pathfinderJumpTimeLimitMin as number) ?? (h.pathfinderJumpTimeLimitMin as number) ?? 15,
+     repeaterHunterRoute: parseRepeaterHunterRoute(h.repeaterHunterRoute),
     // Repeater-specific consumable targets. 0 = unconfigured (the mode refuses
     // to run until the user sets all three explicitly).
     repeaterDesiredAmmo: (h.repeaterDesiredAmmo as number) ?? 0,
@@ -4066,8 +4072,6 @@ function validateRepeaterRoute(
  * `degree`, optional dock, optional refuel. Mirrors the civilian-transport
  * isolated step, trimmed for a combat hunter.
  */
-const REPEATER_PATHFINDER_MAX_JUMPS = 10;
-
 /**
  * Navigate to a system, bridging the main <-> Frontier gap with a Pathfinder
  * jump ONLY when there is genuinely no normal (jump-gate) route.
@@ -4092,7 +4096,6 @@ async function navigateToSystemOrPathfinder(
   ctx: RoutineContext,
   targetSystem: string,
   settings: ReturnType<typeof getHunterSettings>,
-  maxJumps: number = REPEATER_PATHFINDER_MAX_JUMPS,
 ): Promise<boolean> {
   const { bot } = ctx;
   await bot.refreshLocation();
@@ -4118,10 +4121,14 @@ async function navigateToSystemOrPathfinder(
 
   // Frontier-aware routing: normal jump-gates whenever possible, otherwise a
   // safe Pathfinder crossing staged from the closest reachable hub.
-  const frontierCfg = buildFrontierTravelConfig(
-    { pathfinderFrontierMaxJumps: maxJumps },
-    bot.hasPathfinderDrive,
-  );
+   const frontierCfg = buildFrontierTravelConfig(
+     {
+       pathfinderFrontierJumpThreshold: settings.pathfinderFrontierJumpThreshold,
+       pathfinderFrontierMaxJumps: settings.pathfinderFrontierMaxJumps,
+       pathfinderJumpTimeLimitMin: settings.pathfinderJumpTimeLimitMin,
+     },
+     bot.hasPathfinderDrive,
+   );
 
   ctx.log("travel", `Navigating to ${targetSystem}`);
   const ok = await travelToSystemSmart(ctx, targetSystem, safetyOpts, frontierCfg);

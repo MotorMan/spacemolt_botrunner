@@ -1472,10 +1472,8 @@ docked = false;
       "pirate_destroyed",
       "player_kill",
       "player_died",
-      "facility_reclaimed",
       "facility_rent_warning",
       "base_destroyed",
-      "base_raid_update",
     );
     this.log("system", `Registered @spacemolt/lib typed event handlers including observation_update`);
 

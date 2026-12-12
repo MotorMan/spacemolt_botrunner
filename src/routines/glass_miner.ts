@@ -1831,6 +1831,38 @@ async function ensureGlassMinerResupply(ctx: RoutineContext): Promise<void> {
       }
     }
   }
+
+  // Stock fuel cells from faction storage up to the configured minimum.
+  const minFuelCells = settings.minimumFuelCells ?? 0;
+  if (!settings.disableResupply && minFuelCells > 0) {
+    await bot.refreshCargo();
+    let fuelInCargo = 0;
+    for (const item of bot.inventory) {
+      if (isFuelCellItem(item.itemId) && item.quantity > 0) fuelInCargo += item.quantity;
+    }
+    const cellsNeeded = minFuelCells - fuelInCargo;
+    if (cellsNeeded > 0) {
+      let freeSpace2 = Math.max(0, bot.cargoMax - (bot.cargo || 0));
+      const tryWithdrawFuel = async (itemId: string, mult: number): Promise<boolean> => {
+        const spacePer = getItemSize(itemId);
+        const qty = Math.min(cellsNeeded * mult, Math.floor(freeSpace2 / spacePer));
+        if (qty <= 0) return false;
+        try {
+          await bot.commands.spacemolt_storage.withdraw({ target: "faction", item_id: itemId, quantity: qty });
+          ctx.log("trade", `Withdrew ${qty} ${itemId} from faction storage`);
+          freeSpace2 -= qty * spacePer;
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      if (!(await tryWithdrawFuel("military_fuel_cell", 1))) {
+        if (!(await tryWithdrawFuel("premium_fuel_cell", 1))) {
+          await tryWithdrawFuel("fuel_cell", 2);
+        }
+      }
+    }
+  }
 }
 
 // ── Glass Miner Routing Helpers ──────────────────────────────────

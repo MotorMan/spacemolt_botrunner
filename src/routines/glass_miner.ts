@@ -2398,13 +2398,24 @@ const routeTargetSystem = activeRoute
               if (jumpResult.success) {
                 ctx.log("system", `Exited to ${jumpResult.landedSystem} — re-evaluating`);
                 continue;
+              } else {
+                // Jump failed (often due to combat) — stay on this route and
+                // back off instead of abandoning it for the next route.
+                await ctx.sleep(settings.deepSleepIntervalMin * 60 * 1000);
+                continue;
               }
             }
           }
         }
       }
-      // With multiple routes, try the next route before applying a cooldown.
-      if (activeRouteList.length > 1) {
+// With multiple routes, try the next route before applying a cooldown — but
+      // only when we are not sitting in this route's own target system, which
+      // must be resolved in place rather than abandoned.
+      const _rts = activeRoute
+        ? (activeRoute.pathfinderTargetSystem ? resolveSystemId(activeRoute.pathfinderTargetSystem) : (activeRoute.destinationSystem ? resolveSystemId(activeRoute.destinationSystem) : null))
+        : null;
+      const _inOwnTarget = !!_rts && bot.system === _rts;
+      if (!_inOwnTarget && activeRouteList.length > 1) {
         const nextCursor = (routeCursor + 1) % activeRouteList.length;
         if (nextCursor !== passStartCursor) {
           routeCursor = nextCursor;

@@ -1304,7 +1304,24 @@ function getCurrentSeamGlassTarget(settings: GlassMinerSettings, bot: Bot): { sy
 function getRouteProfileTarget(settings: GlassMinerSettings, bot: Bot, activeRoute?: GlassMinerRouteProfile | null): { systemId: string; poiId: string; resourceId: string; poiName: string } | null {
   const route = activeRoute || getActiveRouteProfile(settings);
   if (!route) return null;
-  if (!route.miningPoiId || !route.miningResourceId) return null;
+  if (!route.miningPoiId || !route.miningResourceId) {
+    // Auto-select a seam_glass POI in the current system when we are already
+    // at this route's target system but no explicit POI was configured.
+    const ts = route.pathfinderTargetSystem
+      ? resolveSystemId(route.pathfinderTargetSystem)
+      : (route.destinationSystem ? resolveSystemId(route.destinationSystem) : bot.system);
+    if (ts && ts === bot.system) {
+      const sys = mapStore.getSystem(bot.system);
+      const poi = sys?.pois.find((p) =>
+        (p.ores_found || []).some((e: { item_id?: string }) => e.item_id === "seam_glass") ||
+        (p.resources || []).some((r: { resource_id?: string }) => r.resource_id === "seam_glass")
+      );
+      if (poi) {
+        return { systemId: bot.system, poiId: poi.id, resourceId: "seam_glass", poiName: poi.name || poi.id };
+      }
+    }
+    return null;
+  }
 
   const targetSystemId = route.pathfinderTargetSystem
     ? resolveSystemId(route.pathfinderTargetSystem)
@@ -2362,6 +2379,30 @@ const routeTargetSystem = activeRoute
 
     if (!target) {
       ctx.log("mining", "No viable mining target found — deep sleeping");
+      // If we are stuck in a frontier (pathfinder-only) system, try to jump
+      // back out using this route's configured return path before giving up.
+      if (activeRoute && activeRoute.usePathfinderJump && activeRoute.pathfinderReturnStartSystem && activeRoute.pathfinderReturnTargetSystem) {
+        const pfStart = resolveSystemId(activeRoute.pathfinderReturnStartSystem);
+        const pfTarget = resolveSystemId(activeRoute.pathfinderReturnTargetSystem);
+        if (pfStart && pfTarget) {
+          if (bot.system !== pfStart) {
+            // already elsewhere; nothing to do
+          } else {
+            let bearing = activeRoute.pathfinderReturnBearing;
+            if (bearing === undefined) bearing = calculateRouteBearing(pfStart, pfTarget);
+            if (bearing !== undefined) {
+              const originPos = getSystemPosition(pfStart);
+              ctx.log("system", `Attempting pathfinder return jump to exit frontier system (${bearing.toFixed(2)}°)...`);
+              yield "pathfinder_return_jump";
+              const jumpResult = await executePathfinderJump(ctx, bearing, originPos);
+              if (jumpResult.success) {
+                ctx.log("system", `Exited to ${jumpResult.landedSystem} — re-evaluating`);
+                continue;
+              }
+            }
+          }
+        }
+      }
       // With multiple routes, try the next route before applying a cooldown.
       if (activeRouteList.length > 1) {
         const nextCursor = (routeCursor + 1) % activeRouteList.length;

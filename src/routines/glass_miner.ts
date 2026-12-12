@@ -2089,6 +2089,235 @@ async function travelToPoi(ctx: RoutineContext, poiId: string, poiName: string):
   return true;
 }
 
+// ── State Machine Types ────────────────────────────────────────
+type GlassMinerState =
+  | "STARTUP"
+  | "AT_HOME_DEPOSIT"
+  | "RESUPPLY"
+  | "TRAVELING_OUTBOUND"
+  | "PATHFINDER_JUMP"
+  | "TRAVEL_TO_POI"
+  | "MINING"
+  | "RETURNING_HOME"
+  | "PATHFINDER_RETURN"
+  | "WAITING_REPLENISH"
+  | "DEAD";
+
+interface MinerStateData {
+  state: GlassMinerState;
+  activeRoute: GlassMinerRouteProfile | null;
+  target: { systemId: string; poiId: string; resourceId: string; poiName: string } | null;
+  miningType: MiningType;
+  totalMiningPower: number;
+  hasModulatedLaser: boolean;
+  bypassPowerLimits: boolean;
+  canMineHiddenRadioactive: boolean;
+  canMineHiddenIce: boolean;
+  fieldTestActive: boolean;
+  forceReturnHome: boolean;
+  routeCursor: number;
+  passStartCursor: number;
+  cachedModules: unknown[];
+  miningCycle: number;
+  session: any;
+  depletionTarget: { systemId: string; poiId: string } | null;
+}
+
+// ── State Machine Helpers ──────────────────────────────────────
+async function refreshLocationAndCargo(ctx: RoutineContext): Promise<void> {
+  const { bot } = ctx;
+  await bot.refreshLocation();
+  await bot.refreshShip();
+  await bot.refreshCargo();
+  await getSystemInfo(ctx);
+}
+
+async function ensureCloaked(ctx: RoutineContext, cachedModules: unknown[]): Promise<void> {
+  if (await hasCloakingModule(ctx, cachedModules)) {
+    await enableCloakingIfPossible(ctx, cachedModules);
+  }
+}
+
+async function doResupply(ctx: RoutineContext, settings: GlassMinerSettings, cachedModules: unknown[]): Promise<void> {
+  const { bot } = ctx;
+  await ensureDocked(ctx);
+  await collectFromStorage(ctx);
+  await ensureGlassMinerResupply(ctx);
+  await ensureAmmoLoaded(ctx, 5, 3, 1, 25);
+  await tryRefuel(ctx, { skipApprovedCheck: true });
+  await ensureUndocked(ctx);
+  await ensureCloaked(ctx, cachedModules);
+}
+
+async function executeOutboundRoute(ctx: RoutineContext, settings: GlassMinerSettings, route: GlassMinerRouteProfile): Promise<boolean> {
+  if (route.routeSystems && route.routeSystems.length > 0) {
+    const success = await navigateRouteSystems(ctx, route.routeSystems, settings, "outbound");
+    if (!success) {
+      ctx.log("error", "Outbound route failed");
+      return false;
+    }
+  }
+  return true;
+}
+
+async function executePathfinderJumpOutbound(ctx: RoutineContext, settings: GlassMinerSettings, route: GlassMinerRouteProfile): Promise<boolean> {
+  if (!route.usePathfinderJump || !route.pathfinderStartSystem || !route.pathfinderTargetSystem) {
+    return true;
+  }
+  
+  const startSystemId = resolveSystemId(route.pathfinderStartSystem);
+  const targetSystemId = resolveSystemId(route.pathfinderTargetSystem);
+  
+  if (!startSystemId || !targetSystemId) {
+    ctx.log("error", "Could not resolve pathfinder start/target systems");
+    return false;
+  }
+  
+  if (ctx.bot.system !== startSystemId) {
+    const safetyOpts = {
+      fuelThresholdPct: settings.refuelThreshold,
+      hullThresholdPct: settings.repairThreshold,
+      autoCloak: settings.enableCloak,
+      skipBlacklist: false,
+      isCombatBot: true,
+      joinBattles: true,
+    };
+    const arrived = await navigateToSystem(ctx, startSystemId, safetyOpts);
+    if (!arrived) {
+      ctx.log("error", `Could not reach pathfinder start system ${startSystemId}`);
+      return false;
+    }
+  }
+  
+  let bearing = route.pathfinderBearing;
+  if (bearing === undefined) {
+    bearing = calculateRouteBearing(startSystemId, targetSystemId);
+    if (bearing === undefined) {
+      ctx.log("error", "Could not calculate bearing for pathfinder jump");
+      return false;
+    }
+    ctx.log("system", `Calculated bearing: ${bearing.toFixed(2)}° from ${startSystemId} to ${targetSystemId}`);
+  }
+  
+  const originPos = getSystemPosition(startSystemId);
+  ctx.log("system", `Executing pathfinder jump at bearing ${bearing.toFixed(2)}°...`);
+  const jumpResult = await executePathfinderJump(ctx, bearing, originPos);
+  
+  if (!jumpResult.success) {
+    ctx.log("error", "Pathfinder jump failed");
+    return false;
+  }
+  
+  ctx.log("system", `Pathfinder jump successful, landed in ${jumpResult.landedSystem}`);
+  return true;
+}
+
+async function travelToTargetPoi(ctx: RoutineContext, target: { systemId: string; poiId: string; resourceId: string; poiName: string }, settings: GlassMinerSettings): Promise<boolean> {
+  const { bot } = ctx;
+  
+  if (!settings.mineOnly && bot.system !== target.systemId) {
+    const safetyOpts = {
+      fuelThresholdPct: settings.refuelThreshold,
+      hullThresholdPct: settings.repairThreshold,
+      autoCloak: true,
+      skipBlacklist: false,
+      isCombatBot: true,
+      joinBattles: true,
+    };
+    const arrived = await navigateToSystem(ctx, target.systemId, safetyOpts);
+    if (!arrived) {
+      ctx.log("error", `Could not reach ${target.systemId}`);
+      return false;
+    }
+  }
+  
+  if (!settings.mineOnly && bot.poi !== target.poiId) {
+    const travelResp = await bot.exec("travel", { target_poi: target.poiId });
+    if (travelResp.error && !travelResp.error.message.includes("already")) {
+      ctx.log("error", `Travel to POI failed: ${travelResp.error.message}`);
+      return false;
+    }
+    bot.poi = target.poiId;
+    await ctx.sleep(2000);
+  }
+  
+  return true;
+}
+
+async function executeReturnRoute(ctx: RoutineContext, settings: GlassMinerSettings, route: GlassMinerRouteProfile | null): Promise<boolean> {
+  const { bot } = ctx;
+  const homeSystem = settings.systemOre || settings.system || settings.homeSystem;
+  
+  if (route && route.returnRouteSystems && route.returnRouteSystems.length > 0) {
+    const routeSuccess = await navigateRouteSystems(ctx, route.returnRouteSystems, settings, "return");
+    if (routeSuccess && homeSystem && bot.system === homeSystem) {
+      return true;
+    }
+    if (!routeSuccess) {
+      ctx.log("warn", "Return route failed — trying direct navigation to home");
+    }
+  }
+  
+  if (route && route.usePathfinderJump && route.pathfinderReturnStartSystem && route.pathfinderReturnTargetSystem) {
+    const startSystemId = resolveSystemId(route.pathfinderReturnStartSystem);
+    const targetSystemId = resolveSystemId(route.pathfinderReturnTargetSystem);
+    
+    if (startSystemId && targetSystemId) {
+      if (bot.system !== startSystemId) {
+        const safetyOpts = {
+          fuelThresholdPct: 10,
+          hullThresholdPct: settings.repairThreshold,
+          autoCloak: settings.enableCloak,
+          skipBlacklist: false,
+          isCombatBot: true,
+          joinBattles: true,
+        };
+        const arrived = await navigateToSystem(ctx, startSystemId, safetyOpts);
+        if (!arrived) {
+          ctx.log("error", `Could not reach pathfinder return start system ${startSystemId}`);
+        }
+      }
+      
+      if (bot.system === startSystemId) {
+        let bearing = route.pathfinderReturnBearing;
+        if (bearing === undefined) {
+          bearing = calculateRouteBearing(startSystemId, targetSystemId);
+        }
+        
+        if (bearing !== undefined) {
+          const originPos = getSystemPosition(startSystemId);
+          ctx.log("system", `Executing pathfinder return jump at bearing ${bearing.toFixed(2)}°...`);
+          const jumpResult = await executePathfinderJump(ctx, bearing, originPos);
+          if (jumpResult.success) {
+            ctx.log("system", `Pathfinder return jump successful, landed in ${jumpResult.landedSystem}`);
+          }
+        }
+      }
+    }
+  }
+  
+  if (homeSystem) {
+    const safetyOpts = {
+      fuelThresholdPct: 10,
+      hullThresholdPct: settings.repairThreshold,
+      autoCloak: true,
+      skipBlacklist: false,
+      isCombatBot: true,
+      joinBattles: true,
+    };
+    const arrived = await navigateToSystem(ctx, homeSystem, safetyOpts);
+    return arrived;
+  }
+  
+  return false;
+}
+
+async function waitForReplenish(ctx: RoutineContext, settings: GlassMinerSettings, depletionTarget: { systemId: string; poiId: string }): Promise<void> {
+  const waitMinutes = settings.depletionTimeoutMinutes;
+  ctx.log("system", `Docked and waiting ${waitMinutes} min (Depletion Timeout) for the depleted POI to replenish before returning to ${depletionTarget.systemId}/${depletionTarget.poiId}`);
+  await ctx.sleep(waitMinutes * 60 * 1000);
+}
+
 // ── Main Routine ──────────────────────────────────────────────
 export const glassMinerRoutine: Routine = async function* (ctx: RoutineContext) {
   const { bot } = ctx;
@@ -2098,846 +2327,571 @@ export const glassMinerRoutine: Routine = async function* (ctx: RoutineContext) 
   ctx.log("info", `Settings: shieldRechargePct=${settings.shieldRechargePct}%, shieldMonitorThreshold=${settings.shieldMonitorThresholdPct}%, repairKitThreshold=${settings.repairKitThresholdPct}%, fleeSystemThreshold=${settings.fleeSystemThresholdPct}%`);
   ctx.log("info", `Combat: enabled=${settings.enableFighting}, fleeSpireMonolith=${settings.fleeFromSpireMonolith}, maxRepeaterTier=${settings.maxRepeaterTierToEngage}`);
 
-  let cachedModules = await cacheShipModules(ctx);
-  let fieldTestActive = await hasFieldTestMission(ctx);
-  let totalMiningPower = 0;
-  let hasModulatedLaser = false;
-  // Set when the active seam is worked out (depleted / too sparse for the
-  // array). After the mining session we return to base and let the POI
-  // replenish instead of hammering the same exhausted deposit forever.
-  let forceReturnHome = false;
-let routeCursor = 0;
-let passStartCursor = 0;
+  // Initialize state
+  let stateData: MinerStateData = {
+    state: "STARTUP",
+    activeRoute: null,
+    target: null,
+    miningType: "ore",
+    totalMiningPower: 0,
+    hasModulatedLaser: false,
+    bypassPowerLimits: false,
+    canMineHiddenRadioactive: false,
+    canMineHiddenIce: false,
+    fieldTestActive: false,
+    forceReturnHome: false,
+    routeCursor: 0,
+    passStartCursor: 0,
+    cachedModules: [],
+    miningCycle: 0,
+    session: null,
+    depletionTarget: null,
+  };
 
-  // Cloak whenever a cloaking module is fitted. Cloak persists through travel,
-  // docking, undocking and mining, and costs no fuel while docked — so the ship
-  // is never left sitting undocked and uncloaked (e.g. while waiting out a
-  // depleted POI). enableCloak still forces the attempt even if detection is
-  // ever wrong.
-  if (settings.enableCloak || await hasCloakingModule(ctx, cachedModules)) {
-    await enableCloakingIfPossible(ctx, cachedModules);
-  }
+  // Initial setup
+  stateData.cachedModules = await cacheShipModules(ctx);
+  stateData.fieldTestActive = await hasFieldTestMission(ctx);
+  await ensureCloaked(ctx, stateData.cachedModules);
 
-// Refresh location early so bot.system/bot.poi are current for startup detection.
-  await bot.refreshLocation();
-  await bot.refreshShip();
-  await bot.refreshCargo();
+  // Get initial live location
+  await refreshLocationAndCargo(ctx);
 
-  // If we boot inside a frontier system that belongs to one of our routes,
-  // select that route so we don't try to navigate out as if at home.
-  const startupActiveRoutes = getActiveRouteProfiles(settings);
-  const startupRouteIndex = startupActiveRoutes.findIndex((r) => {
+  // Detect active route on startup
+  const activeRouteList = getActiveRouteProfiles(settings);
+  const startupRouteIndex = activeRouteList.findIndex((r) => {
     const ts = r.pathfinderTargetSystem
       ? resolveSystemId(r.pathfinderTargetSystem)
       : (r.destinationSystem ? resolveSystemId(r.destinationSystem) : null);
     return !!ts && ts === bot.system;
   });
   if (startupRouteIndex >= 0) {
-    routeCursor = startupRouteIndex;
-    passStartCursor = routeCursor;
-    ctx.log("system", `Detected current system matches route "${startupActiveRoutes[startupRouteIndex].name}" — using it`);
-  }
-  // consumables before heading out. This ensures we have repair kits, shield
-  // charges, ammo, and warp devices loaded even when starting with empty cargo.
-  {
-    await bot.refreshLocation();
-    await bot.refreshCargo();
-    const startupHome = settings.systemOre || settings.system || settings.homeSystem;
-    if (!settings.mineOnly && startupHome && bot.system === startupHome) {
-      const hasCargo = bot.cargo > 0;
-      if (hasCargo) {
-        ctx.log("system", `At home (${startupHome}) with ${bot.cargo} cargo aboard — depositing before heading out`);
-      } else {
-        ctx.log("system", `At home (${startupHome}) with empty cargo — resupplying consumables before heading out`);
-      }
-      await ensureDocked(ctx);
-      if (hasCargo) {
-        await depositNonFuelCargo(ctx);
-      }
-      await collectFromStorage(ctx);
-      await ensureGlassMinerResupply(ctx);
-      await ensureAmmoLoaded(ctx, 5, 3, 1, 25);
-      await ensureUndocked(ctx);
-      await enableCloakingIfPossible(ctx, cachedModules);
-    }
+    stateData.routeCursor = startupRouteIndex;
+    stateData.passStartCursor = startupRouteIndex;
+    stateData.activeRoute = activeRouteList[startupRouteIndex];
+    ctx.log("system", `Detected current system matches route "${stateData.activeRoute.name}" — using it`);
+  } else if (activeRouteList.length > 0) {
+    stateData.activeRoute = activeRouteList[0];
   }
 
+  // Main state machine loop
   while (bot.state === "running") {
-    const blacklist = getMiningBlacklist(bot, settings, bot.isCloaked);
-    
-    await bot.refreshLocation();
-    await bot.refreshShip();
-    await bot.refreshCargo();
-
-    // Refresh system info to update mapStore with current POI data (resources, depletion, etc.)
-    await getSystemInfo(ctx);
-
-    // Select the active route profile for this cycle (supports multi-select
-    // rotation). Computed once per loop iteration so outbound and return paths
-    // use the same route.
     const activeRouteList = getActiveRouteProfiles(settings);
-    const activeRoute = activeRouteList.length > 0
-      ? activeRouteList[routeCursor % activeRouteList.length]
+    stateData.activeRoute = activeRouteList.length > 0
+      ? activeRouteList[stateData.routeCursor % activeRouteList.length]
       : null;
 
+    // Death check - runs every state
     const alive = await detectAndRecoverFromDeath(ctx);
-    if (!alive) { await ctx.sleep(30000); continue; }
-
-    // Full-time shield monitoring - ALWAYS active, even while mining
-    if (await fullTimeShieldMonitor(ctx, settings)) {
-      // Hull critical — the monitor already returned home / fled. Re-evaluate
-      // from the top (fuel, cargo, target) instead of mining the hazard again.
-      await ctx.sleep(2000);
+    if (!alive) {
+      stateData.state = "DEAD";
+      await ctx.sleep(30000);
       continue;
     }
 
-    // Check for nearby threats (repeaters) - this runs continuously
+    // Continuous threat monitoring
     const threatHandled = await checkAndHandleNearbyThreats(ctx, settings);
     if (threatHandled) {
       await ctx.sleep(2000);
       continue;
     }
 
-    // Fuel check
-    // Return home if we're running low on fuel cells in cargo, regardless of
-    // tank level — better to resupply than run dry in a frontier system.
+    // Continuous shield/hull monitoring
+    if (await fullTimeShieldMonitor(ctx, settings)) {
+      // Hull critical - monitor already fled/returned home
+      await ctx.sleep(2000);
+      continue;
+    }
+
+    // Fuel check - runs in all states except mining (handled separately)
     const fuelCellsInCargo = getCargoFuelCells(bot);
     if (!settings.mineOnly && fuelCellsInCargo.cells <= settings.returnHomeOnFuelCellsRemaining) {
       ctx.log("system", `Fuel cells low (${fuelCellsInCargo.cells} <= ${settings.returnHomeOnFuelCellsRemaining}) — returning home to resupply`);
-      yield "return_home";
-      const homeSystem = settings.systemOre || settings.system || settings.homeSystem;
-      if (homeSystem) {
-        const safetyOpts = {
-          fuelThresholdPct: 10,
-          hullThresholdPct: settings.repairThreshold,
-          autoCloak: true,
-          skipBlacklist: false,
-          isCombatBot: true,
-          joinBattles: true,
-        };
-        const arrived = await navigateToSystem(ctx, homeSystem, safetyOpts);
-        if (arrived) {
-          await ensureDocked(ctx);
-          await collectFromStorage(ctx);
-          await ensureGlassMinerResupply(ctx);
-          await ensureAmmoLoaded(ctx, 5, 3, 1, 25);
-          await tryRefuel(ctx, { skipApprovedCheck: true });
-          await ensureUndocked(ctx);
-          await enableCloakingIfPossible(ctx, cachedModules);
-        } else {
-          await ctx.sleep(30000);
-        }
-      } else {
-        await ctx.sleep(30000);
-      }
-      continue;
+      stateData.state = "RETURNING_HOME";
     }
 
-    const fuelPct = bot.maxFuel > 0 ? (bot.fuel / bot.maxFuel) * 100 : 100;
-    if (fuelPct <= settings.refuelThreshold && !settings.mineOnly) {
-      const cells = fuelCellsInCargo.cells;
-      if (cells > 0) {
-        ctx.log("system", `Fuel at ${fuelPct.toFixed(1)}% ≤ ${settings.refuelThreshold}% — refueling`);
-        yield "refuel";
-        await tryRefuel(ctx, { skipApprovedCheck: true });
-        await bot.refreshShip();
-        const newFuelPct = bot.maxFuel > 0 ? (bot.fuel / bot.maxFuel) * 100 : 100;
-        if (newFuelPct <= settings.refuelThreshold) {
-          await ctx.sleep(10000);
-          continue;
-        }
-      } else {
-        // No fuel cells in cargo — don't loop on refuel; go home for fuel.
-        ctx.log("system", `Fuel at ${fuelPct.toFixed(1)}% but no fuel cells in cargo — returning home for fuel`);
-        yield "return_home";
+    // State machine
+    switch (stateData.state) {
+      case "STARTUP": {
+        // Determine where we are and what to do
         const homeSystem = settings.systemOre || settings.system || settings.homeSystem;
-        if (homeSystem) {
-          const safetyOpts = {
-            fuelThresholdPct: 10,
-            hullThresholdPct: settings.repairThreshold,
-            autoCloak: true,
-            skipBlacklist: false,
-            isCombatBot: true,
-            joinBattles: true,
-          };
-          const arrived = await navigateToSystem(ctx, homeSystem, safetyOpts);
-          if (arrived) {
-            await ensureDocked(ctx);
-            await collectFromStorage(ctx);
-            await ensureGlassMinerResupply(ctx);
-            await ensureAmmoLoaded(ctx, 5, 3, 1, 25);
-            await tryRefuel(ctx, { skipApprovedCheck: true });
-            await ensureUndocked(ctx);
-            await enableCloakingIfPossible(ctx, cachedModules);
+        const atHome = homeSystem && bot.system === homeSystem;
+        
+        if (atHome) {
+          if (bot.cargo > 0) {
+            ctx.log("system", `At home (${homeSystem}) with ${bot.cargo} cargo — depositing`);
+            stateData.state = "AT_HOME_DEPOSIT";
           } else {
-            await ctx.sleep(30000);
+            ctx.log("system", `At home (${homeSystem}) with empty cargo — resupplying`);
+            stateData.state = "RESUPPLY";
+          }
+        } else if (stateData.activeRoute) {
+          const routeTargetSystem = stateData.activeRoute.pathfinderTargetSystem
+            ? resolveSystemId(stateData.activeRoute.pathfinderTargetSystem)
+            : (stateData.activeRoute.destinationSystem ? resolveSystemId(stateData.activeRoute.destinationSystem) : null);
+          
+          const atRouteTarget = !!routeTargetSystem && bot.system === routeTargetSystem;
+          
+          if (atRouteTarget) {
+            // Already at target system - go to POI
+            stateData.target = getRouteProfileTarget(settings, bot, stateData.activeRoute);
+            if (stateData.target) {
+              ctx.log("system", `At route target system — traveling to POI ${stateData.target.poiName}`);
+              stateData.state = "TRAVEL_TO_POI";
+            } else {
+              ctx.log("warn", "At route target but no POI found — will search");
+              stateData.state = "TRAVELING_OUTBOUND";
+            }
+          } else {
+            // Need to travel outbound
+            ctx.log("system", `Starting outbound route: ${stateData.activeRoute.name}`);
+            stateData.state = "TRAVELING_OUTBOUND";
           }
         } else {
-          await ctx.sleep(30000);
+          // No route profile - use auto target finding (fallback)
+          ctx.log("system", "No active route profile — using automatic target finding");
+          stateData.state = "TRAVELING_OUTBOUND";
         }
-        continue;
+        break;
       }
-    }
 
-    // Cargo full check
-    const cargoPct = bot.cargoMax > 0 ? (bot.cargo / bot.cargoMax) * 100 : 0;
-    if (cargoPct >= settings.cargoThreshold || (settings.stayOutUntilFull && cargoPct >= 95)) {
-      ctx.log("system", `Cargo at ${cargoPct.toFixed(1)}% — returning to deposit`);
-      yield "return_home";
+      case "AT_HOME_DEPOSIT": {
+        await ensureDocked(ctx);
+        await depositNonFuelCargo(ctx);
+        stateData.state = "RESUPPLY";
+        break;
+      }
 
-      // Use return route if configured in active profile
-      if (activeRoute && activeRoute.returnRouteSystems && activeRoute.returnRouteSystems.length > 0) {
-        ctx.log("system", `Using return route from profile: ${activeRoute.name}`);
-        const routeSuccess = await navigateRouteSystems(ctx, activeRoute.returnRouteSystems, settings, "return");
-        if (!routeSuccess) {
-          ctx.log("error", "Return route failed — trying direct navigation to home");
+      case "RESUPPLY": {
+        await doResupply(ctx, settings, stateData.cachedModules);
+        
+        // After resupply, decide next action
+        if (stateData.activeRoute) {
+          const routeTargetSystem = stateData.activeRoute.pathfinderTargetSystem
+            ? resolveSystemId(stateData.activeRoute.pathfinderTargetSystem)
+            : (stateData.activeRoute.destinationSystem ? resolveSystemId(stateData.activeRoute.destinationSystem) : null);
+          
+          const atRouteTarget = !!routeTargetSystem && bot.system === routeTargetSystem;
+          
+          if (atRouteTarget) {
+            stateData.target = getRouteProfileTarget(settings, bot, stateData.activeRoute);
+            if (stateData.target) {
+              stateData.state = "TRAVEL_TO_POI";
+            } else {
+              stateData.state = "TRAVELING_OUTBOUND";
+            }
+          } else {
+            stateData.state = "TRAVELING_OUTBOUND";
+          }
         } else {
-          // Check if we're home
-          const homeSystem = settings.systemOre || settings.system || settings.homeSystem;
-          if (homeSystem && bot.system === homeSystem) {
-            await ensureDocked(ctx);
-            await depositNonFuelCargo(ctx);
-            await collectFromStorage(ctx);
-            await ensureGlassMinerResupply(ctx);
-            await ensureAmmoLoaded(ctx, 5, 3, 1, 25);
-            await ensureUndocked(ctx);
-            await enableCloakingIfPossible(ctx, cachedModules);
+          stateData.state = "TRAVELING_OUTBOUND";
+        }
+        break;
+      }
+
+      case "TRAVELING_OUTBOUND": {
+        if (!stateData.activeRoute) {
+          // No route - find target automatically
+          await refreshLocationAndCargo(ctx);
+          
+          // Detect mining capabilities
+          const detectedMiningType = await detectMiningType(ctx, stateData.cachedModules);
+          stateData.miningType = settings.autoDetectMiningType ? (detectedMiningType || "ore") : settings.miningType;
+          
+          const deepCoreCap = await getDeepCoreCapability(ctx, stateData.fieldTestActive);
+          stateData.hasModulatedLaser = await hasModulatedMiningLaser(ctx, stateData.cachedModules);
+          const hasDampedHead = await hasDampedMiningHead(ctx, stateData.cachedModules);
+          stateData.bypassPowerLimits = stateData.hasModulatedLaser || hasDampedHead;
+          stateData.totalMiningPower = getTotalMiningPower(stateData.cachedModules);
+          
+          const radioactiveCap = getRadioactiveCapabilityCached(stateData.cachedModules);
+          stateData.canMineHiddenRadioactive = stateData.miningType === "radioactive" && 
+            (radioactiveCap.canMineHiddenRadioactive || 
+             (radioactiveCap.canMineBasicRadioactive && await hasDeepCoreSurveyScanner(ctx)));
+          stateData.canMineHiddenIce = stateData.miningType === "ice" && deepCoreCap.hasExtractor;
+          
+          const blacklist = getMiningBlacklist(bot, settings, bot.isCloaked);
+          
+          stateData.target = await findBestMiningTarget(
+            ctx,
+            settings,
+            stateData.miningType,
+            stateData.totalMiningPower,
+            blacklist,
+            stateData.canMineHiddenRadioactive,
+            stateData.canMineHiddenIce,
+            stateData.bypassPowerLimits,
+            stateData.fieldTestActive,
+            stateData.cachedModules,
+            undefined
+          );
+          
+          if (stateData.target) {
+            ctx.log("mining", `Auto-found target: ${stateData.target.resourceId} at ${stateData.target.poiName} (${stateData.target.systemId})`);
+            stateData.state = "TRAVEL_TO_POI";
+          } else {
+            ctx.log("mining", "No viable mining target found — waiting");
+            await ctx.sleep(settings.deepSleepIntervalMin * 60 * 1000);
+          }
+        } else if (await executeOutboundRoute(ctx, settings, stateData.activeRoute)) {
+          // Check if pathfinder jump is needed
+          if (stateData.activeRoute.usePathfinderJump && stateData.activeRoute.pathfinderStartSystem && stateData.activeRoute.pathfinderTargetSystem) {
+            stateData.state = "PATHFINDER_JUMP";
+          } else {
+            // At target system, go to POI
+            stateData.target = getRouteProfileTarget(settings, bot, stateData.activeRoute);
+            if (stateData.target) {
+              stateData.state = "TRAVEL_TO_POI";
+            } else {
+              // Auto-find in current system
+              const blacklist = getMiningBlacklist(bot, settings, bot.isCloaked);
+              const detectedMiningType = await detectMiningType(ctx, stateData.cachedModules);
+              stateData.miningType = settings.autoDetectMiningType ? (detectedMiningType || "ore") : settings.miningType;
+              
+              stateData.target = await findBestMiningTarget(
+                ctx,
+                settings,
+                stateData.miningType,
+                stateData.totalMiningPower,
+                blacklist,
+                stateData.canMineHiddenRadioactive,
+                stateData.canMineHiddenIce,
+                stateData.bypassPowerLimits,
+                stateData.fieldTestActive,
+                stateData.cachedModules,
+                bot.system
+              );
+              
+              if (stateData.target) {
+                stateData.state = "TRAVEL_TO_POI";
+              } else {
+                ctx.log("mining", "No viable mining target in target system — waiting");
+                await ctx.sleep(settings.deepSleepIntervalMin * 60 * 1000);
+              }
+            }
+          }
+        } else {
+          // Outbound route failed
+          await ctx.sleep(settings.deepSleepIntervalMin * 60 * 1000);
+        }
+        break;
+      }
+
+      case "PATHFINDER_JUMP": {
+        yield "pathfinder_jump";
+        if (stateData.activeRoute && await executePathfinderJumpOutbound(ctx, settings, stateData.activeRoute)) {
+          stateData.target = getRouteProfileTarget(settings, bot, stateData.activeRoute);
+          if (stateData.target) {
+            stateData.state = "TRAVEL_TO_POI";
+          } else {
+            // Auto-find in current system after jump
+            const blacklist = getMiningBlacklist(bot, settings, bot.isCloaked);
+            const detectedMiningType = await detectMiningType(ctx, stateData.cachedModules);
+            stateData.miningType = settings.autoDetectMiningType ? (detectedMiningType || "ore") : settings.miningType;
+            
+            stateData.target = await findBestMiningTarget(
+              ctx,
+              settings,
+              stateData.miningType,
+              stateData.totalMiningPower,
+              blacklist,
+              stateData.canMineHiddenRadioactive,
+              stateData.canMineHiddenIce,
+              stateData.bypassPowerLimits,
+              stateData.fieldTestActive,
+              stateData.cachedModules,
+              bot.system
+            );
+            
+            if (stateData.target) {
+              stateData.state = "TRAVEL_TO_POI";
+            } else {
+              ctx.log("mining", "No viable mining target after pathfinder jump — waiting");
+              await ctx.sleep(settings.deepSleepIntervalMin * 60 * 1000);
+            }
+          }
+        } else {
+          await ctx.sleep(settings.deepSleepIntervalMin * 60 * 1000);
+        }
+        break;
+      }
+
+      case "TRAVEL_TO_POI": {
+        if (stateData.target && await travelToTargetPoi(ctx, stateData.target, settings)) {
+          // Detect mining type if not already set
+          if (stateData.miningType === "ore" && settings.autoDetectMiningType) {
+            const detectedMiningType = await detectMiningType(ctx, stateData.cachedModules);
+            stateData.miningType = detectedMiningType || "ore";
+          }
+          
+          // Start mining session
+          const sysData = mapStore.getSystem(stateData.target.systemId);
+          stateData.session = createMiningSession({
+            botUsername: bot.username,
+            miningType: stateData.miningType,
+            targetResourceId: stateData.target.resourceId,
+            targetResourceName: stateData.target.resourceId,
+            targetSystemId: stateData.target.systemId,
+            targetSystemName: sysData?.name || stateData.target.systemId,
+            targetPoiId: stateData.target.poiId,
+            targetPoiName: stateData.target.poiName,
+            homeSystem: settings.homeSystem,
+            isQuotaDriven: false,
+          });
+          await startMiningSession(stateData.session);
+          
+          if (settings.enableCoordination) {
+            registerCoordinationTarget(bot.username, stateData.target.systemId, stateData.target.poiId);
+          }
+          
+          stateData.miningCycle = 0;
+          stateData.state = "MINING";
+        } else {
+          ctx.log("error", "Failed to travel to target POI");
+          await ctx.sleep(10000);
+        }
+        break;
+      }
+
+      case "MINING": {
+        if (!stateData.target) {
+          stateData.state = "STARTUP";
+          break;
+        }
+        
+        stateData.miningCycle++;
+        
+        // Check cargo
+        await bot.refreshCargo();
+        const cargoPct = bot.cargoMax > 0 ? (bot.cargo / bot.cargoMax) * 100 : 0;
+        if (cargoPct >= settings.cargoThreshold || (settings.stayOutUntilFull && cargoPct >= 95)) {
+          ctx.log("mining", `Cargo full (${cargoPct.toFixed(1)}%) — ending mining session`);
+          stateData.state = "RETURNING_HOME";
+          break;
+        }
+        
+        // Mine
+        yield "mine";
+        ctx.log("mining", `Mining cycle #${stateData.miningCycle} - ${stateData.target.resourceId}`);
+        
+        const mineResp = await runLibCommand(bot.commands.spacemolt.mine());
+        
+        // Check for battle notifications
+        if (mineResp.notifications && Array.isArray(mineResp.notifications)) {
+          const battleState: BattleState = {
+            inBattle: false,
+            battleId: null,
+            battleStartTick: null,
+            lastHitTick: null,
+            isFleeing: false,
+          };
+          const battleDetected = await handleBattleNotifications(ctx, mineResp.notifications, battleState);
+          if (battleDetected) {
+            ctx.log("combat", "Battle detected while mining - engaging!");
+            broadcastGlassMinerHelpRequest(ctx);
+          }
+        }
+        
+        if (mineResp.error) {
+          const errMsg = mineResp.error.message.toLowerCase();
+          if (mineResp.error.code === "battle_interrupt" || errMsg.includes("interrupted by battle") || errMsg.includes("interrupted by combat")) {
+            ctx.log("combat", `Mine interrupted by battle! ${mineResp.error.message} - engaging!`);
             continue;
           }
+          
+          if (errMsg.includes("depleted") || errMsg.includes("empty") || errMsg.includes("no more")) {
+            ctx.log("mining", `Deposit depleted — ending session`);
+            stateData.forceReturnHome = true;
+            stateData.depletionTarget = { systemId: stateData.target.systemId, poiId: stateData.target.poiId };
+            stateData.state = "RETURNING_HOME";
+            break;
+          }
+          if (errMsg.includes("too sparse") || errMsg.includes("deposit_too_sparse")) {
+            ctx.log("error", "Deposit too sparse for current mining array — equipment power exceeds deposit density");
+            stateData.forceReturnHome = true;
+            stateData.depletionTarget = { systemId: stateData.target.systemId, poiId: stateData.target.poiId };
+            stateData.state = "RETURNING_HOME";
+            break;
+          }
+          ctx.log("error", `Mine failed: ${mineResp.error.message}`);
+          await ctx.sleep(5000);
+          continue;
         }
-      }
-      
-      // Handle pathfinder return jump if configured
-      if (activeRoute && activeRoute.usePathfinderJump && activeRoute.pathfinderReturnStartSystem && activeRoute.pathfinderReturnTargetSystem) {
-        const startSystemId = resolveSystemId(activeRoute.pathfinderReturnStartSystem);
-        const targetSystemId = resolveSystemId(activeRoute.pathfinderReturnTargetSystem);
         
-        if (startSystemId && targetSystemId) {
-          // Navigate to return pathfinder start system if needed
-          if (bot.system !== startSystemId) {
-            const safetyOpts = {
-              fuelThresholdPct: 10,
-              hullThresholdPct: settings.repairThreshold,
-              autoCloak: settings.enableCloak,
-              skipBlacklist: false,
-              isCombatBot: true,
-              joinBattles: true,
-            };
-            const arrived = await navigateToSystem(ctx, startSystemId, safetyOpts);
-            if (!arrived) {
-              ctx.log("error", `Could not reach pathfinder return start system ${startSystemId}`);
+        // Parse and log mining result
+        let { oreId, oreName } = parseOreFromMineResult(mineResp.result);
+        const cargoDelta = parseOreFromCargoDelta(mineResp.result, bot.inventory, stateData.target.resourceId);
+        
+        if (!oreId && mineResp.result && typeof mineResp.result === "object") {
+          const raw = mineResp.result as Record<string, unknown>;
+          const keys = Object.keys(raw);
+          const nested = raw.details && typeof raw.details === "object"
+            ? Object.keys(raw.details as Record<string, unknown>)
+            : null;
+          ctx.log("debug", `parseOreFromMineResult found no ore: topKeys=${keys.join(",")}${nested ? ` detailsKeys=${nested.join(",")}` : ""}`);
+          
+          if (cargoDelta.oreId) {
+            ctx.log("debug", `parseOreFromCargoDelta recovered ore: ${cargoDelta.oreId}`);
+            oreId = cargoDelta.oreId;
+            oreName = cargoDelta.oreName || cargoDelta.oreId;
+          }
+        }
+        
+        if (mineResp.result && typeof mineResp.result === "object") {
+          const result = mineResp.result as Record<string, unknown>;
+          const responseData = (result.details as Record<string, unknown>) || result;
+          const explicitQty = (responseData.quantity as number) ?? (responseData.amount as number);
+          const quantity = (explicitQty != null && explicitQty > 0)
+            ? explicitQty
+            : (cargoDelta.oreId && cargoDelta.quantity > 0 ? cargoDelta.quantity : 1);
+          const richness = (responseData.richness as number) ?? 0;
+          const resourceType = (responseData.resource_type as string) ?? (responseData.type as string) ?? "";
+          const poiName = (typeof responseData.poi_name === "string" ? responseData.poi_name : undefined) ?? (typeof responseData.location === "string" ? responseData.location : undefined) ?? stateData.target.poiName ?? "";
+          
+          const summaryParts = [`Mined ${quantity}x ${oreName || "unknown"}`];
+          if (poiName) summaryParts.push(`@ ${poiName}`);
+          if (richness > 0) summaryParts.push(`[richness: ${richness}]`);
+          if (resourceType) summaryParts.push(`[type: ${resourceType}]`);
+          if (oreId && oreId !== oreName) summaryParts.push(`[id: ${oreId}]`);
+          
+          ctx.log("mining", `${summaryParts.join(" ")}`);
+          
+          const xpGained = responseData.xp_gained as Record<string, number> | undefined;
+          if (xpGained && Object.keys(xpGained).length > 0) {
+            const xpParts = Object.entries(xpGained)
+              .map(([skill, amount]) => `${skill}: +${amount}`)
+              .join(", ");
+            ctx.log("mining", `Skill XP gained: ${xpParts}`);
+          }
+        } else if (oreId) {
+          ctx.log("mining", `Mined ${oreName}`);
+        }
+        
+        if (oreId && bot.poi) {
+          mapStore.recordMiningYield(bot.system, bot.poi, { item_id: oreId, name: oreName });
+          bot.stats.totalMined++;
+          
+          const activeJettisonList = getJettisonListForMiningType(settings, stateData.miningType);
+          if (activeJettisonList.includes(oreId)) {
+            ctx.log("mining", `Jettisoning unwanted ${oreId}`);
+            await bot.exec("jettison", { item_id: oreId, quantity: bot.inventory.find(i => i.itemId === oreId)?.quantity || 1 });
+          }
+        }
+        
+        await updateMiningSession(bot.username, { cyclesMined: stateData.miningCycle });
+        if (oreId) {
+          await updateMiningSession(bot.username, { 
+            resourcesMined: { [oreId]: (stateData.session.resourcesMined[oreId] || 0) + 1 }
+          });
+        }
+        
+        await ctx.sleep(2000);
+        break;
+      }
+
+      case "RETURNING_HOME": {
+        await completeMiningSession(bot.username);
+        if (stateData.target) {
+          unregisterCoordinationTarget(bot.username, stateData.target.systemId, stateData.target.poiId);
+        }
+        
+        if (stateData.forceReturnHome) {
+          stateData.forceReturnHome = false;
+          const homeSystem = settings.systemOre || settings.system || settings.homeSystem;
+          
+          if (homeSystem && !settings.mineOnly) {
+            // Execute return route / pathfinder return
+            yield "pathfinder_return_jump";
+            const returned = await executeReturnRoute(ctx, settings, stateData.activeRoute);
+            
+            if (returned && bot.system === homeSystem) {
+              await ensureDocked(ctx);
+              await depositNonFuelCargo(ctx);
+              await collectFromStorage(ctx);
+              await ensureGlassMinerResupply(ctx);
+              await ensureAmmoLoaded(ctx, 5, 3, 1, 25);
+              await tryRefuel(ctx, { skipApprovedCheck: true });
+              
+              // Wait for replenish while docked
+              if (stateData.depletionTarget) {
+                await waitForReplenish(ctx, settings, stateData.depletionTarget);
+              }
+              
+              // Check fuel after wait
+              await bot.refreshShip();
+              const postWaitFuelPct = bot.maxFuel > 0 ? (bot.fuel / bot.maxFuel) * 100 : 100;
+              if (postWaitFuelPct <= settings.refuelThreshold) {
+                ctx.log("warn", `Fuel still at ${postWaitFuelPct.toFixed(1)}% after docked refuel — staying docked`);
+                stateData.state = "WAITING_REPLENISH";
+                break;
+              }
+              
+              await ensureUndocked(ctx);
+              await ensureCloaked(ctx, stateData.cachedModules);
+              
+              // Advance route cursor for multi-select
+              if (activeRouteList.length > 1) {
+                stateData.routeCursor = (stateData.routeCursor + 1) % activeRouteList.length;
+                stateData.passStartCursor = stateData.routeCursor;
+              }
+              
+              stateData.depletionTarget = null;
+              stateData.state = "STARTUP";
+            } else {
+              // Couldn't reach home, still wait out depletion timer
+              if (stateData.depletionTarget) {
+                await waitForReplenish(ctx, settings, stateData.depletionTarget);
+              }
+              stateData.depletionTarget = null;
+              stateData.state = "STARTUP";
+            }
+          } else if (!homeSystem) {
+            ctx.log("warn", "No home system configured — waiting for POI to replenish");
+            if (stateData.depletionTarget) {
+              await waitForReplenish(ctx, settings, stateData.depletionTarget);
+            }
+            stateData.depletionTarget = null;
+            stateData.state = "STARTUP";
+          }
+        } else {
+          // Normal cargo-full return
+          yield "return_home";
+          const returned = await executeReturnRoute(ctx, settings, stateData.activeRoute);
+          
+          if (returned) {
+            const homeSystem = settings.systemOre || settings.system || settings.homeSystem;
+            if (homeSystem && bot.system === homeSystem) {
+              await ensureDocked(ctx);
+              await depositNonFuelCargo(ctx);
+              await collectFromStorage(ctx);
+              await ensureGlassMinerResupply(ctx);
+              await ensureAmmoLoaded(ctx, 5, 3, 1, 25);
+              await ensureUndocked(ctx);
+              await ensureCloaked(ctx, stateData.cachedModules);
             }
           }
           
-          if (bot.system === startSystemId) {
-            let bearing = activeRoute.pathfinderReturnBearing;
-            if (bearing === undefined) {
-              bearing = calculateRouteBearing(startSystemId, targetSystemId);
-            }
-            
-            if (bearing !== undefined) {
-              const originPos = getSystemPosition(startSystemId);
-              ctx.log("system", `Executing pathfinder return jump at bearing ${bearing.toFixed(2)}°...`);
-              yield "pathfinder_return_jump";
-              const jumpResult = await executePathfinderJump(ctx, bearing, originPos);
-              
-              if (jumpResult.success) {
-                ctx.log("system", `Pathfinder return jump successful, landed in ${jumpResult.landedSystem}`);
-              }
-            }
+          // Advance route cursor for multi-select
+          if (activeRouteList.length > 1) {
+            stateData.routeCursor = (stateData.routeCursor + 1) % activeRouteList.length;
+            stateData.passStartCursor = stateData.routeCursor;
           }
+          
+          stateData.state = "STARTUP";
         }
+        break;
       }
-      
-      // Fallback to direct navigation to home system
-      const homeSystem = settings.systemOre || settings.system || settings.homeSystem;
-      const homeStation = settings.depositBot;
-      if (homeSystem) {
-        const safetyOpts = {
-          fuelThresholdPct: 10,
-          hullThresholdPct: settings.repairThreshold,
-          autoCloak: true,
-          skipBlacklist: false,
-          isCombatBot: true,
-          joinBattles: true,
-        };
-        const arrived = await navigateToSystem(ctx, homeSystem, safetyOpts);
-        if (arrived) {
-          await ensureDocked(ctx);
-          // Unload the valuable cargo FIRST (before withdrawing supplies) so it
-          // is never left sitting in a full hold while undocked.
-          await depositNonFuelCargo(ctx);
-          await collectFromStorage(ctx);
-          await ensureGlassMinerResupply(ctx);
-          await ensureAmmoLoaded(ctx, 5, 3, 1, 25);
-          await ensureUndocked(ctx);
-          // Re-cloak after undocking so we are never exposed at base.
-          await enableCloakingIfPossible(ctx, cachedModules);
-        }
+
+      case "WAITING_REPLENISH": {
+        // Just wait docked, refuel will be retried on next loop
+        await ctx.sleep(60000);
+        break;
       }
-      // Route complete — advance to next selected route (multi-select).
-      if (activeRouteList.length > 1) {
-        routeCursor = (routeCursor + 1) % activeRouteList.length;
-        passStartCursor = routeCursor;
-      }
-      continue;
-    }
 
-    // Mine-only mode: when enabled, skip all travel. If we are already inside a
-    // seam_glass POI, mine it and keep shields/hull topped up while the POI's
-    // hazard zone drains them. Never navigate, jump, or travel to a POI.
-    let target: { systemId: string; poiId: string; resourceId: string; poiName: string } | null = null;
-    if (settings.mineOnly) {
-      const mineOnlyTarget = getCurrentSeamGlassTarget(settings, bot);
-      if (!mineOnlyTarget) {
-        ctx.log("system", "Mine-only mode enabled — not in a seam_glass POI; holding position");
-        if (await fullTimeShieldMonitor(ctx, settings)) {
-          await ctx.sleep(2000);
-          continue;
-        }
-        await ctx.sleep(15000);
-        continue;
-      }
-      ctx.log("mining", `Mine-only mode — mining ${mineOnlyTarget.resourceId} at ${mineOnlyTarget.poiName} (${mineOnlyTarget.systemId})`);
-      target = mineOnlyTarget;
-    }
-
-    // Detect mining type
-    const detectedMiningType = await detectMiningType(ctx, cachedModules);
-    let miningType: MiningType;
-    if (settings.autoDetectMiningType) {
-      miningType = detectedMiningType || "ore";
-    } else {
-      miningType = settings.miningType;
-    }
-    
-    if (!detectedMiningType && settings.autoDetectMiningType) {
-      // No mining equipment recognized. Re-cache once, then back off so we don't
-      // hammer get_ship (the game server null-returns extra calls per tick).
-      ctx.log("warn", "No mining equipment recognized — re-caching ship modules and backing off");
-      cachedModules = await cacheShipModules(ctx);
-      await ctx.sleep(30000);
-      continue;
-    }
-
-    // Deep core capability
-    const deepCoreCap = await getDeepCoreCapability(ctx, fieldTestActive);
-    const useDeepCore = deepCoreCap.canMineVisibleDeepCore;
-    const canMineHiddenPois = deepCoreCap.canMineHidden;
-    hasModulatedLaser = await hasModulatedMiningLaser(ctx, cachedModules);
-    // Damped Mining Heads scale down to 1 power, so they (like the modulated
-    // laser) bypass the power-vs-deposit-density limits and can work a seam
-    // all the way to the server's reservation floor.
-    const hasDampedHead = await hasDampedMiningHead(ctx, cachedModules);
-    const bypassPowerLimits = hasModulatedLaser || hasDampedHead;
-    totalMiningPower = getTotalMiningPower(cachedModules);
-
-    // Radioactive capability
-    const radioactiveCap = getRadioactiveCapabilityCached(cachedModules);
-    const canMineHiddenRadioactive = miningType === "radioactive" && 
-      (radioactiveCap.canMineHiddenRadioactive || 
-       (radioactiveCap.canMineBasicRadioactive && await hasDeepCoreSurveyScanner(ctx)));
-    const canMineHiddenIce = miningType === "ice" && deepCoreCap.hasExtractor;
-
-    // Find mining target - use routing profile if active
-
-const routeTargetSystem = activeRoute
-      ? (activeRoute.pathfinderTargetSystem ? resolveSystemId(activeRoute.pathfinderTargetSystem) : (activeRoute.destinationSystem ? resolveSystemId(activeRoute.destinationSystem) : null))
-      : null;
-    const alreadyAtRouteTarget = !!routeTargetSystem && bot.system === routeTargetSystem;
-
-    // Non-mine-only modes navigate along the route profile's outbound route and
-    // optional pathfinder jump before mining. Mine-only mode skips all travel.
-    // If we already booted inside the route's target system, skip travel.
-    if (activeRoute && !settings.mineOnly && !alreadyAtRouteTarget) {
-      ctx.log("system", `Using routing profile: ${activeRoute.name}`);
-      
-      // Navigate outbound route systems
-      if (activeRoute.routeSystems && activeRoute.routeSystems.length > 0) {
-        const routeSuccess = await navigateRouteSystems(ctx, activeRoute.routeSystems, settings, "outbound");
-        if (!routeSuccess) {
-          ctx.log("error", "Outbound route failed — deep sleeping");
-          await ctx.sleep(settings.deepSleepIntervalMin * 60 * 1000);
-          continue;
-        }
-      }
-      
-      // Handle pathfinder jump to hazardous area
-      if (activeRoute.usePathfinderJump && activeRoute.pathfinderStartSystem && activeRoute.pathfinderTargetSystem) {
-        const startSystemId = resolveSystemId(activeRoute.pathfinderStartSystem);
-        const targetSystemId = resolveSystemId(activeRoute.pathfinderTargetSystem);
-        
-        if (!startSystemId || !targetSystemId) {
-          ctx.log("error", "Could not resolve pathfinder start/target systems");
-          await ctx.sleep(settings.deepSleepIntervalMin * 60 * 1000);
-          continue;
-        }
-        
-        // Navigate to pathfinder start system if not already there
-        if (bot.system !== startSystemId) {
-          ctx.log("travel", `Navigating to pathfinder start system ${startSystemId}...`);
-          const safetyOpts = {
-            fuelThresholdPct: settings.refuelThreshold,
-            hullThresholdPct: settings.repairThreshold,
-            autoCloak: settings.enableCloak,
-            skipBlacklist: false,
-            isCombatBot: true,
-            joinBattles: true,
-          };
-          const arrived = await navigateToSystem(ctx, startSystemId, safetyOpts);
-          if (!arrived) {
-            ctx.log("error", `Could not reach pathfinder start system ${startSystemId}`);
-            await ctx.sleep(settings.deepSleepIntervalMin * 60 * 1000);
-            continue;
-          }
-        }
-        
-        // Calculate bearing if not provided
-        let bearing = activeRoute.pathfinderBearing;
-        if (bearing === undefined) {
-          bearing = calculateRouteBearing(startSystemId, targetSystemId);
-          if (bearing === undefined) {
-            ctx.log("error", "Could not calculate bearing for pathfinder jump");
-            await ctx.sleep(settings.deepSleepIntervalMin * 60 * 1000);
-            continue;
-          }
-          ctx.log("system", `Calculated bearing: ${bearing.toFixed(2)}° from ${startSystemId} to ${targetSystemId}`);
-        } else {
-          ctx.log("system", `Using configured bearing: ${bearing}°`);
-        }
-        
-        // Get origin position for pathfinder jump
-        const originPos = getSystemPosition(startSystemId);
-        
-        // Execute pathfinder jump
-        ctx.log("system", `Executing pathfinder jump at bearing ${bearing.toFixed(2)}°...`);
-        yield "pathfinder_jump";
-        const jumpResult = await executePathfinderJump(ctx, bearing, originPos);
-        
-        if (!jumpResult.success) {
-          ctx.log("error", "Pathfinder jump failed — deep sleeping");
-          await ctx.sleep(settings.deepSleepIntervalMin * 60 * 1000);
-          continue;
-        }
-        
-        ctx.log("system", `Pathfinder jump successful, landed in ${jumpResult.landedSystem}`);
-        
-        // Verify we're in the target system
-        if (jumpResult.landedSystem !== targetSystemId) {
-          ctx.log("warn", `Landed in ${jumpResult.landedSystem}, expected ${targetSystemId} — continuing anyway`);
-        }
-      }
-      
-      // Set target from route profile
-      if (!target) {
-        target = getRouteProfileTarget(settings, bot, activeRoute);
-        if (target) {
-          ctx.log("system", `Target from route profile: ${target.resourceId} at ${target.poiName} (${target.systemId})`);
-        }
-      }
-    }
-
-    // Fallback to automatic target finding if no route profile or profile didn't set target
-    if (!target) {
-      // If the active route pins a simple destination (no pathfinder jump), keep
-      // the search inside that system so "just set a destination" works: the
-      // normal navigation below uses find_route, which traverses faction jump
-      // gates as ordinary connections — no pathfinder required.
-      let pinnedSystemId: string | undefined;
-      if (activeRoute && !activeRoute.usePathfinderJump && activeRoute.destinationSystem) {
-        pinnedSystemId = resolveSystemId(activeRoute.destinationSystem) || undefined;
-        if (pinnedSystemId) {
-          ctx.log("system", `Route profile pins destination ${pinnedSystemId} — searching for a mining target there`);
-        }
-      }
-      target = await findBestMiningTarget(
-        ctx,
-        settings,
-        miningType,
-        totalMiningPower,
-        blacklist,
-        canMineHiddenRadioactive,
-        canMineHiddenIce,
-        bypassPowerLimits,
-        fieldTestActive,
-        cachedModules,
-        pinnedSystemId
-      );
-    }
-
-    if (!target) {
-      ctx.log("mining", "No viable mining target found — deep sleeping");
-      // If we are stuck in a frontier (pathfinder-only) system, try to jump
-      // back out using this route's configured return path before giving up.
-      if (activeRoute && activeRoute.usePathfinderJump && activeRoute.pathfinderReturnStartSystem && activeRoute.pathfinderReturnTargetSystem) {
-        const pfStart = resolveSystemId(activeRoute.pathfinderReturnStartSystem);
-        const pfTarget = resolveSystemId(activeRoute.pathfinderReturnTargetSystem);
-        if (pfStart && pfTarget) {
-          if (bot.system !== pfStart) {
-            // already elsewhere; nothing to do
-          } else {
-            let bearing = activeRoute.pathfinderReturnBearing;
-            if (bearing === undefined) bearing = calculateRouteBearing(pfStart, pfTarget);
-            if (bearing !== undefined) {
-              const originPos = getSystemPosition(pfStart);
-              ctx.log("system", `Attempting pathfinder return jump to exit frontier system (${bearing.toFixed(2)}°)...`);
-              yield "pathfinder_return_jump";
-              const jumpResult = await executePathfinderJump(ctx, bearing, originPos);
-              if (jumpResult.success) {
-                ctx.log("system", `Exited to ${jumpResult.landedSystem} — re-evaluating`);
-                continue;
-              } else {
-                // Jump failed (often due to combat) — stay on this route and
-                // back off instead of abandoning it for the next route.
-                await ctx.sleep(settings.deepSleepIntervalMin * 60 * 1000);
-                continue;
-              }
-            }
-          }
-        }
-      }
-// With multiple routes, try the next route before applying a cooldown — but
-      // only when we are not sitting in this route's own target system, which
-      // must be resolved in place rather than abandoned.
-      const _rts = activeRoute
-        ? (activeRoute.pathfinderTargetSystem ? resolveSystemId(activeRoute.pathfinderTargetSystem) : (activeRoute.destinationSystem ? resolveSystemId(activeRoute.destinationSystem) : null))
-        : null;
-      const _inOwnTarget = !!_rts && bot.system === _rts;
-      if (!_inOwnTarget && activeRouteList.length > 1) {
-        const nextCursor = (routeCursor + 1) % activeRouteList.length;
-        if (nextCursor !== passStartCursor) {
-          routeCursor = nextCursor;
-          continue;
-        }
-      }
-      await ctx.sleep(settings.deepSleepIntervalMin * 60 * 1000);
-      continue;
-    }
-
-    ctx.log("mining", `Target: ${target.resourceId} at ${target.poiName} (${target.systemId})`);
-
-    // Navigate to target system (never travels in mine-only mode)
-    if (!settings.mineOnly && bot.system !== target.systemId) {
-      yield "navigate";
-      const safetyOpts = {
-        fuelThresholdPct: settings.refuelThreshold,
-        hullThresholdPct: settings.repairThreshold,
-        autoCloak: true,
-        skipBlacklist: false,
-        isCombatBot: true,
-        joinBattles: true,
-      };
-      const arrived = await navigateToSystem(ctx, target.systemId, safetyOpts);
-      if (!arrived) {
-        ctx.log("error", `Could not reach ${target.systemId}`);
+      case "DEAD": {
         await ctx.sleep(30000);
-        continue;
-      }
-    }
-
-    // Travel to POI (never travels in mine-only mode)
-    if (!settings.mineOnly && bot.poi !== target.poiId) {
-      yield "travel";
-      const travelResp = await bot.exec("travel", { target_poi: target.poiId });
-      if (travelResp.error && !travelResp.error.message.includes("already")) {
-        ctx.log("error", `Travel to POI failed: ${travelResp.error.message}`);
-        await ctx.sleep(10000);
-        continue;
-      }
-      bot.poi = target.poiId;
-      await ctx.sleep(2000);
-    }
-
-    // Start mining session
-    const sysData = mapStore.getSystem(target.systemId);
-    const session = createMiningSession({
-      botUsername: bot.username,
-      miningType,
-      targetResourceId: target.resourceId,
-      targetResourceName: target.resourceId,
-      targetSystemId: target.systemId,
-      targetSystemName: sysData?.name || target.systemId,
-      targetPoiId: target.poiId,
-      targetPoiName: target.poiName,
-      homeSystem: settings.homeSystem,
-      isQuotaDriven: false,
-    });
-    await startMiningSession(session);
-
-    // Register with coordination system
-    if (settings.enableCoordination) {
-      registerCoordinationTarget(bot.username, target.systemId, target.poiId);
-    }
-
-    // Mining loop
-    let miningCycle = 0;
-    while (bot.state === "running") {
-      miningCycle++;
-      
-      // Full-time shield monitoring during mining
-      if (await fullTimeShieldMonitor(ctx, settings)) {
-        ctx.log("combat", "Hull critical during mining — ending session to return home / flee");
+        stateData.state = "STARTUP";
         break;
       }
-
-      // Check for threats
-      const threatHandled = await checkAndHandleNearbyThreats(ctx, settings);
-      if (threatHandled) {
-        await ctx.sleep(2000);
-        continue;
-      }
-
-      // Check cargo
-await bot.refreshCargo();
-      const cargoPct = bot.cargoMax > 0 ? (bot.cargo / bot.cargoMax) * 100 : 0;
-      if (cargoPct >= settings.cargoThreshold || (settings.stayOutUntilFull && cargoPct >= 95)) {
-        ctx.log("mining", `Cargo full (${cargoPct.toFixed(1)}%) — ending mining session`);
-        break;
-      }
-
-      // Mine
-      yield "mine";
-      ctx.log("mining", `Mining cycle #${miningCycle} - ${target.resourceId}`);
-      
-      const mineResp = await runLibCommand(bot.commands.spacemolt.mine());
-
-      // Check for battle notifications after mining
-      if (mineResp.notifications && Array.isArray(mineResp.notifications)) {
-        const battleState: BattleState = {
-          inBattle: false,
-          battleId: null,
-          battleStartTick: null,
-          lastHitTick: null,
-          isFleeing: false,
-        };
-         const battleDetected = await handleBattleNotifications(ctx, mineResp.notifications, battleState);
-         if (battleDetected) {
-           ctx.log("combat", "Battle detected while mining - engaging!");
-           broadcastGlassMinerHelpRequest(ctx);
-         }
-      }
-
-      if (mineResp.error) {
-        const errMsg = mineResp.error.message.toLowerCase();
-        // CRITICAL: Check for battle interrupt - stop mining immediately
-        if (mineResp.error.code === "battle_interrupt" || errMsg.includes("interrupted by battle") || errMsg.includes("interrupted by combat")) {
-          ctx.log("combat", `Mine interrupted by battle! ${mineResp.error.message} - engaging!`);
-          continue;
-        }
-        
-        if (errMsg.includes("depleted") || errMsg.includes("empty") || errMsg.includes("no more")) {
-          ctx.log("mining", `Deposit depleted — ending session`);
-          // On a fixed route the seam is the whole trip, so head home to let it
-          // replenish. In auto mode, just end the session and pick a new target.
-          if (activeRoute) forceReturnHome = true;
-          break;
-        }
-        if (errMsg.includes("too sparse") || errMsg.includes("deposit_too_sparse")) {
-          ctx.log("error", "Deposit too sparse for current mining array — equipment power exceeds deposit density (seam worked to the server floor)");
-          // The seam is exhausted down to the server's reservation floor; leave
-          // and let it replenish rather than retrying the same POI forever.
-          forceReturnHome = true;
-          break;
-        }
-        ctx.log("error", `Mine failed: ${mineResp.error.message}`);
-        await ctx.sleep(5000);
-        continue;
-      }
-
-      let { oreId, oreName } = parseOreFromMineResult(mineResp.result);
-
-      // Self-diagnosing guard: if we still can't identify the mined resource
-      // despite a successful mine, dump the raw result so the shape mismatch
-      // is visible instead of silently logging "unknown".
-      // Also compute the cargo delta every time — it both identifies the ore
-      // AND yields the true mined quantity for harvest responses (ice/gas),
-      // which return a full game-state delta with no explicit `quantity` field.
-      const cargoDelta = parseOreFromCargoDelta(mineResp.result, bot.inventory, target.resourceId);
-      if (!oreId && mineResp.result && typeof mineResp.result === "object") {
-        const raw = mineResp.result as Record<string, unknown>;
-        const keys = Object.keys(raw);
-        const nested = raw.details && typeof raw.details === "object"
-          ? Object.keys(raw.details as Record<string, unknown>)
-          : null;
-        ctx.log("debug", `parseOreFromMineResult found no ore: topKeys=${keys.join(",")}${nested ? ` detailsKeys=${nested.join(",")}` : ""}`);
-
-        // FALLBACK: the mine response can be a full game-state delta
-        // (top-level ship,cargo,queue,skills) with no details/item block.
-        // Identify the mined ore by diffing the post-mine cargo against the
-        // known pre-mine inventory. Falls back to the quota target resource.
-        if (cargoDelta.oreId) {
-          ctx.log("debug", `parseOreFromCargoDelta recovered ore: ${cargoDelta.oreId}`);
-          oreId = cargoDelta.oreId;
-          oreName = cargoDelta.oreName || cargoDelta.oreId;
-        }
-      }
-
-      // MINING RESULT SUMMARY: Log exactly what was mined for visibility
-      // The mine response may be nested under 'details' field per OpenAPI spec
-      if (mineResp.result && typeof mineResp.result === "object") {
-        const result = mineResp.result as Record<string, unknown>;
-        const responseData = (result.details as Record<string, unknown>) || result;
-        // Prefer the explicit quantity from the response. Harvest responses
-        // (ice/gas) are a full game-state delta with no quantity field, so fall
-        // back to the cargo-delta amount (the real mined count). Default to 1.
-        const explicitQty = (responseData.quantity as number) ?? (responseData.amount as number);
-        const quantity = (explicitQty != null && explicitQty > 0)
-          ? explicitQty
-          : (cargoDelta.oreId && cargoDelta.quantity > 0 ? cargoDelta.quantity : 1);
-        const richness = (responseData.richness as number) ?? 0;
-        const resourceType = (responseData.resource_type as string) ?? (responseData.type as string) ?? "";
-        const poiName = (typeof responseData.poi_name === "string" ? responseData.poi_name : undefined) ?? (typeof responseData.location === "string" ? responseData.location : undefined) ?? target.poiName ?? "";
-        
-        // Build a detailed summary of what was mined
-        const summaryParts = [`Mined ${quantity}x ${oreName || "unknown"}`];
-        if (poiName) summaryParts.push(`@ ${poiName}`);
-        if (richness > 0) summaryParts.push(`[richness: ${richness}]`);
-        if (resourceType) summaryParts.push(`[type: ${resourceType}]`);
-        if (oreId && oreId !== oreName) summaryParts.push(`[id: ${oreId}]`);
-        
-        ctx.log("mining", `${summaryParts.join(" ")}`);
-        
-        // SKILL XP DISPLAY: Show skill gains from the mine response
-        const xpGained = responseData.xp_gained as Record<string, number> | undefined;
-        if (xpGained && Object.keys(xpGained).length > 0) {
-          const xpParts = Object.entries(xpGained)
-            .map(([skill, amount]) => `${skill}: +${amount}`)
-            .join(", ");
-          ctx.log("mining", `Skill XP gained: ${xpParts}`);
-        }
-      } else if (oreId) {
-        // Fallback if result structure is unexpected
-        ctx.log("mining", `Mined ${oreName}`);
-      }
-      
-      if (oreId && bot.poi) {
-        mapStore.recordMiningYield(bot.system, bot.poi, { item_id: oreId, name: oreName });
-        bot.stats.totalMined++;
-
-        // JETTISON: If the mined ore is in the jettison list, dump it immediately
-        const activeJettisonList = getJettisonListForMiningType(settings, miningType);
-        if (activeJettisonList.includes(oreId)) {
-          ctx.log("mining", `Jettisoning unwanted ${oreId}`);
-          await bot.exec("jettison", { item_id: oreId, quantity: bot.inventory.find(i => i.itemId === oreId)?.quantity || 1 });
-        }
-      }
-
-      // Update mining session
-      await updateMiningSession(bot.username, { cyclesMined: miningCycle });
-      if (oreId) {
-        await updateMiningSession(bot.username, { 
-          resourcesMined: { [oreId]: (session.resourcesMined[oreId] || 0) + 1 }
-        });
-      }
-
-      await ctx.sleep(2000);
-    }
-
-    await completeMiningSession(bot.username);
-    unregisterCoordinationTarget(bot.username, target.systemId, target.poiId);
-
-    // Seam exhausted: go back to base to deposit/resupply, then wait for the
-    // POI to replenish before returning to it.
-    if (forceReturnHome) {
-      forceReturnHome = false;
-      const homeSystem = settings.systemOre || settings.system || settings.homeSystem;
-      if (homeSystem && !settings.mineOnly) {
-        ctx.log("system", `Deposit exhausted — returning to ${homeSystem} to deposit/resupply and let the POI replenish`);
-        // If we are in a frontier (pathfinder-only) system, jump back out first.
-        if (activeRoute && activeRoute.usePathfinderJump && activeRoute.pathfinderReturnStartSystem && activeRoute.pathfinderReturnTargetSystem) {
-          const pfStart = resolveSystemId(activeRoute.pathfinderReturnStartSystem);
-          const pfTarget = resolveSystemId(activeRoute.pathfinderReturnTargetSystem);
-          if (pfStart && pfTarget) {
-            if (bot.system !== pfStart) {
-              const pfOpts = {
-                fuelThresholdPct: settings.refuelThreshold,
-                hullThresholdPct: settings.repairThreshold,
-                autoCloak: settings.enableCloak,
-                skipBlacklist: false,
-                isCombatBot: true,
-                joinBattles: true,
-              };
-              const arrivedPf = await navigateToSystem(ctx, pfStart, pfOpts);
-              if (!arrivedPf) {
-                ctx.log("error", `Could not reach pathfinder return start system ${pfStart}`);
-              }
-            }
-            if (bot.system === pfStart) {
-              let bearing = activeRoute.pathfinderReturnBearing;
-              if (bearing === undefined) {
-                bearing = calculateRouteBearing(pfStart, pfTarget);
-              }
-              if (bearing !== undefined) {
-                const originPos = getSystemPosition(pfStart);
-                ctx.log("system", `Executing pathfinder return jump at bearing ${bearing.toFixed(2)}°...`);
-                yield "pathfinder_return_jump";
-                const jumpResult = await executePathfinderJump(ctx, bearing, originPos);
-                if (jumpResult.success) {
-                  ctx.log("system", `Pathfinder return jump successful, landed in ${jumpResult.landedSystem}`);
-                }
-              }
-            }
-          }
-        }
-        const safetyOpts = {
-          fuelThresholdPct: 10,
-          hullThresholdPct: settings.repairThreshold,
-          autoCloak: true,
-          skipBlacklist: false,
-          isCombatBot: true,
-          joinBattles: true,
-        };
-        const arrived = await navigateToSystem(ctx, homeSystem, safetyOpts);
-        if (arrived) {
-          await ensureDocked(ctx);
-          // Unload the valuable cargo FIRST so it is safe in storage while we wait.
-          await depositNonFuelCargo(ctx);
-          await collectFromStorage(ctx);
-          await ensureGlassMinerResupply(ctx);
-          await ensureAmmoLoaded(ctx, 5, 3, 1, 25);
-          // Refuel while still docked (free at our faction station) BEFORE the
-          // long wait. Undocking with a low tank and no cargo fuel cells strands
-          // the ship in an endless undocked refuel loop — burning fuel while
-          // cloaked and exposed to attack. The tank does not burn while docked.
-          await tryRefuel(ctx, { skipApprovedCheck: true });
-          // Stay DOCKED (cloaked, zero fuel burn) for the whole replenish wait.
-          // Undocking only wastes fuel — the next navigation undocks automatically.
-           const waitMinutes = settings.depletionTimeoutMinutes;
-           ctx.log("system", `Docked and waiting ${waitMinutes} min (Depletion Timeout) for the depleted POI to replenish before returning to ${target.systemId}/${target.poiId}`);
-           await ctx.sleep(waitMinutes * 60 * 1000);
-          // Re-check fuel after the wait: if the docked refuel failed (station had
-          // no fuel and we carry no cells), do NOT undock — staying docked burns no
-          // fuel and keeps us safe. The top of the loop keeps retrying the docked
-          // refuel instead of exposing an under-fueled, cloaked ship.
-          await bot.refreshShip();
-          const postWaitFuelPct = bot.maxFuel > 0 ? (bot.fuel / bot.maxFuel) * 100 : 100;
-          if (postWaitFuelPct <= settings.refuelThreshold) {
-            ctx.log("warn", `Fuel still at ${postWaitFuelPct.toFixed(1)}% after docked refuel — staying docked (no fuel burn, safe) instead of undocking into a refuel loop`);
-            continue;
-          }
-          await ensureUndocked(ctx);
-          // Re-cloak after undocking so we are never exposed while traveling back.
-          await enableCloakingIfPossible(ctx, cachedModules);
-        } else {
-          ctx.log("error", `Could not reach home system ${homeSystem} — will retry after the replenish wait`);
-          // Still wait out the depletion timer before retrying, even if we never
-          // made it home (no point hammering the exhausted seam).
-           const waitMinutes = settings.depletionTimeoutMinutes;
-           ctx.log("system", `Waiting ${waitMinutes} min (Depletion Timeout) for the depleted POI to replenish before retrying`);
-           await ctx.sleep(waitMinutes * 60 * 1000);
-        }
-      } else if (!homeSystem) {
-        ctx.log("warn", "No home system configured — cannot return to deposit; waiting for the POI to replenish instead");
-        const waitMinutes = settings.depletionTimeoutMinutes;
-        ctx.log("system", `Waiting ${waitMinutes} min (Depletion Timeout) for the depleted POI to replenish`);
-        await ctx.sleep(waitMinutes * 60 * 1000);
-      }
-      // Route complete — advance to next selected route (multi-select).
-      if (activeRouteList.length > 1) {
-        routeCursor = (routeCursor + 1) % activeRouteList.length;
-        passStartCursor = routeCursor;
-      }
-      continue;
     }
   }
 };

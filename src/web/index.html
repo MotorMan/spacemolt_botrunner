@@ -25255,45 +25255,45 @@ function renderConsolidatedMissions() {
             : '<div class="faction-no-data">No active wars</div>';
 
         return `
-    <div class="faction-section">
-      <div class="faction-section-title">Allies</div>
+      <details class="faction-section">
+      <summary class="faction-section-title">Allies</summary>
       ${allyRows}
-    </div>
-    <div class="faction-section">
-      <div class="faction-section-title">Enemies</div>
+    </details>
+    <details class="faction-section">
+      <summary class="faction-section-title">Enemies</summary>
       ${enemyRows}
-    </div>
-    <div class="faction-section">
-      <div class="faction-section-title">Wars</div>
+    </details>
+    <details class="faction-section">
+      <summary class="faction-section-title">Wars</summary>
       ${warRows}
-    </div>
+    </details>
 
-    <div class="faction-section" style="margin-top:16px">
-      <div class="faction-section-title">My Treaties</div>
+    <details class="faction-section" style="margin-top:16px">
+      <summary class="faction-section-title">My Treaties</summary>
       <button class="sm" onclick="fetchTreatyList('${esc(username)}')">Load My Treaties</button>
       <div id="treatyListContainer" style="margin-top:8px"></div>
-    </div>
+    </details>
 
-    <div class="faction-section" style="margin-top:16px">
-      <div class="faction-section-title">View Treaty</div>
+    <details class="faction-section" style="margin-top:16px">
+      <summary class="faction-section-title">View Treaty</summary>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <input type="text" id="treaty-view-id" placeholder="Treaty ID" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px;flex:1;min-width:120px">
         <button class="sm" onclick="viewTreaty('${esc(username)}')">View</button>
-      </div>
+      </details>
       <div id="treatyViewContainer" style="margin-top:8px"></div>
-    </div>
+    </details>
 
-    <div class="faction-section" style="margin-top:16px">
-      <div class="faction-section-title">Browse Faction Public Treaties</div>
+    <details class="faction-section" style="margin-top:16px">
+      <summary class="faction-section-title">Browse Faction Public Treaties</summary>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <input type="text" id="treaty-public-target" placeholder="Faction ID or tag" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px;flex:1;min-width:120px">
         <button class="sm" onclick="fetchPublicTreaties('${esc(username)}')">Load</button>
-      </div>
+      </details>
       <div id="treatyPublicContainer" style="margin-top:8px"></div>
-    </div>
+    </details>
 
-    <div class="faction-section" style="margin-top:16px">
-      <div class="faction-section-title">Propose Treaty</div>
+    <details class="faction-section" style="margin-top:16px">
+      <summary class="faction-section-title">Propose Treaty</summary>
       <div style="display:flex;flex-direction:column;gap:6px">
         <input type="text" id="treaty-propose-target" placeholder="Target faction ID or tag" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px">
         <input type="text" id="treaty-propose-name" placeholder="Name (optional)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px">
@@ -25302,14 +25302,14 @@ function renderConsolidatedMissions() {
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <label style="font-size:12px;color:var(--text-dim)"><input type="checkbox" id="treaty-propose-public"> Public</label>
           <input type="number" id="treaty-propose-duration" placeholder="Duration days (0=indefinite)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px;width:160px">
-        </div>
+        </details>
         ${clauseBuilderHtml('treaty-propose')}
         <button class="primary sm" onclick="proposeTreaty('${esc(username)}')">Propose Treaty</button>
-      </div>
-    </div>
+      </details>
+    </details>
 
-    <div class="faction-section" style="margin-top:16px">
-      <div class="faction-section-title">Counter Treaty</div>
+    <details class="faction-section" style="margin-top:16px">
+      <summary class="faction-section-title">Counter Treaty</summary>
       <div style="display:flex;flex-direction:column;gap:6px">
         <input type="text" id="treaty-counter-id" placeholder="Treaty ID" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px">
         ${clauseBuilderHtml('treaty-counter')}
@@ -25319,13 +25319,13 @@ function renderConsolidatedMissions() {
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <label style="font-size:12px;color:var(--text-dim)"><input type="checkbox" id="treaty-counter-public"> Public</label>
           <input type="number" id="treaty-counter-duration" placeholder="Duration days (0=indefinite)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px;width:160px">
-        </div>
+        </details>
         <button class="primary sm" onclick="counterTreaty('${esc(username)}')">Counter Treaty</button>
-      </div>
-    </div>
+      </details>
+    </details>
 
-    <div class="faction-section" style="margin-top:16px">
-      <div class="faction-section-title">Declare (War / Grant / Embargo)</div>
+    <details class="faction-section" style="margin-top:16px">
+      <summary class="faction-section-title">Declare (War / Grant / Embargo)</summary>
       <div style="display:flex;flex-direction:column;gap:6px">
         <input type="text" id="treaty-declare-target" placeholder="Target faction ID or tag" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px">
         <select id="treaty-declare-type" style="background:#000;color:#fff;border:1px solid var(--border);padding:5px 8px;border-radius:4px;font-size:12px">
@@ -25339,32 +25339,32 @@ function renderConsolidatedMissions() {
         <label style="font-size:12px;color:var(--text-dim)"><input type="checkbox" id="treaty-declare-public"> Public (for grants)</label>
         ${clauseBuilderHtml('treaty-declare')}
         <button class="primary sm" style="background:var(--red);border:none;color:#fff" onclick="declareTreaty('${esc(username)}')">Declare</button>
-      </div>
-    </div>
+      </details>
+    </details>
 
-    <div class="faction-section" style="margin-top:16px">
-      <div class="faction-section-title">Respond to Proposal</div>
+    <details class="faction-section" style="margin-top:16px">
+      <summary class="faction-section-title">Respond to Proposal</summary>
       <div style="display:flex;flex-direction:column;gap:6px">
         <input type="text" id="treaty-respond-id" placeholder="Treaty ID" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px">
         <label style="font-size:12px;color:var(--text-dim)"><input type="checkbox" id="treaty-confirm-wars"> Confirm join wars (war pact)</label>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button class="sm" style="background:var(--green);border:none;color:#000" onclick="acceptTreaty('${esc(username)}')">Accept</button>
           <button class="sm" onclick="declineTreaty('${esc(username)}')">Decline</button>
-        </div>
-      </div>
-    </div>
+        </details>
+      </details>
+    </details>
 
-    <div class="faction-section" style="margin-top:16px">
-      <div class="faction-section-title">Manage Treaty</div>
+    <details class="faction-section" style="margin-top:16px">
+      <summary class="faction-section-title">Manage Treaty</summary>
       <div style="display:flex;flex-direction:column;gap:6px">
         <input type="text" id="treaty-manage-id" placeholder="Treaty ID" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px">
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button class="sm" onclick="withdrawTreaty('${esc(username)}')">Withdraw (proposal)</button>
           <button class="sm" onclick="cancelTreaty('${esc(username)}')">Cancel (active)</button>
           <button class="sm" onclick="revokeTreaty('${esc(username)}')">Revoke (grant/embargo)</button>
-        </div>
-      </div>
-    </div>
+        </details>
+      </details>
+    </details>
 
     <div id="treatyHelpContainer" style="margin-top:8px"></div>
   `;
@@ -25402,9 +25402,14 @@ function renderConsolidatedMissions() {
               <span class="fc-name">${esc(name)}</span>
               <span style="color:var(--text-dim);font-size:11px;margin-left:6px">${esc(kind)} · ${esc(status)}</span>
             </div>
-            <div style="display:flex;gap:4px;flex-wrap:wrap">
-              <button class="sm" style="font-size:10px" onclick="viewTreaty('${esc(username)}','${esc(String(id))}')">View</button>
-            </div>
+          <div style="display:flex;gap:4px;flex-wrap:wrap">
+            <button class="sm" style="font-size:10px" onclick="viewTreaty('${esc(username)}','${esc(String(id))}')">View</button>
+            <button class="sm" style="font-size:10px;background:var(--green);border:none;color:#000" onclick="acceptTreaty('${esc(username)}','${esc(String(id))}')">Accept</button>
+            <button class="sm" style="font-size:10px" onclick="declineTreaty('${esc(username)}','${esc(String(id))}')">Decline</button>
+            <button class="sm" style="font-size:10px" onclick="withdrawTreaty('${esc(username)}','${esc(String(id))}')">Withdraw</button>
+            <button class="sm" style="font-size:10px" onclick="cancelTreaty('${esc(username)}','${esc(String(id))}')">Cancel</button>
+            <button class="sm" style="font-size:10px" onclick="revokeTreaty('${esc(username)}','${esc(String(id))}')">Revoke</button>
+          </div>
           </div>
           <div style="font-size:11px;color:var(--text-dim);margin-top:2px">${esc(parties)}${clauses ? " · " + clauses + " clauses" : ""}${id ? " · id: " + esc(String(id)) : ""}</div>
         </div>`;
@@ -25415,6 +25420,7 @@ function renderConsolidatedMissions() {
         if (!c) return;
         if (!id) id = document.getElementById("treaty-view-id")?.value?.trim();
         if (!id) { c.innerHTML = '<div class="faction-no-data">Enter treaty ID</div>'; return; }
+        document.getElementById("treaty-view-id").value = id;
         c.innerHTML = '<div class="faction-no-data">Loading...</div>';
         sendExec(username, "treaty_view", { treaty_id: id }, (result) => {
           if (!result.ok || !result.data) {
@@ -25533,9 +25539,10 @@ function renderConsolidatedMissions() {
         });
       }
 
-      function acceptTreaty(username) {
-        const id = document.getElementById("treaty-respond-id")?.value?.trim();
+      function acceptTreaty(username, id) {
+        if (!id) id = document.getElementById("treaty-respond-id")?.value?.trim();
         if (!id) { appendLine("system", "Enter treaty ID"); return; }
+        document.getElementById("treaty-respond-id").value = id;
         const confirmWars = !!document.getElementById("treaty-confirm-wars")?.checked;
         sendExec(username, "treaty_accept", { treaty_id: id, confirm_wars: confirmWars }, (result) => {
           if (result.ok) appendLine("system", username + " accepted treaty " + id);
@@ -25543,36 +25550,40 @@ function renderConsolidatedMissions() {
         });
       }
 
-      function declineTreaty(username) {
-        const id = document.getElementById("treaty-respond-id")?.value?.trim();
+      function declineTreaty(username, id) {
+        if (!id) id = document.getElementById("treaty-respond-id")?.value?.trim();
         if (!id) { appendLine("system", "Enter treaty ID"); return; }
+        document.getElementById("treaty-respond-id").value = id;
         sendExec(username, "treaty_decline", { treaty_id: id }, (result) => {
           if (result.ok) appendLine("system", username + " declined treaty " + id);
           else appendLine("system", "Decline failed: " + (result.error || "unknown"));
         });
       }
 
-      function withdrawTreaty(username) {
-        const id = document.getElementById("treaty-manage-id")?.value?.trim();
+      function withdrawTreaty(username, id) {
+        if (!id) id = document.getElementById("treaty-manage-id")?.value?.trim();
         if (!id) { appendLine("system", "Enter treaty ID"); return; }
+        document.getElementById("treaty-manage-id").value = id;
         sendExec(username, "treaty_withdraw", { treaty_id: id }, (result) => {
           if (result.ok) appendLine("system", username + " withdrew treaty " + id);
           else appendLine("system", "Withdraw failed: " + (result.error || "unknown"));
         });
       }
 
-      function cancelTreaty(username) {
-        const id = document.getElementById("treaty-manage-id")?.value?.trim();
+      function cancelTreaty(username, id) {
+        if (!id) id = document.getElementById("treaty-manage-id")?.value?.trim();
         if (!id) { appendLine("system", "Enter treaty ID"); return; }
+        document.getElementById("treaty-manage-id").value = id;
         sendExec(username, "treaty_cancel", { treaty_id: id }, (result) => {
           if (result.ok) appendLine("system", username + " canceled treaty " + id);
           else appendLine("system", "Cancel failed: " + (result.error || "unknown"));
         });
       }
 
-      function revokeTreaty(username) {
-        const id = document.getElementById("treaty-manage-id")?.value?.trim();
+      function revokeTreaty(username, id) {
+        if (!id) id = document.getElementById("treaty-manage-id")?.value?.trim();
         if (!id) { appendLine("system", "Enter treaty ID"); return; }
+        document.getElementById("treaty-manage-id").value = id;
         sendExec(username, "treaty_revoke", { treaty_id: id }, (result) => {
           if (result.ok) appendLine("system", username + " revoked treaty " + id);
           else appendLine("system", "Revoke failed: " + (result.error || "unknown"));

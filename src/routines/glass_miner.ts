@@ -2078,15 +2078,82 @@ let passStartCursor = 0;
     }
 
     // Fuel check
+    // Return home if we're running low on fuel cells in cargo, regardless of
+    // tank level — better to resupply than run dry in a frontier system.
+    const fuelCellsInCargo = getCargoFuelCells(bot);
+    if (!settings.mineOnly && fuelCellsInCargo.cells <= settings.returnHomeOnFuelCellsRemaining) {
+      ctx.log("system", `Fuel cells low (${fuelCellsInCargo.cells} <= ${settings.returnHomeOnFuelCellsRemaining}) — returning home to resupply`);
+      yield "return_home";
+      const homeSystem = settings.systemOre || settings.system || settings.homeSystem;
+      if (homeSystem) {
+        const safetyOpts = {
+          fuelThresholdPct: 10,
+          hullThresholdPct: settings.repairThreshold,
+          autoCloak: true,
+          skipBlacklist: false,
+          isCombatBot: true,
+          joinBattles: true,
+        };
+        const arrived = await navigateToSystem(ctx, homeSystem, safetyOpts);
+        if (arrived) {
+          await ensureDocked(ctx);
+          await collectFromStorage(ctx);
+          await ensureGlassMinerResupply(ctx);
+          await ensureAmmoLoaded(ctx, 5, 3, 1, 25);
+          await tryRefuel(ctx, { skipApprovedCheck: true });
+          await ensureUndocked(ctx);
+          await enableCloakingIfPossible(ctx, cachedModules);
+        } else {
+          await ctx.sleep(30000);
+        }
+      } else {
+        await ctx.sleep(30000);
+      }
+      continue;
+    }
+
     const fuelPct = bot.maxFuel > 0 ? (bot.fuel / bot.maxFuel) * 100 : 100;
     if (fuelPct <= settings.refuelThreshold && !settings.mineOnly) {
-      ctx.log("system", `Fuel at ${fuelPct.toFixed(1)}% ≤ ${settings.refuelThreshold}% — refueling`);
-      yield "refuel";
-      await tryRefuel(ctx, { skipApprovedCheck: true });
-      await bot.refreshShip();
-      const newFuelPct = bot.maxFuel > 0 ? (bot.fuel / bot.maxFuel) * 100 : 100;
-      if (newFuelPct <= settings.refuelThreshold) {
-        await ctx.sleep(10000);
+      const cells = fuelCellsInCargo.cells;
+      if (cells > 0) {
+        ctx.log("system", `Fuel at ${fuelPct.toFixed(1)}% ≤ ${settings.refuelThreshold}% — refueling`);
+        yield "refuel";
+        await tryRefuel(ctx, { skipApprovedCheck: true });
+        await bot.refreshShip();
+        const newFuelPct = bot.maxFuel > 0 ? (bot.fuel / bot.maxFuel) * 100 : 100;
+        if (newFuelPct <= settings.refuelThreshold) {
+          await ctx.sleep(10000);
+          continue;
+        }
+      } else {
+        // No fuel cells in cargo — don't loop on refuel; go home for fuel.
+        ctx.log("system", `Fuel at ${fuelPct.toFixed(1)}% but no fuel cells in cargo — returning home for fuel`);
+        yield "return_home";
+        const homeSystem = settings.systemOre || settings.system || settings.homeSystem;
+        if (homeSystem) {
+          const safetyOpts = {
+            fuelThresholdPct: 10,
+            hullThresholdPct: settings.repairThreshold,
+            autoCloak: true,
+            skipBlacklist: false,
+            isCombatBot: true,
+            joinBattles: true,
+          };
+          const arrived = await navigateToSystem(ctx, homeSystem, safetyOpts);
+          if (arrived) {
+            await ensureDocked(ctx);
+            await collectFromStorage(ctx);
+            await ensureGlassMinerResupply(ctx);
+            await ensureAmmoLoaded(ctx, 5, 3, 1, 25);
+            await tryRefuel(ctx, { skipApprovedCheck: true });
+            await ensureUndocked(ctx);
+            await enableCloakingIfPossible(ctx, cachedModules);
+          } else {
+            await ctx.sleep(30000);
+          }
+        } else {
+          await ctx.sleep(30000);
+        }
         continue;
       }
     }

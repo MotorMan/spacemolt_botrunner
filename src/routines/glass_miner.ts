@@ -1977,6 +1977,7 @@ export const glassMinerRoutine: Routine = async function* (ctx: RoutineContext) 
   // replenish instead of hammering the same exhausted deposit forever.
   let forceReturnHome = false;
 let routeCursor = 0;
+let passStartCursor = 0;
 
   // Cloak whenever a cloaking module is fitted. Cloak persists through travel,
   // docking, undocking and mining, and costs no fuel while docked — so the ship
@@ -2027,9 +2028,6 @@ let routeCursor = 0;
     const activeRoute = activeRouteList.length > 0
       ? activeRouteList[routeCursor % activeRouteList.length]
       : null;
-    if (activeRouteList.length > 1) {
-      routeCursor = (routeCursor + 1) % activeRouteList.length;
-    }
 
     const alive = await detectAndRecoverFromDeath(ctx);
     if (!alive) { await ctx.sleep(30000); continue; }
@@ -2158,6 +2156,11 @@ let routeCursor = 0;
           // Re-cloak after undocking so we are never exposed at base.
           await enableCloakingIfPossible(ctx, cachedModules);
         }
+      }
+      // Route complete — advance to next selected route (multi-select).
+      if (activeRouteList.length > 1) {
+        routeCursor = (routeCursor + 1) % activeRouteList.length;
+        passStartCursor = routeCursor;
       }
       continue;
     }
@@ -2340,6 +2343,14 @@ let routeCursor = 0;
 
     if (!target) {
       ctx.log("mining", "No viable mining target found — deep sleeping");
+      // With multiple routes, try the next route before applying a cooldown.
+      if (activeRouteList.length > 1) {
+        const nextCursor = (routeCursor + 1) % activeRouteList.length;
+        if (nextCursor !== passStartCursor) {
+          routeCursor = nextCursor;
+          continue;
+        }
+      }
       await ctx.sleep(settings.deepSleepIntervalMin * 60 * 1000);
       continue;
     }
@@ -2573,6 +2584,42 @@ await bot.refreshCargo();
       const homeSystem = settings.systemOre || settings.system || settings.homeSystem;
       if (homeSystem && !settings.mineOnly) {
         ctx.log("system", `Deposit exhausted — returning to ${homeSystem} to deposit/resupply and let the POI replenish`);
+        // If we are in a frontier (pathfinder-only) system, jump back out first.
+        if (activeRoute && activeRoute.usePathfinderJump && activeRoute.pathfinderReturnStartSystem && activeRoute.pathfinderReturnTargetSystem) {
+          const pfStart = resolveSystemId(activeRoute.pathfinderReturnStartSystem);
+          const pfTarget = resolveSystemId(activeRoute.pathfinderReturnTargetSystem);
+          if (pfStart && pfTarget) {
+            if (bot.system !== pfStart) {
+              const pfOpts = {
+                fuelThresholdPct: settings.refuelThreshold,
+                hullThresholdPct: settings.repairThreshold,
+                autoCloak: settings.enableCloak,
+                skipBlacklist: false,
+                isCombatBot: true,
+                joinBattles: true,
+              };
+              const arrivedPf = await navigateToSystem(ctx, pfStart, pfOpts);
+              if (!arrivedPf) {
+                ctx.log("error", `Could not reach pathfinder return start system ${pfStart}`);
+              }
+            }
+            if (bot.system === pfStart) {
+              let bearing = activeRoute.pathfinderReturnBearing;
+              if (bearing === undefined) {
+                bearing = calculateRouteBearing(pfStart, pfTarget);
+              }
+              if (bearing !== undefined) {
+                const originPos = getSystemPosition(pfStart);
+                ctx.log("system", `Executing pathfinder return jump at bearing ${bearing.toFixed(2)}°...`);
+                yield "pathfinder_return_jump";
+                const jumpResult = await executePathfinderJump(ctx, bearing, originPos);
+                if (jumpResult.success) {
+                  ctx.log("system", `Pathfinder return jump successful, landed in ${jumpResult.landedSystem}`);
+                }
+              }
+            }
+          }
+        }
         const safetyOpts = {
           fuelThresholdPct: 10,
           hullThresholdPct: settings.repairThreshold,
@@ -2625,6 +2672,11 @@ await bot.refreshCargo();
         const waitMinutes = settings.depletionTimeoutMinutes;
         ctx.log("system", `Waiting ${waitMinutes} min (Depletion Timeout) for the depleted POI to replenish`);
         await ctx.sleep(waitMinutes * 60 * 1000);
+      }
+      // Route complete — advance to next selected route (multi-select).
+      if (activeRouteList.length > 1) {
+        routeCursor = (routeCursor + 1) % activeRouteList.length;
+        passStartCursor = routeCursor;
       }
       continue;
     }

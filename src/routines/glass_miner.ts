@@ -1988,7 +1988,20 @@ let passStartCursor = 0;
     await enableCloakingIfPossible(ctx, cachedModules);
   }
 
-  // Startup: if we begin at the home system, deposit any cargo and resupply
+// If we boot inside a frontier system that belongs to one of our routes,
+  // select that route so we don't try to navigate out as if at home.
+  const startupActiveRoutes = getActiveRouteProfiles(settings);
+  const startupRouteIndex = startupActiveRoutes.findIndex((r) => {
+    const ts = r.pathfinderTargetSystem
+      ? resolveSystemId(r.pathfinderTargetSystem)
+      : (r.destinationSystem ? resolveSystemId(r.destinationSystem) : null);
+    return !!ts && ts === bot.system;
+  });
+  if (startupRouteIndex >= 0) {
+    routeCursor = startupRouteIndex;
+    passStartCursor = routeCursor;
+    ctx.log("system", `Detected current system matches route "${startupActiveRoutes[startupRouteIndex].name}" — using it`);
+  }
   // consumables before heading out. This ensures we have repair kits, shield
   // charges, ammo, and warp devices loaded even when starting with empty cargo.
   {
@@ -2223,9 +2236,15 @@ let passStartCursor = 0;
 
     // Find mining target - use routing profile if active
 
+const routeTargetSystem = activeRoute
+      ? (activeRoute.pathfinderTargetSystem ? resolveSystemId(activeRoute.pathfinderTargetSystem) : (activeRoute.destinationSystem ? resolveSystemId(activeRoute.destinationSystem) : null))
+      : null;
+    const alreadyAtRouteTarget = !!routeTargetSystem && bot.system === routeTargetSystem;
+
     // Non-mine-only modes navigate along the route profile's outbound route and
     // optional pathfinder jump before mining. Mine-only mode skips all travel.
-    if (activeRoute && !settings.mineOnly) {
+    // If we already booted inside the route's target system, skip travel.
+    if (activeRoute && !settings.mineOnly && !alreadyAtRouteTarget) {
       ctx.log("system", `Using routing profile: ${activeRoute.name}`);
       
       // Navigate outbound route systems

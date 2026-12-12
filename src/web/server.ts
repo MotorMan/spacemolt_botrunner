@@ -35,6 +35,44 @@ import {
 import { clearAllGifted, getGiftedSummary, getAllGiftedItems, clearGiftedForStation } from "../routines/fuelTransferGiftTracking.js";
 import { setEnabled as setPerfEnabled } from "../perf.js";
 import { refreshDiskSpaceState, getCurrentState, setAlertCallback as setDiskSpaceAlertCallback, setEmergencyCallback as setDiskSpaceEmergencyCallback, formatBytes, isWriteSafe, safeWriteFileSync, startMonitoring as startDiskSpaceMonitoring, stopMonitoring as stopDiskSpaceMonitoring, setThreshold as setDiskSpaceThreshold, getThreshold as getDiskSpaceThreshold, getPendingWrites, type DiskSpaceState } from "../diskSpaceGuard.js";
+import { gzip as zlibGzip } from "node:zlib";
+import { promisify } from "node:util";
+
+const gzipAsync = promisify(zlibGzip);
+
+/**
+ * Gzip a JSON payload WITHOUT blocking the event loop.
+ *
+ * This used to be `Bun.gzipSync`, which compresses synchronously on the main
+ * thread: ~70-80ms for a catalog/map-sized payload, paid on EVERY request
+ * (wildlife full sync, wildlife deltas, catalog relay) by every connected
+ * client. A handful of light clients polling budgets that as multiple
+ * 80ms stalls per second in the same process that drives every bot socket —
+ * exactly when the fleet can least afford it. `node:zlib`'s async gzip runs
+ * on the libuv thread pool instead.
+ *
+ * Results are memoised by payload identity for the two endpoints whose
+ * payload string is already cached upstream (wildlife JSON is memoised for
+ * 10s), so repeat polls by many clients reuse one compression.
+ */
+const gzipCache = new Map<string, { json: string; gz: Uint8Array<ArrayBuffer> }>();
+async function gzipJsonCached(key: string, json: string): Promise<Uint8Array<ArrayBuffer>> {
+  const hit = gzipCache.get(key);
+  if (hit && hit.json === json) return hit.gz;
+  const buf = (await gzipAsync(json)) as Buffer;
+  const gz = new Uint8Array(buf.length);
+  gz.set(buf);
+  gzipCache.set(key, { json, gz });
+  return gz;
+}
+
+/** Async gzip without caching (for payloads that change every request). */
+async function gzipJson(json: string): Promise<Uint8Array<ArrayBuffer>> {
+  const buf = (await gzipAsync(json)) as Buffer;
+  const gz = new Uint8Array(buf.length);
+  gz.set(buf);
+  return gz;
+}
 
 function getLocalIp(): string | null {
   const interfaces = os.networkInterfaces();
@@ -98,7 +136,14 @@ export interface RoutineSettings {
   [routine: string]: Record<string, unknown>;
 }
 
-type WSData = { id: number };
+type WSData = {
+  id: number;
+  /** This socket's tab asked for map data (map or settings tab) — see the
+   *  `tabState` handler. The map dump is only sent to sockets that asked. */
+  wantsMap?: boolean;
+  /** The one-time mapData dump was already sent on this socket. */
+  sentMapDump?: boolean;
+};
 
 // ── Settings persistence ───────────────────────────────────
 
@@ -2302,7 +2347,7 @@ if (!this.settings.fuel_service) {
             const json = this.getWildlifeJson();
             const accept = req.headers.get("accept-encoding") || "";
             if (accept.includes("gzip")) {
-              const gz = Bun.gzipSync(json);
+              const gz = await gzipJsonCached("wildlife", json);
               return new Response(gz, {
                 headers: { ...cors, "Content-Type": "application/json", "Content-Encoding": "gzip" },
               });
@@ -2324,7 +2369,7 @@ if (!this.settings.fuel_service) {
             const json = JSON.stringify(payload);
             const accept = req.headers.get("accept-encoding") || "";
             if (accept.includes("gzip")) {
-              const gz = Bun.gzipSync(json);
+              const gz = await gzipJson(json);
               return new Response(gz, { headers: { ...cors, "Content-Type": "application/json", "Content-Encoding": "gzip" } });
             }
             return new Response(json, { headers: { ...cors, "Content-Type": "application/json" } });
@@ -2506,7 +2551,7 @@ if (!this.settings.fuel_service) {
             const _catalogJson = JSON.stringify(result);
             const _catalogAccept = req.headers.get("accept-encoding") || "";
             if (_catalogAccept.includes("gzip")) {
-              const gz = Bun.gzipSync(_catalogJson);
+              const gz = await gzipJsonCached("catalog-version", _catalogJson);
               return new Response(gz, { headers: { ...cors, "Content-Type": "application/json", "Content-Encoding": "gzip" } });
             }
             return new Response(_catalogJson, { headers: { ...cors, "Content-Type": "application/json" } });
@@ -3946,7 +3991,12 @@ if (!this.settings.fuel_service) {
       },
 
       websocket: {
-        perMessageDeflate: true,
+        // NOTE: perMessageDeflate is intentionally NOT enabled. It compresses
+        // every broadcast (status pushes every >=250ms, every botLog line) as
+        // well as the multi-MB connect dumps, per socket, for a saving that is
+        // small on the frequent messages and that turned every reconnect into
+        // a fresh ~13MB compression job. The large payloads are instead gated
+        // by tab (mapData) and spaced (catalog) below.
         open: (ws: ServerWebSocket<WSData>) => {
           console.log(`WebSocket connection opened (id: ${ws.data.id})`);
           this.clients.add(ws);
@@ -3990,18 +4040,15 @@ if (!this.settings.fuel_service) {
               // Send large data separately to avoid blocking with JSON serialization.
               // These payloads are cached (built once, reused for every connection)
               // so reconnect storms / multiple tabs don't re-serialize ~1.1MB each time.
+              //
+              // mapData (~7MB) is NO LONGER dumped here unconditionally: it is
+              // sent only when this socket's tabState says the map/settings
+              // tab is showing (see the tabState handler below). Dumping it on
+              // every connect — including every watchdog reconnect from a
+              // dashboard-only tab, and every reconnect-storm retry — was
+              // multi-MB of pointless work per attempt.
               setImmediate(() => {
                 try {
-                  const mapJson = this.getMapDataMessage();
-                  console.log(`Sending mapData, size: ${mapJson.length} chars`);
-                  this.trackWsBytesRaw(mapJson, "mapData");
-                  ws.send(mapJson);
-
-                  const catalogJson = this.getCatalogMessage();
-                  console.log(`Sending catalog, size: ${catalogJson.length} chars`);
-                  this.trackWsBytesRaw(catalogJson, "catalog");
-                  ws.send(catalogJson);
-
                   const statsJson = this.getStatsMessage();
                   console.log(`Sending statsDaily, size: ${statsJson.length} chars`);
                   this.trackWsBytesRaw(statsJson, "statsDaily");
@@ -4010,6 +4057,12 @@ if (!this.settings.fuel_service) {
                   console.warn('Failed to send large data:', err);
                 }
               });
+              // Catalog (~4MB) is needed by shared UI helpers on every tab, so
+              // it still goes out on connect — but spaced at least
+              // CATALOG_DUMP_MIN_GAP_MS apart globally, so a reconnect storm
+              // (1s-cadence retries from a struggling browser) cannot turn
+              // into N back-to-back 4MB dumps in the same second.
+              this.scheduleCatalogDump(ws);
             } catch (err) {
               console.warn('Failed to send init message:', err);
               this.clients.delete(ws);
@@ -4032,8 +4085,20 @@ if (!this.settings.fuel_service) {
               return;
             }
             if (raw && raw.type === "tabState") {
-              if (raw.map || raw.settings) this.mapSubscribers.add(ws);
-              else this.mapSubscribers.delete(ws);
+              if (raw.map || raw.settings) {
+                this.mapSubscribers.add(ws);
+                ws.data.wantsMap = true;
+                // First time this socket asks for the map (initial tabState on
+                // open, or switching to the map/settings tab): send the
+                // one-time full dump now instead of at connect time.
+                if (!ws.data.sentMapDump) {
+                  ws.data.sentMapDump = true;
+                  this.sendMapDump(ws);
+                }
+              } else {
+                this.mapSubscribers.delete(ws);
+                ws.data.wantsMap = false;
+              }
               return;
             }
             seq = raw._seq;
@@ -4070,6 +4135,11 @@ if (!this.settings.fuel_service) {
         close: (ws: ServerWebSocket<WSData>) => {
           this.clients.delete(ws);
           this.mapSubscribers.delete(ws);
+          const catalogTimer = this.catalogDumpTimers.get(ws);
+          if (catalogTimer) {
+            clearTimeout(catalogTimer);
+            this.catalogDumpTimers.delete(ws);
+          }
         },
       },
     });
@@ -4078,6 +4148,26 @@ if (!this.settings.fuel_service) {
     setInterval(() => {
       this.reloadSettingsFromDisk();
     }, 10000); // Check every 10 seconds
+
+    // Event-loop lag watchdog: the bots and this dashboard share one event
+    // loop, so any multi-second stall here is also a fleet-wide stall (bot
+    // sockets time out and must re-login). Log stalls with context so the
+    // next lockup leaves evidence in the console instead of silence.
+    {
+      let lastTick = Date.now();
+      const lagTimer = setInterval(() => {
+        const now = Date.now();
+        const lag = now - lastTick - 1000;
+        lastTick = now;
+        if (lag > 2000) {
+          const mem = process.memoryUsage();
+          console.warn(
+            `[LagWatch] event loop stalled ${lag}ms (clients=${this.clients.size}, rss=${(mem.rss / 1048576).toFixed(0)}MB heap=${(mem.heapUsed / 1048576).toFixed(0)}MB)`,
+          );
+        }
+      }, 1000);
+      (lagTimer as unknown as { unref?: () => void }).unref?.();
+    }
 
     const lanIp = getLocalIp() || "localhost";
     console.log(`Dashboard: http://localhost:${this.port}`);
@@ -4185,6 +4275,80 @@ if (!this.settings.fuel_service) {
   private mapUpdateTimer: ReturnType<typeof setTimeout> | null = null;
   private mapSubscribers = new Set<ServerWebSocket<WSData>>();
 
+  /** Last time a catalog dump was sent to any socket (storm spacing). */
+  private lastCatalogDumpAt = 0;
+  /** Pending deferred catalog dumps per socket (storm spacing). */
+  private catalogDumpTimers = new Map<ServerWebSocket<WSData>, ReturnType<typeof setTimeout>>();
+
+  /** Send the one-time full mapData dump to a socket that asked for it via
+   *  tabState (map/settings tab). No-op for sockets that never asked. */
+  private sendMapDump(ws: ServerWebSocket<WSData>): void {
+    try {
+      const mapJson = this.getMapDataMessage();
+      console.log(`Sending mapData, size: ${mapJson.length} chars`);
+      this.trackWsBytesRaw(mapJson, "mapData");
+      ws.send(mapJson);
+    } catch (err) {
+      console.warn('Failed to send mapData:', err);
+    }
+  }
+
+  /** Send the catalog dump to a freshly connected socket, spaced at least
+   *  CATALOG_DUMP_MIN_GAP_MS after the previous dump globally so reconnect
+   *  storms cannot emit back-to-back multi-MB dumps. */
+  private scheduleCatalogDump(ws: ServerWebSocket<WSData>): void {
+    const CATALOG_DUMP_MIN_GAP_MS = 1000;
+    const send = () => {
+      this.catalogDumpTimers.delete(ws);
+      if (!this.clients.has(ws)) return; // socket went away while deferred
+      this.lastCatalogDumpAt = Date.now();
+      try {
+        const catalogJson = this.getCatalogMessage();
+        console.log(`Sending catalog, size: ${catalogJson.length} chars`);
+        this.trackWsBytesRaw(catalogJson, "catalog");
+        ws.send(catalogJson);
+      } catch (err) {
+        console.warn('Failed to send catalog:', err);
+      }
+    };
+    const wait = Math.max(0, this.lastCatalogDumpAt + CATALOG_DUMP_MIN_GAP_MS - Date.now());
+    if (wait === 0) {
+      send();
+    } else {
+      if (this.catalogDumpTimers.has(ws)) return;
+      const timer = setTimeout(send, wait);
+      (timer as unknown as { unref?: () => void }).unref?.();
+      this.catalogDumpTimers.set(ws, timer);
+    }
+  }
+
+  /**
+   * Send a message to one socket with backpressure awareness.
+   *
+   * Returns "sent" (queued), "skipped" (socket is backed up — message
+   * dropped for this socket only; status/log traffic is superseded by the
+   * next push, so dropping is safe and vastly better than queueing), or
+   * "dead" (send threw — caller should forget the socket).
+   *
+   * Bun caps a socket's queued data at ~18MB and silently drops beyond
+   * that, but only after the bytes (and, with compression, the CPU) were
+   * spent. A frozen/slow browser tab that stops reading therefore used to
+   * accumulate up to the cap on EVERY socket while the server kept paying
+   * to stringify/compress/queue into it forever. Skipping at 4MB keeps a
+   * stuck tab from consuming server CPU/memory, and frees the loop for the
+   * bots sharing this process.
+   */
+  private trySendWs(ws: ServerWebSocket<WSData>, msg: string): "sent" | "skipped" | "dead" {
+    try {
+      const buffered = (ws as unknown as { getBufferedAmount?: () => number }).getBufferedAmount?.();
+      if (typeof buffered === "number" && buffered > 4 * 1024 * 1024) return "skipped";
+      ws.send(msg);
+      return "sent";
+    } catch {
+      return "dead";
+    }
+  }
+
   updateMapData(): void {
     this.mapDataCache = null;
     if (this.mapSubscribers.size === 0) return;
@@ -4200,7 +4364,9 @@ if (!this.settings.fuel_service) {
       this.trackWsBytesRaw(msg, "mapUpdate");
       const dead: ServerWebSocket<WSData>[] = [];
       for (const ws of this.mapSubscribers) {
-        try { ws.send(msg); } catch { dead.push(ws); }
+        // "skipped" (backed-up socket) is not death — leave it subscribed;
+        // the next debounced update will try again once it drains.
+        if (this.trySendWs(ws, msg) === "dead") dead.push(ws);
       }
       for (const ws of dead) { this.mapSubscribers.delete(ws); this.clients.delete(ws); }
     }, 5000);
@@ -4304,11 +4470,9 @@ if (!this.settings.fuel_service) {
       this.trackWsBytesRaw(msg, typeof type === "string" && type ? type : "unknown");
       const dead: ServerWebSocket<WSData>[] = [];
       for (const ws of this.clients) {
-        try {
-          ws.send(msg);
-        } catch {
-          dead.push(ws);
-        }
+        // Backpressure-aware: a stuck tab is skipped (not queued into) —
+        // see trySendWs. Only a throwing send means the socket is dead.
+        if (this.trySendWs(ws, msg) === "dead") dead.push(ws);
       }
       for (const ws of dead) this.clients.delete(ws);
     });

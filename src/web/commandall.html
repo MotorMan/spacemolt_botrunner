@@ -299,7 +299,12 @@ let routines = [];
           clearInterval(wsWatchdogTimer);
           ws = null;
           if (wsManualClose) return;
-          wsConnectTimer = setTimeout(connect, 1000);
+          // Exponential backoff with jitter (reset on open) — a fixed 1s
+          // cadence turns a server stall into a reconnect storm where every
+          // retry costs a fresh multi-MB dump. See index.html.
+          const backoffDelay = Math.min(30000, reconnectDelay);
+          reconnectDelay = Math.min(30000, Math.max(1000, reconnectDelay * 2));
+          wsConnectTimer = setTimeout(connect, backoffDelay + Math.floor(Math.random() * 250));
         };
 
         ws.onerror = () => {
@@ -309,8 +314,10 @@ let routines = [];
         ws.onmessage = (ev) => {
           let msg;
           try { msg = JSON.parse(ev.data); } catch { return; }
-          if (msg.type === 'pong') return;
+          // Pongs count as activity (see index.html) — otherwise a healthy
+          // but quiet socket gets force-closed by the watchdog.
           wsLastMsg = Date.now();
+          if (msg.type === 'pong') return;
           switch (msg.type) {
              case 'init':
                clearTimeout(wsInitTimer);

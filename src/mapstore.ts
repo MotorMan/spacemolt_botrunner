@@ -3283,7 +3283,21 @@ const locations = this.findOreLocations(oreId, blacklist, true, includeDeepCoreO
    * Uses the same logic as buildFixedRouteGraph in explorer.ts to identify the main network.
    * Returns a Set of lowercase system IDs.
    */
+  /** Cached main-network set. Rebuilding it walks every system + connection
+   *  and BFSes with queue.shift() — ~1ms+ of synchronous work that used to be
+   *  paid on EVERY getEffectiveSystemBlacklist() call (i.e. per navigation /
+   *  fuel leg of every travelling bot). The frontier/main split changes only
+   *  when explorers discover systems, so a 30s TTL is ample: a just-found
+   *  system may be misclassified for up to 30s, which only affects routing
+   *  blacklist conservatism, never correctness of the underlying map.
+   *  Callers must treat the returned set as read-only. */
+  private mainNetworkCache: { set: Set<string>; builtAt: number } | null = null;
+
   getMainNetworkSystems(): Set<string> {
+    const MAIN_NETWORK_TTL_MS = 30_000;
+    if (this.mainNetworkCache && Date.now() - this.mainNetworkCache.builtAt < MAIN_NETWORK_TTL_MS) {
+      return this.mainNetworkCache.set;
+    }
     const graph = new Map<string, Set<string>>();
     const addNode = (id: string): void => {
       const key = id.toLowerCase();
@@ -3365,9 +3379,11 @@ const locations = this.findOreLocations(oreId, blacklist, true, includeDeepCoreO
         }
       }
 
+      this.mainNetworkCache = { set: largestComponent, builtAt: Date.now() };
       return largestComponent;
     }
 
+    this.mainNetworkCache = { set: mainComponent, builtAt: Date.now() };
     return mainComponent;
   }
 

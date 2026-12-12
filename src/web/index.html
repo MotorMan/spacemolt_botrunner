@@ -2543,9 +2543,16 @@
           // it after reconnect).
           if (typeof mcStopMineForever === "function") mcStopMineForever();
           if (wsManualClose) return;
-          // Retry on a short fixed cadence — forever. No exponential backoff
-          // that can strand a client whose first attempt landed during startup.
-          wsConnectTimer = setTimeout(connect, 1000);
+          // Exponential backoff with jitter, capped at 30s, reset on open
+          // (see onopen). A fixed 1s cadence turned any server stall into a
+          // reconnect storm — each retry triggering a fresh multi-MB dump
+          // (init + catalog + stats) that prolonged the very stall causing
+          // the drops. Backoff breaks that feedback loop while still
+          // recovering within ~1s after a transient blip (first retry).
+          const backoffDelay = Math.min(30000, reconnectDelay);
+          reconnectDelay = Math.min(30000, Math.max(1000, reconnectDelay * 2));
+          const jitteredDelay = backoffDelay + Math.floor(Math.random() * 250);
+          wsConnectTimer = setTimeout(connect, jitteredDelay);
         };
 
         _ws.onerror = () => {
@@ -2565,8 +2572,13 @@
             return;
           }
           trackWsBytes(ev.data, msg.type);
-          if (msg.type === "pong") return;
+          // Pongs ARE activity: they prove the server is alive and processing
+          // our socket. This used to return before updating wsLastMsg, so a
+          // >30s lull in status/log traffic (server busy, quiet fleet) made
+          // the watchdog force-close a perfectly healthy socket — and every
+          // reconnect cost a multi-MB dump, feeding the stall that caused it.
           wsLastMsg = Date.now();
+          if (msg.type === "pong") return;
           switch (msg.type) {
             case "init":
               clearTimeout(wsInitTimer);

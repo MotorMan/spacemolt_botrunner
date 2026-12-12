@@ -2169,6 +2169,9 @@ let passStartCursor = 0;
     await bot.refreshShip();
     await bot.refreshCargo();
 
+    // Refresh system info to update mapStore with current POI data (resources, depletion, etc.)
+    await getSystemInfo(ctx);
+
     // Select the active route profile for this cycle (supports multi-select
     // rotation). Computed once per loop iteration so outbound and return paths
     // use the same route.

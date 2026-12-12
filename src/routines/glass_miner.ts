@@ -1312,11 +1312,28 @@ function getRouteProfileTarget(settings: GlassMinerSettings, bot: Bot, activeRou
       ? resolveSystemId(route.pathfinderTargetSystem)
       : (route.destinationSystem ? resolveSystemId(route.destinationSystem) : bot.system);
     if (ts && ts === bot.system) {
+      // First try map store
       const sys = mapStore.getSystem(bot.system);
-      const poi = sys?.pois.find((p) =>
+      let poi = sys?.pois.find((p) =>
         (p.ores_found || []).some((e: { item_id?: string }) => e.item_id === "seam_glass") ||
         (p.resources || []).some((r: { resource_id?: string }) => r.resource_id === "seam_glass")
       );
+      // Fallback: if map store has no data, check bot's current POI directly
+      if (!poi && bot.poi) {
+        const currentPoi = sys?.pois.find(p => p.id === bot.poi);
+        if (currentPoi) {
+          const hasSeamGlass = (currentPoi.ores_found || []).some((e: { item_id?: string }) => e.item_id === "seam_glass") ||
+                               (currentPoi.resources || []).some((r: { resource_id?: string }) => r.resource_id === "seam_glass");
+          if (hasSeamGlass) {
+            poi = currentPoi;
+          }
+        } else {
+          // Map store doesn't have this POI (e.g., after client restart).
+          // Trust bot.poi if we're in the target system - the game server
+          // confirms our location, so we can mine at our current POI.
+          poi = { id: bot.poi, name: bot.poi, resources: [{ resource_id: "seam_glass" }] } as any;
+        }
+      }
       if (poi) {
         return { systemId: bot.system, poiId: poi.id, resourceId: "seam_glass", poiName: poi.name || poi.id };
       }
@@ -1331,6 +1348,16 @@ function getRouteProfileTarget(settings: GlassMinerSettings, bot: Bot, activeRou
     : bot.system;
 
   if (!targetSystemId) return null;
+
+  // If we're already at the target system and POI, return it directly
+  if (bot.system === targetSystemId && bot.poi === route.miningPoiId) {
+    return {
+      systemId: targetSystemId,
+      poiId: route.miningPoiId,
+      resourceId: route.miningResourceId,
+      poiName: route.miningPoiName || route.miningPoiId,
+    };
+  }
 
   return {
     systemId: targetSystemId,
@@ -2091,7 +2118,12 @@ let passStartCursor = 0;
     await enableCloakingIfPossible(ctx, cachedModules);
   }
 
-// If we boot inside a frontier system that belongs to one of our routes,
+// Refresh location early so bot.system/bot.poi are current for startup detection.
+  await bot.refreshLocation();
+  await bot.refreshShip();
+  await bot.refreshCargo();
+
+  // If we boot inside a frontier system that belongs to one of our routes,
   // select that route so we don't try to navigate out as if at home.
   const startupActiveRoutes = getActiveRouteProfiles(settings);
   const startupRouteIndex = startupActiveRoutes.findIndex((r) => {

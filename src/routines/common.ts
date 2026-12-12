@@ -6572,6 +6572,14 @@ export async function handleBattleNotifications(
           await banSystemForDangerousRepeaters(ctx, battleNotif.participants, undefined, battleNotif.battleId);
         }
 
+        // If attacked by police, do NOT fight — flee and leave system.
+        if (battleNotif.participants) {
+          if (await checkAndFleeFromBattlePolice(ctx, battleNotif.participants)) {
+            battleState.inBattle = false;
+            return true;
+          }
+        }
+
         // Check for pirates in battle participants first
         if (battleNotif.participants) {
           const pirateResult = parsePiratesFromBattleParticipants(battleNotif.participants);
@@ -6626,6 +6634,14 @@ export async function handleBattleNotifications(
           }
           // Temp-blacklist on dangerous repeaters (idempotent across ticks).
           await banSystemForDangerousRepeaters(ctx, battleNotif.participants);
+          // If police are attacking us, flee and leave system (do not fight).
+          if (parsePoliceFromBattleParticipants(battleNotif.participants).hasPolice) {
+            ctx.log("combat", "🚨 POLICE in battle tick — fleeing & leaving system!");
+            await checkAndFleeFromBattlePolice(ctx, battleNotif.participants);
+            battleState.inBattle = false;
+            return true;
+          }
+
         }
 
         if (battleState.inBattle && !battleState.isFleeing) {
@@ -6703,6 +6719,10 @@ export async function checkAndFleeFromBattle(
     if (status.participants && await checkAndFleeFromBattleMirages(ctx, status.participants)) {
       return true;
     }
+    // Check for police attackers — flee and leave system, do not fight
+    if (status.participants && await checkAndFleeFromBattlePolice(ctx, status.participants)) {
+      return true;
+    }
     // Temp-blacklist the system if dangerous repeaters attacked us. When that
     // happens the system is now a known death-trap, so force a system exit
     // after disengaging instead of lingering and getting re-attacked.
@@ -6721,6 +6741,9 @@ export async function checkAndFleeFromBattle(
     const prefix = logPrefix ? `[${logPrefix}] ` : "";
     // Check for Mirages/Leviathans in battle participants
     if (battleStatus.participants && await checkAndFleeFromBattleMirages(ctx, battleStatus.participants)) {
+      return true;
+    }
+    if (battleStatus.participants && await checkAndFleeFromBattlePolice(ctx, battleStatus.participants)) {
       return true;
     }
     // Temp-blacklist the system if dangerous repeaters attacked us. When that
@@ -6773,8 +6796,15 @@ export async function checkBattleAfterCommand(
     const battleNotifs = parseBattleNotifications(notifications);
     const hasBattleStart = battleNotifs.some(n => n.type === "battle_start" || n.type === "battle_hit");
     if (hasBattleStart) {
+      // If police are among the attackers, flee and leave system
+      let forceExit = false;
+      for (const notif of battleNotifs) {
+        if (notif.participants && Array.isArray(notif.participants)) {
+          if (parsePoliceFromBattleParticipants(notif.participants).hasPolice) forceExit = true;
+        }
+      }
       ctx.log("combat", `Battle detected during ${commandName} - fleeing!`);
-      await fleeFromBattle(ctx, true, 35000);
+      await fleeFromBattle(ctx, true, 35000, forceExit);
       return true;
     }
     
@@ -6782,6 +6812,9 @@ export async function checkBattleAfterCommand(
     for (const notif of battleNotifs) {
       if (notif.participants && Array.isArray(notif.participants)) {
         if (await checkAndFleeFromBattleMirages(ctx, notif.participants)) {
+          return true;
+        }
+        if (await checkAndFleeFromBattlePolice(ctx, notif.participants)) {
           return true;
         }
       }
@@ -7690,6 +7723,47 @@ export async function checkAndFleeFromBattleMirages(
 
   // Mirage/Leviathan detected in battle! Flee immediately AND exit system to avoid re-engagement.
   ctx.log("combat", `🚨 MIRAGE/LEVIATHAN IN BATTLE! (${mirageResult.mirageCount}: ${mirageResult.mirageNames.join(", ")}) - FLEEING IMMEDIATELY & EXITING SYSTEM!`);
+  await fleeFromBattle(ctx, true, 35000, true); // forceSystemExit = true
+  return true;
+}
+
+/** Returns true if a battle participant looks like a police / empire NPC attacker. */
+export function isPoliceParticipant(p: unknown): boolean {
+  if (!p || typeof p !== "object") return false;
+  const rec = p as Record<string, unknown>;
+  const username = String(rec.username || rec.name || rec.player_id || "").toLowerCase();
+  if (!username) return false;
+  if (username.startsWith("[police]")) return true;
+  if (username.includes("police")) return true;
+  if (username.includes("pact enforcer")) return true;
+  if (username.includes("rim ranger")) return true;
+  const isNpc = rec.is_npc === true || rec.isNPC === true;
+  // Empire NPCs flagged as such in get_nearby schema are police/customs agents
+  if (isNpc && (rec.type === "empire_npc" || rec.entity_type === "empire_npc")) return true;
+  return false;
+}
+
+export function parsePoliceFromBattleParticipants(battleParticipants: unknown[]): { hasPolice: boolean; policeNames: string[] } {
+  const policeNames: string[] = [];
+  if (!Array.isArray(battleParticipants)) return { hasPolice: false, policeNames };
+  for (const participant of battleParticipants) {
+    if (!participant || typeof participant !== "object") continue;
+    const p = participant as Record<string, unknown>;
+    if (isPoliceParticipant(p)) {
+      policeNames.push(String(p.username || p.name || p.player_id || "police"));
+    }
+  }
+  return { hasPolice: policeNames.length > 0, policeNames };
+}
+
+/** When attacked by police, do NOT fight — flee and leave the system. */
+export async function checkAndFleeFromBattlePolice(
+  ctx: RoutineContext,
+  battleParticipants: unknown[],
+): Promise<boolean> {
+  const result = parsePoliceFromBattleParticipants(battleParticipants);
+  if (!result.hasPolice) return false;
+  ctx.log("combat", `🚨 ATTACKED BY POLICE! (${result.policeNames.join(", ")}) - NOT engaging, FLEEING & LEAVING SYSTEM!`);
   await fleeFromBattle(ctx, true, 35000, true); // forceSystemExit = true
   return true;
 }

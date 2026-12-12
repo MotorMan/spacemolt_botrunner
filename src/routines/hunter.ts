@@ -129,7 +129,8 @@ import {
   getBattleStatus,
   type BattleState,
   handleBattleNotifications,
-  checkAndFleeFromBattle,
+   checkAndFleeFromBattle,
+   checkAndFleeFromBattlePolice,
   checkBattleAfterCommand,
   getItemSize,
   topUpShields,
@@ -175,6 +176,39 @@ async function resubscribeObservationAfterMove(bot: Bot): Promise<void> {
 
 function isStationEntity(e: NearbyEntity): boolean {
   return e.type.toLowerCase() === "station";
+}
+
+function buildEmpireNpcNameSet(nearbyResult: unknown): Set<string> {
+  const set = new Set<string>();
+  const r = nearbyResult as Record<string, unknown> | null;
+  const arr = Array.isArray(r?.empire_npcs) ? r!.empire_npcs as Array<Record<string, unknown>> : [];
+  for (const npc of arr) {
+    const n = String(npc.name || npc.username || npc.id || npc.player_id || "").toLowerCase().trim();
+    if (n) set.add(n);
+  }
+  // Also treat the dedicated npcs/players arrays? Empire NPCs sometimes listed under npcs
+  const npcs = Array.isArray(r?.npcs) ? r!.npcs as Array<Record<string, unknown>> : [];
+  for (const npc of npcs) {
+    const n = String(npc.name || npc.username || npc.id || "").toLowerCase().trim();
+    if (n && (npc.type === "empire_npc" || npc.is_empire_npc)) set.add(n);
+  }
+  return set;
+}
+
+function isEmpireNpcTarget(entity: NearbyEntity, nearbyResult: unknown): boolean {
+  const name = (entity.name || "").toLowerCase().trim();
+  if (!name) return false;
+  // Name-based police/empire NPC detection
+  if (name.startsWith("[police]") || name.startsWith("[customs]") || name.includes("police") || name.includes("customs") || name.includes("pact enforcer") || name.includes("rim ranger") || name.includes("pact border")) return true;
+  // Empire NPC schema check
+  const set = buildEmpireNpcNameSet(nearbyResult);
+  if (set.has(name)) return true;
+  // NPC flag check: if it's an NPC but not a pirate/creature, treat as empire NPC
+  if (entity.isNPC && !entity.isPirate && !(entity as any).isCreature) {
+    // Could be a real pest? Pirates/creatures handled separately; an NPC that isn't
+    // pirate/creature and shows up in empire schema is empire. If name in empire set already caught.
+  }
+  return false;
 }
 
 async function getObservationOrNearby(bot: Bot): Promise<{ result: unknown; isObservation: boolean }> {
@@ -429,8 +463,13 @@ async function handleUnexpectedBattle(
   cloakOnStart: boolean = false,
   info?: UnexpectedBattleInfo,
 ): Promise<void> {
-  const battleStatus = await getBattleStatus(ctx);
-  if (!battleStatus) return;
+   const battleStatus = await getBattleStatus(ctx);
+   if (!battleStatus) return;
+
+   // If attacked by police, do NOT engage — flee and leave system.
+   if (battleStatus.participants && await checkAndFleeFromBattlePolice(ctx, battleStatus.participants)) {
+     return;
+   }
 
   const hsettings = getHunterSettings(ctx.bot.username);
   if (isWeakCreatureBattleAlreadyHandled(ctx, battleStatus, hsettings.coordinationMode)) {
@@ -1311,11 +1350,15 @@ async function handleNavigationBattleInterrupt(ctx: RoutineContext, settings: Re
     } as any;
   }
   
-  if (!battleStatus) return;
+   if (!battleStatus) return;
 
-  // Don't get pulled into a one-shot creature battle another hunter is already solo'ing
-  // (and likely claimed). Leviathans still pass through for the group assist.
-  if (isWeakCreatureBattleAlreadyHandled(ctx, battleStatus, settings.coordinationMode)) {
+   // If attacked by police during navigation, flee and leave system — do not fight.
+   if (battleStatus.participants && await checkAndFleeFromBattlePolice(ctx, battleStatus.participants)) {
+     return;
+   }
+    // Don't get pulled into a one-shot creature battle another hunter is already solo'ing
+    // (and likely claimed). Leviathans still pass through for the group assist.
+    if (isWeakCreatureBattleAlreadyHandled(ctx, battleStatus, settings.coordinationMode)) {
     ctx.log("combat", `â­ï¸ Navigation battle (ID: ${battleStatus.battle_id}) skipped â€” non-leviathan creature already handled by an ally`);
     return;
   }
@@ -1921,8 +1964,8 @@ async function* protectHereRoutine(ctx: RoutineContext): AsyncGenerator<string, 
           if (!scanNearby.error) {
             bot.trackNearbyPlayers(scanNearby.result);
             bot.trackWildlife(scanNearby.result); bot.trackRepeaters(scanNearby.result);
-            const scanEntities = parseNearby(scanNearby.result);
-            const scanTargets = sortTargetsByPriority([...scanEntities.filter(e => isPirateTarget(e, settings.onlyNPCs, settings.maxAttackTier) && !isStationEntity(e)), ...findWarTargetsInNearby(scanNearby.result, settings.targetPlayer), ...pickCreatureTargets(scanEntities, bot, settings.huntCreatures, settings.maxCreaturesPerScan, settings.coordinationMode)]);
+               const scanEntities = parseNearby(scanNearby.result);
+                 const scanTargets = sortTargetsByPriority([...scanEntities.filter(e => isPirateTarget(e, settings.onlyNPCs, settings.maxAttackTier) && !isStationEntity(e) && !isEmpireNpcTarget(e, scanNearby.result)), ...findWarTargetsInNearby(scanNearby.result, settings.targetPlayer), ...pickCreatureTargets(scanEntities, bot, settings.huntCreatures, settings.maxCreaturesPerScan, settings.coordinationMode).filter(t => !isEmpireNpcTarget(t, scanNearby.result))]);
             for (const t of scanTargets) {
               await hunterEngage(ctx, t, settings.fleeThreshold, settings.fleeFromTier, settings.minPiratesToFlee, settings.maxAttackTier, undefined, settings.disableScanCommandForPirates, settings.repairThreshold, settings.onlyNPCs, settings.cloakOnStart);
             }
@@ -1938,8 +1981,8 @@ async function* protectHereRoutine(ctx: RoutineContext): AsyncGenerator<string, 
 
     const entities = parseNearby(nearbyData);
     const war_targets = findWarTargetsInNearby(nearbyData, settings.targetPlayer);
-    const pirate_targets = entities.filter(e => isPirateTarget(e, settings.onlyNPCs, settings.maxAttackTier));
-    const creature_targets = pickCreatureTargets(entities, bot, settings.huntCreatures, settings.maxCreaturesPerScan, settings.coordinationMode);
+    const pirate_targets = entities.filter(e => isPirateTarget(e, settings.onlyNPCs, settings.maxAttackTier) && !isEmpireNpcTarget(e, nearbyData));
+    const creature_targets = pickCreatureTargets(entities, bot, settings.huntCreatures, settings.maxCreaturesPerScan, settings.coordinationMode).filter(t => !isEmpireNpcTarget(t, nearbyData));
     let targets = war_targets.length > 0 ? war_targets : [...pirate_targets, ...creature_targets];
     targets = pickUnclaimedBoardingTarget(targets, bot.username);
 
@@ -5759,11 +5802,11 @@ const huntTarget = findNearestHuntableSystem(bot, bot.system);
         }
       }
 
-      const entities = parseNearby(nearbyData);
-      ctx.log("info", `entities: ${entities}`);
-      const war_targets = findWarTargetsInNearby(nearbyData, settings.targetPlayer);
-      const pirate_targets = entities.filter(e => isPirateTarget(e, settings.onlyNPCs, settings.maxAttackTier));
-      const creature_targets = pickCreatureTargets(entities, bot, settings.huntCreatures, settings.maxCreaturesPerScan, settings.coordinationMode);
+       const entities = parseNearby(nearbyData);
+       ctx.log("info", `entities: ${entities}`);
+       const war_targets = findWarTargetsInNearby(nearbyData, settings.targetPlayer);
+       const pirate_targets = entities.filter(e => isPirateTarget(e, settings.onlyNPCs, settings.maxAttackTier) && !isEmpireNpcTarget(e, nearbyData));
+       const creature_targets = pickCreatureTargets(entities, bot, settings.huntCreatures, settings.maxCreaturesPerScan, settings.coordinationMode).filter(t => !isEmpireNpcTarget(t, nearbyData));
 
       let allTargets = war_targets.length > 0 ? war_targets : [...pirate_targets, ...creature_targets];
       allTargets = pickUnclaimedBoardingTarget(allTargets, bot.username);
@@ -6253,11 +6296,11 @@ async function* roamSystemRoutine(ctx: RoutineContext): AsyncGenerator<string, v
         }
       }
 
-      const entities = parseNearby(nearbyData);
-      ctx.log("info", `entities: ${entities}`);
-      const war_targets = findWarTargetsInNearby(nearbyData, settings.targetPlayer);
-      const pirate_targets = entities.filter(e => isPirateTarget(e, settings.onlyNPCs, settings.maxAttackTier));
-      const creature_targets = pickCreatureTargets(entities, bot, settings.huntCreatures, settings.maxCreaturesPerScan, settings.coordinationMode);
+       const entities = parseNearby(nearbyData);
+       ctx.log("info", `entities: ${entities}`);
+       const war_targets = findWarTargetsInNearby(nearbyData, settings.targetPlayer);
+       const pirate_targets = entities.filter(e => isPirateTarget(e, settings.onlyNPCs, settings.maxAttackTier) && !isEmpireNpcTarget(e, nearbyData));
+       const creature_targets = pickCreatureTargets(entities, bot, settings.huntCreatures, settings.maxCreaturesPerScan, settings.coordinationMode).filter(t => !isEmpireNpcTarget(t, nearbyData));
 
       let allTargets = war_targets.length > 0 ? war_targets : [...pirate_targets, ...creature_targets];
       allTargets = pickUnclaimedBoardingTarget(allTargets, bot.username);
@@ -6678,8 +6721,8 @@ async function* stationaryRoutine(ctx: RoutineContext): AsyncGenerator<string, v
 
       const entities = parseNearby(nearbyData);
       const war_targets = findWarTargetsInNearby(nearbyData, settings.targetPlayer);
-      const pirate_targets = entities.filter(e => isPirateTarget(e, settings.onlyNPCs, settings.maxAttackTier));
-      const creature_targets = pickCreatureTargets(entities, bot, settings.huntCreatures, settings.maxCreaturesPerScan, settings.coordinationMode);
+       const pirate_targets = entities.filter(e => isPirateTarget(e, settings.onlyNPCs, settings.maxAttackTier) && !isEmpireNpcTarget(e, nearbyData));
+       const creature_targets = pickCreatureTargets(entities, bot, settings.huntCreatures, settings.maxCreaturesPerScan, settings.coordinationMode).filter(t => !isEmpireNpcTarget(t, nearbyData));
       let targets = war_targets.length > 0 ? war_targets : [...pirate_targets, ...creature_targets];
       targets = pickUnclaimedBoardingTarget(targets, bot.username);
 
@@ -8867,8 +8910,8 @@ async function* patrolSystemsRoutine(ctx: RoutineContext): AsyncGenerator<string
         bot.trackNearbyPlayers(nearbyData);
         const entities = parseNearby(nearbyData);
         const war_targets = findWarTargetsInNearby(nearbyData, settings.targetPlayer);
-        const pirate_targets = entities.filter(e => isPirateTarget(e, settings.onlyNPCs, settings.maxAttackTier));
-        const creature_targets = pickCreatureTargets(entities, bot, settings.huntCreatures, settings.maxCreaturesPerScan, settings.coordinationMode);
+         const pirate_targets = entities.filter(e => isPirateTarget(e, settings.onlyNPCs, settings.maxAttackTier) && !isEmpireNpcTarget(e, nearbyData));
+         const creature_targets = pickCreatureTargets(entities, bot, settings.huntCreatures, settings.maxCreaturesPerScan, settings.coordinationMode).filter(t => !isEmpireNpcTarget(t, nearbyData));
         let targets = war_targets.length > 0 ? war_targets : [...pirate_targets, ...creature_targets];
         targets = pickUnclaimedBoardingTarget(targets, bot.username);
         for (const target of targets) {
@@ -9428,8 +9471,8 @@ async function* cyclePatrolsRoutine(ctx: RoutineContext): AsyncGenerator<string,
         bot.trackNearbyPlayers(nearbyData);
         const entities = parseNearby(nearbyData);
         const war_targets = findWarTargetsInNearby(nearbyData, settings.targetPlayer);
-        const pirate_targets = entities.filter(e => isPirateTarget(e, settings.onlyNPCs, settings.maxAttackTier));
-        const creature_targets = pickCreatureTargets(entities, bot, settings.huntCreatures, settings.maxCreaturesPerScan, settings.coordinationMode);
+         const pirate_targets = entities.filter(e => isPirateTarget(e, settings.onlyNPCs, settings.maxAttackTier) && !isEmpireNpcTarget(e, nearbyData));
+         const creature_targets = pickCreatureTargets(entities, bot, settings.huntCreatures, settings.maxCreaturesPerScan, settings.coordinationMode).filter(t => !isEmpireNpcTarget(t, nearbyData));
         let targets = war_targets.length > 0 ? war_targets : [...pirate_targets, ...creature_targets];
         targets = pickUnclaimedBoardingTarget(targets, bot.username);
         for (const target of targets) {
@@ -9630,8 +9673,8 @@ async function* patrolRadiusRoutine(ctx: RoutineContext): AsyncGenerator<string,
         bot.trackNearbyPlayers(nearbyData);
         const entities = parseNearby(nearbyData);
         const war_targets = findWarTargetsInNearby(nearbyData, currentSettings.targetPlayer);
-        const pirate_targets = entities.filter(e => isPirateTarget(e, currentSettings.onlyNPCs, currentSettings.maxAttackTier));
-        const creature_targets = pickCreatureTargets(entities, bot, currentSettings.huntCreatures, currentSettings.maxCreaturesPerScan, currentSettings.coordinationMode);
+         const pirate_targets = entities.filter(e => isPirateTarget(e, currentSettings.onlyNPCs, currentSettings.maxAttackTier) && !isEmpireNpcTarget(e, nearbyData));
+         const creature_targets = pickCreatureTargets(entities, bot, currentSettings.huntCreatures, currentSettings.maxCreaturesPerScan, currentSettings.coordinationMode).filter(t => !isEmpireNpcTarget(t, nearbyData));
         let targets = war_targets.length > 0 ? war_targets : [...pirate_targets, ...creature_targets];
         targets = pickUnclaimedBoardingTarget(targets, bot.username);
         for (const target of targets) {

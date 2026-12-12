@@ -17,6 +17,7 @@ import {
   isGasCloudPoi,
   isIceFieldPoi,
   findStation,
+  isStationPoi,
   parseOreFromMineResult,
   parseOreFromCargoDelta,
   collectFromStorage,
@@ -1575,6 +1576,54 @@ async function checkAndHandleNearbyThreats(
 }
 
 /**
+ * Get out of a damaging POI (radiation/hazard) immediately so the ship stops
+ * taking environmental damage while we plan the full return-home journey.
+ * Travels to a station POI in the same system if one exists; otherwise jumps to
+ * the first adjacent system. Best-effort — never throws.
+ */
+async function escapeHazardPoi(ctx: RoutineContext): Promise<void> {
+  const { bot } = ctx;
+  try {
+    await bot.refreshLocation();
+    await bot.refreshPOI();
+    // Already somewhere safe (station/docked) — nothing to do.
+    if (bot.docked) return;
+    const { pois } = await getSystemInfo(ctx);
+    const currentPoi = pois.find(p => p.id === bot.poi);
+    if (currentPoi && isStationPoi(currentPoi)) return;
+    const safePoi = pois.find(p => p.id !== bot.poi && isStationPoi(p));
+    if (safePoi) {
+      ctx.log("combat", `Escaping hazardous POI ${bot.poi} → safe POI ${safePoi.id} (stop radiation)`);
+      const travelResp = await bot.exec("travel", { target_poi: safePoi.id });
+      if (!travelResp.error) {
+        bot.poi = safePoi.id;
+        await ctx.sleep(2000);
+        return;
+      }
+      ctx.log("warn", `Could not travel to safe POI ${safePoi.id}: ${travelResp.error?.message}`);
+    }
+    // No safe POI in system — jump to an adjacent system immediately.
+    const sys = mapStore.getSystem(bot.system);
+    const connections = sys?.connections || [];
+    if (connections.length > 0) {
+      const adjacent = connections[0].system_id;
+      if (adjacent) {
+        ctx.log("combat", `No safe POI in system — emergency jumping to adjacent ${adjacent} to escape hazard`);
+        const jumpResp = await bot.exec("jump", { target_system: adjacent });
+        if (jumpResp.error) {
+          ctx.log("warn", `Emergency jump failed: ${jumpResp.error.message}`);
+        } else {
+          bot.system = adjacent;
+          await ctx.sleep(2000);
+        }
+      }
+    }
+  } catch (e) {
+    ctx.log("warn", `escapeHazardPoi failed: ${e}`);
+  }
+}
+
+/**
  * Full-time shield/hull monitoring, run every loop iteration (including while
  * mining).
  *
@@ -1608,16 +1657,21 @@ async function fullTimeShieldMonitor(
   const repairThreshold = settings.repairKitThresholdPct / 100;
   const fleeThreshold = settings.fleeSystemThresholdPct / 100;
 
-  if (hullPct <= fleeThreshold) {
+  // Trigger the hazard-leave a little earlier than the configured flee threshold
+  // so there is enough hull left to survive a delayed escape (radiation keeps
+  // ticking while we travel to a safe POI / jump out). Never later than 40%.
+  const effectiveFleeThreshold = Math.max(fleeThreshold, 0.4);
+  if (hullPct <= effectiveFleeThreshold) {
     const hullRounded = Math.round(hullPct * 100);
     if (bot.isInBattle()) {
       ctx.log("combat", `🚨 Hull at ${hullRounded}% ≤ flee threshold (${settings.fleeSystemThresholdPct}%) — FLEEING BATTLE!`);
       await emergencyFleeSpam(ctx, `hull critical ${hullRounded}%`);
       return true;
     }
-    // No battle (environmental / hazard / radiation damage): actually leave the
-    // system and repair instead of no-op fleeing.
+    // No battle (environmental / hazard / radiation damage): get out of the
+    // damaging POI first, then return home and repair instead of no-op fleeing.
     ctx.log("combat", `🚨 Hull at ${hullRounded}% ≤ flee threshold (${settings.fleeSystemThresholdPct}%) — LEAVING HAZARD / RETURNING HOME!`);
+    await escapeHazardPoi(ctx);
     await checkHullAndRepair(ctx, {
       hullThresholdPct: settings.fleeSystemThresholdPct,
       logPrefix: "glass_miner",

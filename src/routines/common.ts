@@ -2258,6 +2258,29 @@ async function returnHomeForRepair(
     return false;
   }
 
+  // If we are sitting in a hazardous (non-station) POI, get out of it first so
+  // we stop taking environmental damage while planning fuel/docking/home route.
+  if (!bot.docked) {
+    try {
+      await bot.refreshPOI();
+      const { pois: curPois } = await getSystemInfo(ctx);
+      const currentPoi = curPois.find(p => p.id === bot.poi);
+      if (currentPoi && isStationPoi(currentPoi)) {
+        // Already at a station — no hazard escape needed.
+      } else {
+        const safePoi = curPois.find(p => p.id !== bot.poi && isStationPoi(p));
+        if (safePoi) {
+          ctx.log("system", `${logPrefix}Leaving hazardous POI ${bot.poi} → safe POI ${safePoi.id} before return-home`);
+          const tr = await bot.exec("travel", { target_poi: safePoi.id });
+          if (!tr.error) {
+            bot.poi = safePoi.id;
+            await ctx.sleep(2000);
+          }
+        }
+      }
+    } catch { /* best-effort */ }
+  }
+
   // If already at home system, just dock and repair
   await bot.refreshStatus();
   if (bot.system === homeSystem) {

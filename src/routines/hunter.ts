@@ -8315,7 +8315,7 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
             continue;
           }
           let pirate_targets = entities.filter(
-            (e) => isPirateTarget(e, settings.onlyNPCs, settings.maxAttackTier) && !isStationEntity(e),
+            (e) => (isPirateTarget(e, settings.onlyNPCs, settings.maxAttackTier) || isRepeaterTarget(e)) && !isStationEntity(e),
           );
           pirate_targets = pickUnclaimedBoardingTarget(pirate_targets, bot.username);
           const targetsToEngage = sortTargetsByPriority(pirate_targets);

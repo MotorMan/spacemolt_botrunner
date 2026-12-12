@@ -25255,24 +25255,24 @@ function renderConsolidatedMissions() {
             : '<div class="faction-no-data">No active wars</div>';
 
         return `
-      <details class="faction-section">
-      <summary class="faction-section-title">Allies</summary>
+      <div class="faction-section">
+      <div class="faction-section-title">Allies</summary>
       ${allyRows}
-    </details>
-    <details class="faction-section">
-      <summary class="faction-section-title">Enemies</summary>
+    </div>
+    <div class="faction-section">
+      <div class="faction-section-title">Enemies</summary>
       ${enemyRows}
-    </details>
-    <details class="faction-section">
-      <summary class="faction-section-title">Wars</summary>
+    </div>
+    <div class="faction-section">
+      <div class="faction-section-title">Wars</summary>
       ${warRows}
-    </details>
+    </div>
 
-    <details class="faction-section" style="margin-top:16px">
-      <summary class="faction-section-title">My Treaties</summary>
+    <div class="faction-section" style="margin-top:16px">
+      <div class="faction-section-title">My Treaties</summary>
       <button class="sm" onclick="fetchTreatyList('${esc(username)}')">Load My Treaties</button>
       <div id="treatyListContainer" style="margin-top:8px"></div>
-    </details>
+    </div>
 
     <details class="faction-section" style="margin-top:16px">
       <summary class="faction-section-title">View Treaty</summary>

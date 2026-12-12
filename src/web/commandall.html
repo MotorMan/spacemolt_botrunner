@@ -34,8 +34,9 @@
   <script>
     // ── State ──────────────────────────────────────────────────
     let ws = null;
-    let bots = [];
-    let routines = [];
+let bots = [];
+let remoteBots = [];
+let routines = [];
     let settings = {};
     let knownSystems = [];
     let knownOres = [];
@@ -85,6 +86,85 @@
       return catalog.items[id]?.name || catalog.ships[id]?.name
         || catalog.skills[id]?.name || catalog.recipes[id]?.name
         || id.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+    }
+
+    function remoteBotDisplayName(username, label, style) {
+      if (!label) return username;
+      if (style === "suffix") return `${username} [${label}]`;
+      return `[${label}] ${username}`;
+    }
+
+    function getRemoteBotOptions(excludeUsername, selectedUsername) {
+      const cs = (settings && settings.clientSync) || {};
+      if (!cs.allowRemoteBotsInDropdowns) return "";
+      const style = cs.remoteBotNameStyle || "prefix";
+      const localUsernames = new Set((bots || []).map((b) => b.username));
+      const seen = new Set();
+      let html = "";
+      for (const b of remoteBots) {
+        const u = b.username;
+        if (!u || u === excludeUsername || seen.has(u)) continue;
+        seen.add(u);
+        if (localUsernames.has(u)) continue;
+        const sel = selectedUsername && u === selectedUsername ? " selected" : "";
+        html += `<option value="${esc(u)}"${sel}>${esc(remoteBotDisplayName(u, b._clientLabel, style))}</option>`;
+      }
+      return html;
+    }
+
+    let lastRemoteBotsFetch = 0;
+    function fetchRemoteBots() {
+      const now = Date.now();
+      if (now - lastRemoteBotsFetch < 8000) return Promise.resolve();
+      lastRemoteBotsFetch = now;
+      const cs = (settings && settings.clientSync) || {};
+      if (!cs.allowRemoteBotsInDropdowns) {
+        remoteBots = [];
+        caRefreshRemoteBotDropdowns();
+        return Promise.resolve();
+      }
+      let url;
+      if ((cs.mode === "slave" || cs.mode === "light") && cs.masterUrl) {
+        url = cs.masterUrl.replace(/\/+$/, "") + "/api/client-sync/bots";
+      } else if (cs.mode === "master") {
+        url = "/api/client-sync/bots";
+      } else {
+        remoteBots = [];
+        caRefreshRemoteBotDropdowns();
+        return Promise.resolve();
+      }
+      return fetch(url)
+        .then((r) => (r.ok ? r.json() : []))
+        .then((list) => {
+          remoteBots = Array.isArray(list) ? list : [];
+          caRefreshRemoteBotDropdowns();
+        })
+        .catch(() => {
+          remoteBots = [];
+          caRefreshRemoteBotDropdowns();
+        });
+    }
+
+    let _caRemoteBotsKey = null;
+    function caRefreshRemoteBotDropdowns() {
+      const key = (remoteBots || []).map(b => b.username).join('\u0001');
+      if (key === _caRemoteBotsKey) return;
+      _caRemoteBotsKey = key;
+      const localOpts = bots.length > 0
+        ? bots.map(b => `<option value="${esc(b.username)}">${esc(b.username)}</option>`).join('')
+        : '<option value="">No bots available</option>';
+      const allBotOpts = localOpts + getRemoteBotOptions("", "");
+      const targets = ['ca-gift-target', 'ca-giftall-target', 'ca-credits-target'];
+      for (const id of targets) {
+        const el = document.getElementById(id);
+        if (el) {
+          const currentVal = el.value;
+          el.innerHTML = allBotOpts;
+          if (currentVal && allBotOpts.includes(currentVal)) {
+            el.value = currentVal;
+          }
+        }
+      }
     }
 
     // ── WebSocket ──────────────────────────────────────────────
@@ -145,20 +225,24 @@
           };
         });
 
-        routines = routinesRes || [];
-        settings = settingsRes || {};
-        mapData = mapRes.systems || {};
-        knownSystems = Object.entries(mapData).map(([id, sys]) => ({ id, name: sys?.name || id }));
-        knownOres = [];
-        statsDaily = statsRes || {};
-        catalog = catalogRes || { items: {}, ships: {}, skills: {}, recipes: {}, lastFetched: null };
-        // Load faction storage (shared warehouse)
-        globalFactionStorage = (factionStorageRes?.items || factionStorageRes?.entries || []).map(e => ({
-          item_id: e.itemId || e.item_id,
-          name: e.name || '?',
-          quantity: e.quantity || 0,
-        }));
-        renderCommandAllControls();
+         routines = routinesRes || [];
+         settings = settingsRes || {};
+         mapData = mapRes.systems || {};
+         knownSystems = Object.entries(mapData).map(([id, sys]) => ({ id, name: sys?.name || id }));
+         knownOres = [];
+         statsDaily = statsRes || {};
+         catalog = catalogRes || { items: {}, ships: {}, skills: {}, recipes: {}, lastFetched: null };
+         // Load faction storage (shared warehouse)
+         globalFactionStorage = (factionStorageRes?.items || factionStorageRes?.entries || []).map(e => ({
+           item_id: e.itemId || e.item_id,
+           name: e.name || '?',
+           quantity: e.quantity || 0,
+         }));
+         await fetchRemoteBots();
+         if (!window.__caRemoteBotsTimer) {
+           window.__caRemoteBotsTimer = setInterval(fetchRemoteBots, 15000);
+         }
+         renderCommandAllControls();
       } catch (err) {
         console.warn('Initial REST fetch failed, waiting for WebSocket:', err);
       }
@@ -228,17 +312,22 @@
           if (msg.type === 'pong') return;
           wsLastMsg = Date.now();
           switch (msg.type) {
-            case 'init':
-              clearTimeout(wsInitTimer);
-              bots = msg.bots || [];
-              routines = msg.routines || [];
-              settings = msg.settings || {};
-              window.currentSettings = settings;
-              knownSystems = msg.knownSystems || [];
-              knownOres = msg.knownOres || [];
-              mobileCapitol = msg.mobileCapitol || null;
-              renderCommandAllControls();
-              break;
+             case 'init':
+               clearTimeout(wsInitTimer);
+               bots = msg.bots || [];
+               routines = msg.routines || [];
+               settings = msg.settings || {};
+               window.currentSettings = settings;
+               knownSystems = msg.knownSystems || [];
+               knownOres = msg.knownOres || [];
+               mobileCapitol = msg.mobileCapitol || null;
+               fetchRemoteBots().then(() => {
+                 if (!window.__caRemoteBotsTimer) {
+                   window.__caRemoteBotsTimer = setInterval(fetchRemoteBots, 15000);
+                 }
+                 renderCommandAllControls();
+               });
+               break;
             case 'mapData':
               mapData = msg.data.systems || msg.data || {};
               break;
@@ -351,9 +440,9 @@
         : '<option value="">No items in fleet storage</option>';
 
       // Build other bots list for trade/gift (all bots for fleet commands)
-      const allBotOpts = bots.length > 0
+      const allBotOpts = (bots.length > 0
         ? bots.map(b => `<option value="${esc(b.username)}">${esc(b.username)}</option>`).join('')
-        : '<option value="">No bots available</option>';
+        : '<option value="">No bots available</option>') + getRemoteBotOptions("", "");
 
       // Build gift item options from both cargo and storage across all bots
       const caGiftItems = new Map();
@@ -628,9 +717,9 @@
       const key = bots.map(b => b.username).join('\u0001');
       if (key === _caBotListKey) return;
 
-      const allBotOpts = bots.length > 0
+      const allBotOpts = (bots.length > 0
         ? bots.map(b => `<option value="${esc(b.username)}">${esc(b.username)}</option>`).join('')
-        : '<option value="">No bots available</option>';
+        : '<option value="">No bots available</option>') + getRemoteBotOptions("", "");
 
       const targets = ['ca-gift-target', 'ca-giftall-target', 'ca-credits-target'];
       let populated = false;

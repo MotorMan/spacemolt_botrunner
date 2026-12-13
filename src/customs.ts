@@ -513,9 +513,11 @@ function isPirateSystem(systemId: string): boolean {
 /**
  * Check if a system has lawless/null-sec security status (no customs in these systems).
  */
-function isLawlessSystem(securityLevel: string | undefined): boolean {
-  if (!securityLevel) return false;
-  const level = securityLevel.toLowerCase().trim();
+function isLawlessSystem(securityLevel: string | number | undefined | null): boolean {
+  // Numbers arrive from the current server contract (police_level) — 0 is a
+  // real value (no police = lawless), so only null/undefined/"" mean absent.
+  if (securityLevel == null || securityLevel === "") return false;
+  const level = String(securityLevel).toLowerCase().trim();
 
   // Explicit lawless keywords
   if (level.includes("lawless") || level === "null" || level.includes("unregulated")) {
@@ -551,7 +553,7 @@ function isLawlessSystem(securityLevel: string | undefined): boolean {
 export function isEmpireSystem(
   systemId: string,
   botEmpire?: string,
-  securityLevel?: string
+  securityLevel?: string | number | null
 ): boolean {
   if (!botEmpire) {
     return false;

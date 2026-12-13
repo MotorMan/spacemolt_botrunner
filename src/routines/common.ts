@@ -10,7 +10,7 @@ import { isConnectionError, isStalePositionError } from "../connection.js";
 import { recordInsurancePurchase, getInsuranceRecord, getInsuranceStatus, type InsuranceRecord } from "../insuranceTracker.js";
 import type { BattleStatus, BattleSide, BattleParticipant, BattleZone, BattleStance, BattleCombatState, BoardingPublicStatus } from "../types/game.js";
 import { catalogStore } from "../catalogstore.js";
-import { mapStore } from "../mapstore.js";
+import { mapStore, normalizeSecurityLevel } from "../mapstore.js";
 import { getSystemBlacklist, getStationBlacklist, getEffectiveSystemBlacklist, isCustomsDisabled, getApprovedGates, getBlockedGates } from "../web/server.js";
 import { addTempBlacklistSystem } from "../tempBlacklist.js";
 import { addCombatFleetBlacklistSystem } from "../combatFleetBlacklist.js";
@@ -4535,10 +4535,17 @@ export async function fetchSecurityLevel(ctx: RoutineContext, systemId: string):
 
   const loc = locResp.result as Record<string, unknown>;
   const locSys = loc.system as Record<string, unknown> | undefined;
-  const secLevel = (locSys?.security_level as string) || (locSys?.security_status as string)
-    || (locSys?.lawfulness as string) || (locSys?.security as string)
-    || (loc.security_level as string) || (loc.security_status as string)
-    || (loc.security as string);
+  // Normalize: current server payloads carry numeric police_level instead of
+  // a security_level string — never store the raw number (see mapstore).
+  const secLevel = normalizeSecurityLevel(locSys?.security_level)
+    ?? normalizeSecurityLevel(locSys?.security_status)
+    ?? normalizeSecurityLevel(locSys?.lawfulness)
+    ?? normalizeSecurityLevel(locSys?.security)
+    ?? normalizeSecurityLevel(locSys?.police_level)
+    ?? normalizeSecurityLevel(loc.security_level)
+    ?? normalizeSecurityLevel(loc.security_status)
+    ?? normalizeSecurityLevel(loc.security)
+    ?? normalizeSecurityLevel(loc.police_level);
 
   if (secLevel) {
     const stored = mapStore.getSystem(systemId);
@@ -5358,9 +5365,11 @@ export async function ensureModsFitted(
 // ── Cloaking ─────────────────────────────────────────────────
 
 /** Check if a system's security level is dangerous (low-sec, null-sec, lawless, etc.). */
-export function isDangerousSystem(securityLevel: string | undefined): boolean {
-  if (!securityLevel) return false;
-  const level = securityLevel.toLowerCase().trim();
+export function isDangerousSystem(securityLevel: string | number | undefined | null): boolean {
+  // Numbers arrive from the current server contract (police_level) — 0 is a
+  // real value (no police = dangerous), so only null/undefined/"" mean absent.
+  if (securityLevel == null || securityLevel === "") return false;
+  const level = String(securityLevel).toLowerCase().trim();
 
   if (level.includes("low") || level === "null" || level.includes("unregulated") ||
       level.includes("lawless") || level.includes("frontier") || level.includes("minimal")) {

@@ -129,16 +129,32 @@
       }
     }
 
-    function maybePlayPmAlert(msg) {
-      if (!msg || msg.channel !== "private" || msg.direction !== "in") return;
-      // The same message can arrive via both WebSocket and polling — play once.
+    // Returns true only the first time a given incoming PM is seen.
+    // The same message can arrive via both WebSocket and polling — play once.
+    function rememberPmAlert(msg) {
+      if (!msg || msg.channel !== "private" || msg.direction !== "in") return false;
       const key = `${msg.botUsername}|${msg.timestamp}|${msg.sender}|${msg.content}`;
-      if (seenPmAlerts.has(key)) return;
+      if (seenPmAlerts.has(key)) return false;
       seenPmAlerts.add(key);
       if (seenPmAlerts.size > 500) {
         seenPmAlerts.delete(seenPmAlerts.values().next().value);
       }
-      playPmAlertSound();
+      return true;
+    }
+
+    function maybePlayPmAlert(msg) {
+      if (rememberPmAlert(msg)) playPmAlertSound();
+    }
+
+    // During the initial history load, seed seenPmAlerts without playing,
+    // so already-known PMs don't all fire the sound on the next poll
+    // (the All Bots view re-fetches the full list every poll).
+    function handlePmAlert(msg, isIncremental) {
+      if (isIncremental) {
+        maybePlayPmAlert(msg);
+      } else {
+        rememberPmAlert(msg);
+      }
     }
 
     function formatTime(ts) {
@@ -327,15 +343,21 @@
           const res = await fetch(url.toString());
           const data = await res.json();
           if (data.messages) {
+            // Incoming messages are never WebSocket-broadcast (only sent
+            // ones are), so this poll is the only place new PMs arrive in
+            // All Bots mode — it must drive the alert sound too.
+            const isIncremental = hasCompletedInitialLoad;
             messagesEl.innerHTML = "";
             renderedMessageKeys.clear();
             lastMessageTimestamp = 0;
             for (const msg of data.messages) {
+              handlePmAlert(msg, isIncremental);
               renderMessageOnce(msg, true);
               lastMessageTimestamp = Math.max(lastMessageTimestamp, msg.timestamp);
             }
             checkEmpty();
             scrollToBottom();
+            hasCompletedInitialLoad = true;
           }
         } else if (currentBot) {
           const url = new URL(`${API_BASE}/api/messages`, window.location.origin);
@@ -360,7 +382,7 @@
           const isIncremental = hasCompletedInitialLoad;
           if (data.messages && data.messages.length > 0) {
             for (const msg of data.messages) {
-              if (isIncremental) maybePlayPmAlert(msg);
+              handlePmAlert(msg, isIncremental);
               renderMessageOnce(msg, false);
               lastMessageTimestamp = Math.max(lastMessageTimestamp, msg.timestamp);
             }

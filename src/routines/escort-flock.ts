@@ -383,9 +383,9 @@ async function handleUnexpectedEscortBattle(
 
 // ── Safe-system docking ─────────────────────────────────────
 
-function isSafeSystem(securityLevel: string | undefined): boolean {
-  if (!securityLevel) return false;
-  const level = securityLevel.toLowerCase().trim();
+function isSafeSystem(securityLevel: string | number | undefined | null): boolean {
+  if (securityLevel == null || securityLevel === "") return false;
+  const level = String(securityLevel).toLowerCase().trim();
 
   if (level.includes("high") || level.includes("maximum") ||
       level.includes("empire")) return true;

@@ -358,12 +358,36 @@ const BACKUP_FILES = [
  * "undefined is not an object". Normalizing once on load means every consumer
  * can rely on the arrays existing instead of guarding each access.
  */
+/**
+ * Coerce a server security field to the stored string form.
+ *
+ * The current server contract (lib v22) has NO `security_level` string on
+ * system payloads — only optional `security_status` (string) and
+ * `police_level` (NUMBER). Older payloads carried descriptive strings like
+ * "Frontier (minimal police presence)". Accept both: strings pass through,
+ * finite numbers become their decimal string ("0".."100"), anything else
+ * (null/undefined/object/NaN) is treated as absent. The security helpers
+ * (isLawlessSystem/isDangerousSystem/…) already parse numeric levels, so
+ * "0" correctly reads as lawless/dangerous. Storing the raw number here is
+ * what crashed routines with `securityLevel.toLowerCase is not a function`.
+ */
+export function normalizeSecurityLevel(value: unknown): string | undefined {
+  if (typeof value === "string") return value !== "" ? value : undefined;
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return undefined;
+}
+
 function normalizeSystem(sys: StoredSystem): StoredSystem {
   if (!Array.isArray(sys.connections)) sys.connections = [];
   if (!Array.isArray(sys.pois)) sys.pois = [];
   if (!Array.isArray(sys.wormhole_exits)) sys.wormhole_exits = [];
   if (!Array.isArray(sys.pirate_sightings)) sys.pirate_sightings = [];
   if (!Array.isArray(sys.wrecks)) sys.wrecks = [];
+  // Repair any non-string security_level a poisoned payload/file may contain.
+  sys.security_level = normalizeSecurityLevel(sys.security_level);
+  for (const conn of sys.connections) {
+    conn.security_level = normalizeSecurityLevel(conn.security_level);
+  }
   return sys;
 }
 
@@ -644,12 +668,17 @@ class MapStore {
     };
 
     sys.name = (systemData.name as string) || (systemData.system_name as string) || sys.name;
-    sys.security_level = (systemData.security_level as string)
-      || (systemData.security_status as string)
-      || (systemData.lawfulness as string)
-      || (systemData.security as string)
-      || (systemData.police_level as string)
-      || sys.security_level;
+    // Normalize to string: current server payloads carry `police_level` as a
+    // NUMBER and may omit `security_status`, so the old `(police_level as
+    // string)` fallback stored a raw number that later crashed every
+    // securityLevel.toLowerCase() helper. Keep the existing value when the
+    // payload carries nothing usable.
+    const secLevel = normalizeSecurityLevel(systemData.security_level)
+      ?? normalizeSecurityLevel(systemData.security_status)
+      ?? normalizeSecurityLevel(systemData.lawfulness)
+      ?? normalizeSecurityLevel(systemData.security)
+      ?? normalizeSecurityLevel(systemData.police_level);
+    if (secLevel !== undefined) sys.security_level = secLevel;
 
     // Merge position (supports nested "position": {x,y} from get_map and flat x,y from public /api/map)
     let posX: number | undefined;
@@ -703,7 +732,7 @@ class MapStore {
         return {
           system_id: id,
           system_name: name,
-          security_level: (c && typeof c === "object" ? ((c as Record<string, unknown>).security_level as string) || (c as Record<string, unknown>).security_status as string || (c as Record<string, unknown>).lawfulness as string || (c as Record<string, unknown>).security as string : undefined),
+          security_level: (c && typeof c === "object" ? normalizeSecurityLevel((c as Record<string, unknown>).security_level) ?? normalizeSecurityLevel((c as Record<string, unknown>).security_status) ?? normalizeSecurityLevel((c as Record<string, unknown>).lawfulness) ?? normalizeSecurityLevel((c as Record<string, unknown>).security) ?? normalizeSecurityLevel((c as Record<string, unknown>).police_level) : undefined),
           jump_cost: jumpCost,
           distance: c && typeof c === "object" ? (c as Record<string, unknown>).distance as number | undefined : undefined,
         };
@@ -2763,7 +2792,7 @@ const locations = this.findOreLocations(oreId, blacklist, true, includeDeepCoreO
                 return {
                   system_id: connId,
                   system_name: connName,
-                  security_level: connObj.security_level ?? connObj.security_status ?? connObj.lawfulness ?? connObj.security ?? undefined,
+                  security_level: normalizeSecurityLevel(connObj.security_level) ?? normalizeSecurityLevel(connObj.security_status) ?? normalizeSecurityLevel(connObj.lawfulness) ?? normalizeSecurityLevel(connObj.security) ?? normalizeSecurityLevel(connObj.police_level),
                   jump_cost: connObj.jump_cost as number | undefined,
                   distance: connObj.distance as number | undefined,
                 };

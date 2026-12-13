@@ -42,9 +42,9 @@ import type { BotChatMessage } from "../bot_chat_channel.js";
 
 // ── Local helper functions ───────────────────────────────────
 
-function isSafeSystem(securityLevel: string | undefined): boolean {
-  if (!securityLevel) return false;
-  const level = securityLevel.toLowerCase().trim();
+function isSafeSystem(securityLevel: string | number | undefined | null): boolean {
+  if (securityLevel == null || securityLevel === "") return false;
+  const level = String(securityLevel).toLowerCase().trim();
 
   if (level.includes("high") || level.includes("maximum") ||
       level.includes("empire")) return true;
@@ -175,7 +175,7 @@ function findNextHuntSystem(fromSystemId: string): string | null {
 
   // Priority 1: adjacent lawless/null-sec system
   for (const conn of conns) {
-    const sec = (conn.security_level || mapStore.getSystem(conn.system_id)?.security_level || "").toLowerCase();
+    const sec = String(conn.security_level || mapStore.getSystem(conn.system_id)?.security_level || "").toLowerCase();
     if (sec.includes("lawless") || sec.includes("null") || sec.includes("unregulated")) {
       return conn.system_id;
     }
@@ -261,9 +261,9 @@ function isTierTooHigh(pirateTier: PirateTier | undefined, maxTier: PirateTier):
 
 // ── Security level helpers ─────────────────────────────────
 
-function isHuntableSystem(securityLevel: string | undefined): boolean {
-  if (!securityLevel) return false;
-  const level = securityLevel.toLowerCase().trim();
+function isHuntableSystem(securityLevel: string | number | undefined | null): boolean {
+  if (securityLevel == null || securityLevel === "") return false;
+  const level = String(securityLevel).toLowerCase().trim();
 
   if (level.includes("low") || level.includes("frontier") ||
       level.includes("lawless") || level.includes("null") ||

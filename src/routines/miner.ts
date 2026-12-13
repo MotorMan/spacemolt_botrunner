@@ -2866,10 +2866,45 @@ export const minerRoutine: Routine = async function* (ctx: RoutineContext) {
   chatChannel.onMessage(bot.username, chatHandler);
 
   // ── CRITICAL FIX: Check cargo after client restart/timeout before anything else ──
-  // If cargo is full at routine start, log a warning - the session recovery will handle it
+  // If cargo is full at routine start, return home to deposit immediately
   const startCargoFill = bot.cargoMax > 0 ? bot.cargo / bot.cargoMax : 0;
   if (startCargoFill >= cargoThresholdRatio) {
-    ctx.log("mining", `Warning: Cargo full (${Math.round(startCargoFill * 100)}%) at routine start`);
+    ctx.log("mining", `Cargo full (${Math.round(startCargoFill * 100)}%) at routine start — returning home to deposit before mining`);
+    yield "return_home";
+    yield "pre_return_fuel";
+    const startupFueled = await ensureFueled(ctx, settings0.refuelThreshold);
+    if (!startupFueled) {
+      const { pois: startupPois } = await getSystemInfo(ctx);
+      const startupStation = findStation(startupPois);
+      if (startupStation) {
+        await refuelAtStation(ctx, startupStation, settings0.refuelThreshold);
+      }
+    }
+    const startupBlacklist = getMiningBlacklist({ routineName: bot.routineName, username: bot.username }, settings0, bot.isCloaked === true, bot.hasPathfinderDrive === true, hasCombatEscort);
+    const startupFrontierCfg = buildFrontierTravelConfig(settings0, bot.hasPathfinderDrive);
+    const homeArrived = await travelToSystemSmart(ctx, homeSystem, {
+      fuelThresholdPct: settings0.refuelThreshold,
+      hullThresholdPct: settings0.repairThreshold,
+      blacklist: startupBlacklist,
+    }, startupFrontierCfg);
+    if (homeArrived) {
+      await ensureDocked(ctx);
+      await dumpCargo(ctx, settings0);
+      await bot.refreshCargo();
+      const remainingCargo = bot.inventory.filter(
+        i => i.quantity > 0 && !i.itemId.toLowerCase().includes("fuel") && !i.itemId.toLowerCase().includes("energy_cell")
+      );
+      if (remainingCargo.length > 0) {
+        const itemsLeft = remainingCargo.map(i => `${i.quantity}x ${i.name}`).join(", ");
+        ctx.log("error", `Cargo deposit FAILED — items still in cargo: ${itemsLeft}`);
+        await ctx.sleep(5000);
+      } else {
+        ctx.log("mining", "Cargo deposited at startup — ready to begin mining");
+      }
+      await tryRefuel(ctx, { skipApprovedCheck: true });
+    } else {
+      ctx.log("error", "Failed to return home at startup — will continue and attempt to deposit later");
+    }
   }
 
    // ── Cache ship modules at routine start ──

@@ -8532,6 +8532,53 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
           }
         }
 
+        // Backup: if a poi ambush hunter sees a repeater announcement message
+        // (glass miner detected repeaters at the dangerous loot POI), go check
+        // ambushLootPoi for the repeater — just in case the assist message from
+        // the miner didn't get through or didn't trigger a response.
+        if (lootPoi) {
+          const msgs = botChatChannel.getHistory(undefined, 100);
+          const nowMs = Date.now();
+          for (const msg of [...msgs].reverse()) {
+            const content = (msg.content as string) || "";
+            if (!content.includes("[REPEATER ANNOUNCEMENT]")) continue;
+            const ts = (msg.timestamp as number) || 0;
+            if (ts > 0 && nowMs - ts > ALERT_STALENESS_SECS * 1000) continue;
+            const meta = (msg.metadata as Record<string, unknown> | undefined) || {};
+            const annSystem = (meta.system as string) || "";
+            const annPoi = (meta.poi as string) || "";
+            // Only respond to announcements from our ambush system (or same system)
+            if (annSystem && annSystem.toLowerCase() !== ambushSystem.toLowerCase()) continue;
+            const key = `repeater_announcement:${annSystem || bot.system}/${annPoi || lootPoi}`;
+            const lastMs = respondedAlerts.get(key) ?? 0;
+            if (nowMs - lastMs < ALERT_RESPONSE_COOLDOWN_MS) continue;
+            ctx.log("combat", `Repeater announcement at ${annPoi || lootPoi} — checking dangerous loot POI for the repeater`);
+            respondedAlerts.set(key, nowMs);
+            if (!inAmbushSystem()) {
+              const arrived = await navigateToSystemOrPathfinder(ctx, ambushSystem, startSettings);
+              await bot.refreshStatus(true);
+              if (!arrived || !inAmbushSystem()) {
+                ctx.log("error", `Repeater announcement: could not reach ${ambushSystem} — will retry later`);
+                break;
+              }
+            }
+            if (bot.poi !== lootPoi) {
+              ctx.log("travel", `Repeater announcement: traveling to loot POI ${lootPoi}...`);
+              const travelResp = await bot.exec("travel", { target_poi: lootPoi });
+              if (travelResp.error && !travelResp.error.message.includes("already")) {
+                ctx.log("error", `Repeater announcement: travel to loot POI ${lootPoi} failed: ${travelResp.error.message}`);
+              } else {
+                bot.poi = lootPoi;
+                bot.clearObservationState();
+              }
+            }
+            await checkAndHandleExistingBattle(ctx, settings);
+            await goToSafePoi();
+            standbyLogged = false;
+            continue;
+          }
+        }
+
         yield "waiting";
        await ctx.sleep(idleMs);
        continue;

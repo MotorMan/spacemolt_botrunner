@@ -1540,6 +1540,45 @@ function broadcastGlassMinerHelpRequest(ctx: RoutineContext): void {
   } catch (e) {
     // non-fatal
   }
+  relayBotChatNow();
+}
+
+/** Broadcast a repeater announcement on the local bot chat channel when the glass miner detects repeaters. */
+function broadcastRepeaterAnnouncement(ctx: RoutineContext): void {
+  const { bot } = ctx;
+  if (!bot.system || !bot.poi) return;
+  try {
+    const channel = getBotChatChannel();
+    channel.send({
+      sender: bot.username,
+      recipients: [],
+      channel: "coordination",
+      content: `[REPEATER ANNOUNCEMENT] ${bot.username} detected repeater(s) at ${bot.system}/${bot.poi}`,
+      metadata: {
+        type: "repeater_announcement",
+        system: bot.system,
+        poi: bot.poi,
+        timestamp: Date.now(),
+      },
+    });
+    ctx.log("combat", `Broadcast repeater announcement for ${bot.system}/${bot.poi}`);
+  } catch (e) {
+    // non-fatal
+  }
+  relayBotChatNow();
+}
+
+/** Push any pending local bot-chat messages to the master immediately so remote poi ambush hunters
+ *  see them via client connect's non-API bot chat channel without waiting for the poll cycle. */
+function relayBotChatNow(): void {
+  try {
+    const syncLight = (globalThis as any).syncLight as { pushChatNow?: () => Promise<void> } | undefined;
+    if (syncLight?.pushChatNow) {
+      syncLight.pushChatNow();
+    }
+  } catch {
+    // best-effort; the next poll cycle will retry
+  }
 }
 
 async function checkAndHandleNearbyThreats(
@@ -1570,6 +1609,7 @@ async function checkAndHandleNearbyThreats(
 
   ctx.log("combat", `⚠️ ${repeaters.length} repeater(s) detected nearby`);
   broadcastGlassMinerHelpRequest(ctx);
+  broadcastRepeaterAnnouncement(ctx);
 
   for (const repeater of repeaters) {
     const info = detectRepeater(repeater);

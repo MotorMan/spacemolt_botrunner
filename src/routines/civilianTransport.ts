@@ -34,6 +34,7 @@ import { onCivilianTransportUpdate } from "../client_sync_hooks.js";
 import { passengersLounge, LoungePassenger, PassengersLoungeStore } from "../passengersLounge.js";
 import { livePassengers } from "../livePassengers.js";
 import { executePathfinderJumpToBearing } from "./pathfinder.js";
+import { GAME_TICK_MS } from "../readRepeatGate.js";
 
 // HTML markup for log lines rendered in the web UI.
 const HTML_RESET = "</span>";
@@ -3015,21 +3016,37 @@ export const civilianTransportRoutine: Routine = async function* (ctx: RoutineCo
   let idleStartTime = 0;
   const IDLE_RETURN_THRESHOLD_MS = 60 * 60 * 1000; // Return home after 1 hour of idle time
 
-  // Get current ship info via get_ship (with retry on client restart)
-  const currentShipId = bot.shipId || "";
-  let currentShipInfo = currentShipId ? await getCurrentShipInfo(ctx, currentShipId) : null;
-  let shipAttempts = 0;
+  // Get current ship info via get_ship (with retry on client restart).
+  //
+  // Ship state only becomes available/refreshes on the game's 10-second
+  // tick, and get_ship is a per-tick-limited read: Bot's ReadGate caches it
+  // for ~one tick, so retrying sooner than a tick just re-reads the same
+  // cached (incomplete) result. Wait at least one full tick (+ a small
+  // buffer for the cache TTL / tick boundary) between attempts — the old
+  // 3s retry burned all 5 attempts inside ~1-2 ticks and gave up.
   const MAX_SHIP_ATTEMPTS = 5;
-  const SHIP_RETRY_DELAY_MS = 3000;
-  
-  while ((!currentShipInfo || currentShipInfo.berths.economy + currentShipInfo.berths.business + currentShipInfo.berths.first === 0) && shipAttempts < MAX_SHIP_ATTEMPTS) {
-    shipAttempts++;
-    ctx.log("transport", `Ship info unavailable (attempt ${shipAttempts}/${MAX_SHIP_ATTEMPTS}), retrying in ${SHIP_RETRY_DELAY_MS}ms...`);
-    await ctx.sleep(SHIP_RETRY_DELAY_MS);
-    currentShipInfo = currentShipId ? await getCurrentShipInfo(ctx, currentShipId) : null;
+  const SHIP_RETRY_DELAY_MS = GAME_TICK_MS + 1000;
+  if (!bot.shipId) {
+    try { await bot.refreshShip(); } catch { /* fall through to the retry loop */ }
   }
-  
-  if (!currentShipInfo || currentShipInfo.berths.economy + currentShipInfo.berths.business + currentShipInfo.berths.first === 0) {
+  let currentShipInfo = bot.shipId ? await getCurrentShipInfo(ctx, bot.shipId) : null;
+  let shipAttempts = 0;
+
+  while ((!currentShipInfo || totalBerths(currentShipInfo.berths) === 0) && shipAttempts < MAX_SHIP_ATTEMPTS) {
+    shipAttempts++;
+    ctx.log("transport", `Ship info unavailable (attempt ${shipAttempts}/${MAX_SHIP_ATTEMPTS}), retrying in ${SHIP_RETRY_DELAY_MS}ms (waiting for the next game tick)...`);
+    await ctx.sleep(SHIP_RETRY_DELAY_MS);
+    if (bot.state !== "running") return;
+    // bot.shipId may not be populated yet on a fresh start; re-read it each
+    // attempt (and refresh if still missing) instead of using a stale
+    // empty id captured before the loop.
+    if (!bot.shipId) {
+      try { await bot.refreshShip(); } catch { /* retry next tick */ }
+    }
+    currentShipInfo = bot.shipId ? await getCurrentShipInfo(ctx, bot.shipId) : null;
+  }
+
+  if (!currentShipInfo || totalBerths(currentShipInfo.berths) === 0) {
     ctx.log("error", "Current ship has no passenger berths or cannot be verified after retries. Routine cannot run.");
     return;
   }

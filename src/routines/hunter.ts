@@ -8446,8 +8446,14 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
         const noConsumables = !hasShieldCharges && !hasRepairKits;
         if (!noConsumables) emptyResupplyDone = false;
 
-        if (cargoFull || hullPct <= settings.repairThreshold || (noConsumables && !emptyResupplyDone)) {
-          if (noConsumables && !cargoFull && hullPct > settings.repairThreshold) {
+        // Ammo check: if we're out of ammo and not in meatShield mode, return home to resupply
+        const hasAmmo = await ensureAmmoLoaded(ctx, settings.ammoThreshold, settings.maxReloadAttempts, settings.ammoReloadAbsoluteThreshold, settings.ammoReloadPercentThreshold);
+        const noAmmo = !hasAmmo && !settings.meatShield;
+
+        if (cargoFull || hullPct <= settings.repairThreshold || (noConsumables && !emptyResupplyDone) || noAmmo) {
+          if (noAmmo) {
+            ctx.log("system", "POI Ambush: out of ammo — returning home to resupply");
+          } else if (noConsumables && !cargoFull && hullPct > settings.repairThreshold) {
             ctx.log("system", "POI Ambush: no shield charges / repair kits aboard — returning home to resupply");
           } else {
             ctx.log("system", `POI Ambush: returning home to deposit + resupply (cargo ${Math.round(cargoPct)}%, hull ${hullPct}%)`);

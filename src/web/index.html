@@ -13719,8 +13719,8 @@
       }
 
       function securityOrder(level) {
-        if (!level) return 3;
-        const lc = level.toLowerCase();
+        if (level == null || level === "") return 3;
+        const lc = String(level).toLowerCase();
         if (lc.includes("high") || lc.includes("safe")) return 0;
         if (
           lc.includes("low") ||
@@ -13948,7 +13948,7 @@
           }
 
           if (secFilter) {
-            const sl = (sys.security_level || "").toLowerCase();
+            const sl = String(sys.security_level || "").toLowerCase();
             if (secFilter === "unknown" && sl) return false;
             if (
               secFilter === "high" &&
@@ -14065,7 +14065,7 @@
         // Render systems as cards instead of SVG
         let html = "";
         for (const sys of filtered) {
-          const sec = (sys.security_level || "").toLowerCase();
+          const sec = String(sys.security_level || "").toLowerCase();
           let badgeClass = "badge-null"; // unknown
           let badgeText = "Unknown";
           if (
@@ -25396,21 +25396,22 @@ function renderConsolidatedMissions() {
       </details>
 
       <details class="faction-section" style="margin-top:10px">
-        <summary class="faction-section-title" style="cursor:pointer">Declare (War / Grant / Embargo)</summary>
+        <summary class="faction-section-title" style="cursor:pointer">Declare (War / Grant / Embargo / Proclamation)</summary>
         <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px">
-            <input type="text" id="treaty-declare-target" placeholder="Target faction ID or tag (required)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px">
+            <input type="text" id="treaty-declare-target" placeholder="Target faction ID or tag (required for war/grant/embargo)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px">
             <select id="treaty-declare-type" style="background:#000;color:#fff;border:1px solid var(--border);padding:5px 8px;border-radius:4px;font-size:12px">
               <option value="war">war</option>
               <option value="grant">grant</option>
               <option value="embargo">embargo</option>
+              <option value="proclamation">proclamation</option>
             </select>
             <input type="text" id="treaty-declare-name" placeholder="Name (required for war, max 250 chars)" maxlength="250" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px">
           </div>
-          <textarea id="treaty-declare-reason" placeholder="Reason (war) / preamble (grant/embargo)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px;min-height:40px"></textarea>
+          <textarea id="treaty-declare-reason" placeholder="Reason (war) / preamble (grant/embargo/proclamation)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px;min-height:40px"></textarea>
           <textarea id="treaty-declare-closing" placeholder="Closing (optional)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px;min-height:40px"></textarea>
           <label style="font-size:12px;color:var(--text-dim)"><input type="checkbox" id="treaty-declare-public"> Public (grant)</label>
-          <div style="font-size:11px;color:var(--text-dim)">Clauses only used for <code>grant</code> declarations. War declarations require a name (max 250 chars).</div>
+          <div style="font-size:11px;color:var(--text-dim)">War: requires name (max 250 chars) and target. Grant/Embargo: requires target, uses clauses. Proclamation: no target, free_text clauses only, public statement from your faction. Max 10 proclamations per faction.</div>
           ${clauseBuilderHtml('treaty-declare')}
           <div><button type="button" class="sm" style="background:var(--red);border:none;color:#fff" onclick="declareTreaty('${escJs(username)}')">Declare</button></div>
         </div>
@@ -25450,6 +25451,23 @@ function renderConsolidatedMissions() {
           <input type="text" id="treaty-amend-id" placeholder="Treaty ID (required)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px;max-width:320px">
           <input type="text" id="treaty-amend-add-factions" placeholder="Faction IDs to invite (comma-separated)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px;max-width:400px">
           <div><button type="button" class="primary sm" onclick="amendTreatyInvite('${escJs(username)}')">Amend Treaty (Invite)</button></div>
+        </div>
+      </details>
+
+      <details class="faction-section" style="margin-top:10px">
+        <summary class="faction-section-title" style="cursor:pointer">Amend Treaty (Modify Terms)</summary>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+          <div style="font-size:11px;color:var(--text-dim)">Propose new terms for an active treaty. Other parties must accept/decline/counter. Old terms stay in force until accepted. Cannot add/change signing payment. On your own grant/proclamation/embargo, changes take effect immediately (embargo: only reason changes).</div>
+          <input type="text" id="treaty-amend-terms-id" placeholder="Treaty ID (required)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px;max-width:320px">
+          <div style="font-size:11px;color:var(--text-dim)">Leave fields blank to keep current values. Select clauses to replace all current clauses.</div>
+          <textarea id="treaty-amend-preamble" placeholder="New preamble (optional)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px;min-height:40px"></textarea>
+          <textarea id="treaty-amend-closing" placeholder="New closing (optional)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px;min-height:40px"></textarea>
+          <input type="text" id="treaty-amend-name" placeholder="New name (optional)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px">
+          <input type="number" id="treaty-amend-duration" placeholder="Duration days (0=indefinite, omit to keep current)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px">
+          <label style="font-size:12px;color:var(--text-dim)"><input type="checkbox" id="treaty-amend-public"> Public</label>
+          <label style="font-size:12px;color:var(--text-dim)"><input type="checkbox" id="treaty-amend-keep-ends-at"> Keep current end date</label>
+          ${clauseBuilderHtml('treaty-amend-terms')}
+          <div><button type="button" class="primary sm" onclick="amendTreatyTerms('${escJs(username)}')">Amend Treaty (Modify Terms)</button></div>
         </div>
       </details>
 
@@ -25672,29 +25690,36 @@ function renderConsolidatedMissions() {
 
       function declareTreaty(username) {
         try {
-          const target = document.getElementById("treaty-declare-target")?.value?.trim();
-          if (!target) { const msg = "Enter target faction"; appendLine("system", msg); alert(msg); return; }
           const dtype = document.getElementById("treaty-declare-type")?.value || "war";
+          const target = document.getElementById("treaty-declare-target")?.value?.trim();
+          if (dtype !== "proclamation" && !target) { const msg = "Enter target faction"; appendLine("system", msg); alert(msg); return; }
           const name = document.getElementById("treaty-declare-name")?.value?.trim();
           if (dtype === "war" && !name) { const msg = "War declaration requires a name (max 250 chars)"; appendLine("system", msg); alert(msg); return; }
           if (name && name.length > 250) { const msg = "War name must be 250 characters or less"; appendLine("system", msg); alert(msg); return; }
-          const params = { target_faction_id: target, declaration_type: dtype };
+          const params = { declaration_type: dtype };
+          if (target) params.target_faction_id = target;
           if (name) params.name = name;
           const reason = document.getElementById("treaty-declare-reason")?.value?.trim();
           if (reason) { if (dtype === "war") params.reason = reason; else params.preamble = reason; }
           const closing = document.getElementById("treaty-declare-closing")?.value?.trim();
           if (closing) params.closing = closing;
           params.public = !!document.getElementById("treaty-declare-public")?.checked;
-          if (dtype === "grant") {
+          if (dtype === "grant" || dtype === "proclamation") {
             const clauses = collectClauses('treaty-declare');
-            if (!clauses || clauses.length === 0) { const msg = "Grant declaration requires at least one clause"; appendLine("system", msg); alert(msg); return; }
+            if (!clauses || clauses.length === 0) { const msg = dtype === "grant" ? "Grant declaration requires at least one clause" : "Proclamation requires at least one free_text clause"; appendLine("system", msg); alert(msg); return; }
             const err = validateClauses(clauses);
             if (err) { const msg = "Clause error: " + err; appendLine("system", msg); alert(msg); return; }
+            if (dtype === "proclamation") {
+              for (const c of clauses) {
+                if (c.type !== "free_text") { const msg = "Proclamations only support free_text clauses"; appendLine("system", msg); alert(msg); return; }
+              }
+            }
             params.clauses = clauses;
           }
-          appendLine("system", username + " declaring " + dtype + " on " + target);
+          const logTarget = target || "(galaxy-wide proclamation)";
+          appendLine("system", username + " declaring " + dtype + " on " + logTarget);
           sendExec(username, "treaty_declare", params, (result) => {
-            if (result.ok) appendLine("system", username + " declared " + dtype + " on " + target);
+            if (result.ok) appendLine("system", username + " declared " + dtype + " on " + logTarget);
             else appendLine("system", "Declare failed: " + (result.error || "unknown"));
           });
         } catch (e) {
@@ -25788,6 +25813,38 @@ function renderConsolidatedMissions() {
         } catch (e) {
           const msg = "Amend treaty UI error: " + (e && e.message ? e.message : String(e));
           appendLine("system", msg); alert(msg); console.error("amendTreatyInvite error", e);
+        }
+      }
+
+      function amendTreatyTerms(username) {
+        try {
+          const id = document.getElementById("treaty-amend-terms-id")?.value?.trim();
+          if (!id) { const msg = "Enter treaty ID"; appendLine("system", msg); alert(msg); return; }
+          let clauses = collectClauses('treaty-amend-terms');
+          const params = { treaty_id: id };
+          if (clauses && clauses.length > 0) {
+            const err = validateClauses(clauses);
+            if (err) { const msg = "Clause error: " + err; appendLine("system", msg); alert(msg); return; }
+            params.clauses = clauses;
+          }
+          const preamble = document.getElementById("treaty-amend-preamble")?.value?.trim();
+          if (preamble) params.preamble = preamble;
+          const closing = document.getElementById("treaty-amend-closing")?.value?.trim();
+          if (closing) params.closing = closing;
+          const name = document.getElementById("treaty-amend-name")?.value?.trim();
+          if (name) params.name = name;
+          const dur = document.getElementById("treaty-amend-duration")?.value?.trim();
+          if (dur) params.duration_days = parseInt(dur, 10);
+          if (document.getElementById("treaty-amend-public")?.checked) params.public = true;
+          if (document.getElementById("treaty-amend-keep-ends-at")?.checked) params.keep_ends_at = true;
+          appendLine("system", username + " amending treaty " + id + " terms" + (clauses ? " with " + clauses.length + " clauses" : ""));
+          sendExec(username, "treaty_amend", params, (result) => {
+            if (result.ok) appendLine("system", username + " amended treaty " + id + " terms");
+            else appendLine("system", "Amend treaty failed: " + (result.error || "unknown"));
+          });
+        } catch (e) {
+          const msg = "Amend treaty terms UI error: " + (e && e.message ? e.message : String(e));
+          appendLine("system", msg); alert(msg); console.error("amendTreatyTerms error", e);
         }
       }
 

@@ -25636,6 +25636,7 @@ function renderConsolidatedMissions() {
           if (dur) params.duration_days = parseInt(dur, 10);
           appendLine("system", username + " proposing treaty to " + target + (additionalTargets ? " + " + additionalTargets : "") + " (" + clauses.length + " clause" + (clauses.length === 1 ? "" : "s") + ")");
           sendExec(username, "treaty_propose", params, (result) => {
+            appendLine("system", "DEBUG treaty_propose response: " + JSON.stringify(result, null, 2));
             if (result.ok) {
               appendLine("system", username + " proposed treaty to " + target);
               const t = result.data?.treaty;
@@ -25644,7 +25645,7 @@ function renderConsolidatedMissions() {
                 if (vid) vid.value = t.id;
               }
             } else {
-              appendLine("system", "Propose treaty failed: " + (result.error || "unknown"));
+              appendLine("system", "Propose treaty failed: " + (result.error || JSON.stringify(result)));
             }
           });
         } catch (e) {
@@ -25679,8 +25680,9 @@ function renderConsolidatedMissions() {
           }
           appendLine("system", username + " countering treaty " + id + " (" + clauses.length + " clause" + (clauses.length === 1 ? "" : "s") + ")");
           sendExec(username, "treaty_counter", params, (result) => {
+            appendLine("system", "DEBUG treaty_counter response: " + JSON.stringify(result, null, 2));
             if (result.ok) appendLine("system", username + " countered treaty " + id);
-            else appendLine("system", "Counter treaty failed: " + (result.error || "unknown"));
+            else appendLine("system", "Counter treaty failed: " + (result.error || JSON.stringify(result)));
           });
         } catch (e) {
           const msg = "Counter treaty UI error: " + (e && e.message ? e.message : String(e));
@@ -25719,6 +25721,7 @@ function renderConsolidatedMissions() {
           const logTarget = target || "(galaxy-wide proclamation)";
           appendLine("system", username + " declaring " + dtype + " on " + logTarget);
           sendExec(username, "treaty_declare", params, (result) => {
+            appendLine("system", "DEBUG treaty_declare response: " + JSON.stringify(result, null, 2));
             if (result.ok) {
               if (result.pending) {
                 appendLine("system", username + " declared " + dtype + " on " + logTarget + " — pending, will execute on next tick");
@@ -25730,7 +25733,7 @@ function renderConsolidatedMissions() {
                 if (t) appendLine("system", "Result: " + JSON.stringify(t, null, 2));
               }
             } else {
-              appendLine("system", "Declare failed: " + (result.error || "unknown"));
+              appendLine("system", "Declare failed: " + (result.error || JSON.stringify(result)));
             }
           });
         } catch (e) {
@@ -25749,8 +25752,18 @@ function renderConsolidatedMissions() {
           const params = { war_id: warId, name: name };
           appendLine("system", username + " declaring war back on war " + warId + " with name: " + name);
           sendExec(username, "treaty_declare", params, (result) => {
-            if (result.ok) appendLine("system", username + " declared war back on war " + warId);
-            else appendLine("system", "Declare war back failed: " + (result.error || "unknown"));
+            appendLine("system", "DEBUG declare war back response: " + JSON.stringify(result, null, 2));
+            if (result.ok) {
+              if (result.pending) {
+                appendLine("system", username + " declared war back on war " + warId + " — pending, will execute on next tick");
+              } else {
+                appendLine("system", username + " declared war back on war " + warId);
+                const t = result.data?.treaty || result.data;
+                if (t) appendLine("system", "Result: " + JSON.stringify(t, null, 2));
+              }
+            } else {
+              appendLine("system", "Declare war back failed: " + (result.error || JSON.stringify(result)));
+            }
           });
         } catch (e) {
           const msg = "Declare war back UI error: " + (e && e.message ? e.message : String(e));
@@ -25764,8 +25777,9 @@ function renderConsolidatedMissions() {
         document.getElementById("treaty-manage-id").value = id;
         const confirmWars = !!document.getElementById("treaty-confirm-wars")?.checked;
         sendExec(username, "treaty_accept", { treaty_id: id, confirm_wars: confirmWars }, (result) => {
+          appendLine("system", "DEBUG treaty_accept response: " + JSON.stringify(result, null, 2));
           if (result.ok) appendLine("system", username + " accepted treaty " + id);
-          else appendLine("system", "Accept failed: " + (result.error || "unknown"));
+          else appendLine("system", "Accept failed: " + (result.error || JSON.stringify(result)));
         });
       }
 
@@ -25774,8 +25788,9 @@ function renderConsolidatedMissions() {
         if (!id) { appendLine("system", "Enter treaty ID"); return; }
         document.getElementById("treaty-manage-id").value = id;
         sendExec(username, "treaty_decline", { treaty_id: id }, (result) => {
+          appendLine("system", "DEBUG treaty_decline response: " + JSON.stringify(result, null, 2));
           if (result.ok) appendLine("system", username + " declined treaty " + id);
-          else appendLine("system", "Decline failed: " + (result.error || "unknown"));
+          else appendLine("system", "Decline failed: " + (result.error || JSON.stringify(result)));
         });
       }
 
@@ -25784,8 +25799,9 @@ function renderConsolidatedMissions() {
         if (!id) { appendLine("system", "Enter treaty ID"); return; }
         document.getElementById("treaty-manage-id").value = id;
         sendExec(username, "treaty_withdraw", { treaty_id: id }, (result) => {
+          appendLine("system", "DEBUG treaty_withdraw response: " + JSON.stringify(result, null, 2));
           if (result.ok) appendLine("system", username + " withdrew treaty " + id);
-          else appendLine("system", "Withdraw failed: " + (result.error || "unknown"));
+          else appendLine("system", "Withdraw failed: " + (result.error || JSON.stringify(result)));
         });
       }
 
@@ -25794,8 +25810,9 @@ function renderConsolidatedMissions() {
         if (!id) { appendLine("system", "Enter treaty ID"); return; }
         document.getElementById("treaty-manage-id").value = id;
         sendExec(username, "treaty_cancel", { treaty_id: id }, (result) => {
+          appendLine("system", "DEBUG treaty_cancel response: " + JSON.stringify(result, null, 2));
           if (result.ok) appendLine("system", username + " canceled treaty " + id);
-          else appendLine("system", "Cancel failed: " + (result.error || "unknown"));
+          else appendLine("system", "Cancel failed: " + (result.error || JSON.stringify(result)));
         });
       }
 
@@ -25804,8 +25821,9 @@ function renderConsolidatedMissions() {
         if (!id) { appendLine("system", "Enter treaty ID"); return; }
         document.getElementById("treaty-manage-id").value = id;
         sendExec(username, "treaty_revoke", { treaty_id: id }, (result) => {
+          appendLine("system", "DEBUG treaty_revoke response: " + JSON.stringify(result, null, 2));
           if (result.ok) appendLine("system", username + " revoked treaty " + id);
-          else appendLine("system", "Revoke failed: " + (result.error || "unknown"));
+          else appendLine("system", "Revoke failed: " + (result.error || JSON.stringify(result)));
         });
       }
 
@@ -25818,8 +25836,9 @@ function renderConsolidatedMissions() {
           const params = { treaty_id: id, add_faction_ids: addFactions.split(",").map(s => s.trim()).filter(s => s) };
           appendLine("system", username + " amending treaty " + id + " to invite: " + addFactions);
           sendExec(username, "treaty_amend", params, (result) => {
+            appendLine("system", "DEBUG treaty_amend (invite) response: " + JSON.stringify(result, null, 2));
             if (result.ok) appendLine("system", username + " amended treaty " + id + " to invite new parties");
-            else appendLine("system", "Amend treaty failed: " + (result.error || "unknown"));
+            else appendLine("system", "Amend treaty failed: " + (result.error || JSON.stringify(result)));
           });
         } catch (e) {
           const msg = "Amend treaty UI error: " + (e && e.message ? e.message : String(e));
@@ -25850,8 +25869,9 @@ function renderConsolidatedMissions() {
           if (document.getElementById("treaty-amend-keep-ends-at")?.checked) params.keep_ends_at = true;
           appendLine("system", username + " amending treaty " + id + " terms" + (clauses ? " with " + clauses.length + " clauses" : ""));
           sendExec(username, "treaty_amend", params, (result) => {
+            appendLine("system", "DEBUG treaty_amend (terms) response: " + JSON.stringify(result, null, 2));
             if (result.ok) appendLine("system", username + " amended treaty " + id + " terms");
-            else appendLine("system", "Amend treaty failed: " + (result.error || "unknown"));
+            else appendLine("system", "Amend treaty failed: " + (result.error || JSON.stringify(result)));
           });
         } catch (e) {
           const msg = "Amend treaty terms UI error: " + (e && e.message ? e.message : String(e));
@@ -25872,8 +25892,18 @@ function renderConsolidatedMissions() {
           }
           appendLine("system", username + " proposing end_war for war " + warId);
           sendExec(username, "treaty_declare", params, (result) => {
-            if (result.ok) appendLine("system", username + " proposed end_war for war " + warId);
-            else appendLine("system", "End war failed: " + (result.error || "unknown"));
+            appendLine("system", "DEBUG end_war response: " + JSON.stringify(result, null, 2));
+            if (result.ok) {
+              if (result.pending) {
+                appendLine("system", username + " proposed end_war for war " + warId + " — pending, will execute on next tick");
+              } else {
+                appendLine("system", username + " proposed end_war for war " + warId);
+                const t = result.data?.treaty || result.data;
+                if (t) appendLine("system", "Result: " + JSON.stringify(t, null, 2));
+              }
+            } else {
+              appendLine("system", "End war failed: " + (result.error || JSON.stringify(result)));
+            }
           });
         } catch (e) {
           const msg = "End war UI error: " + (e && e.message ? e.message : String(e));

@@ -25411,7 +25411,7 @@ function renderConsolidatedMissions() {
           <textarea id="treaty-declare-reason" placeholder="Reason (war) / preamble (grant/embargo/proclamation)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px;min-height:40px"></textarea>
           <textarea id="treaty-declare-closing" placeholder="Closing (optional)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px;min-height:40px"></textarea>
           <label style="font-size:12px;color:var(--text-dim)"><input type="checkbox" id="treaty-declare-public"> Public (grant)</label>
-          <div style="font-size:11px;color:var(--text-dim)">War: requires name (max 250 chars) and target. Grant/Embargo: requires target, uses clauses. Proclamation: no target, free_text clauses only, public statement from your faction. Max 10 proclamations per faction.</div>
+          <div style="font-size:11px;color:var(--text-dim)">War: requires name (max 250 chars) and target. Grant/Embargo: requires target, uses clauses. Proclamation: no target, free_text and claim clauses, public statement from your faction. Max 10 proclamations per faction.</div>
           ${clauseBuilderHtml('treaty-declare')}
           <div><button type="button" class="sm" style="background:var(--red);border:none;color:#fff" onclick="declareTreaty('${escJs(username)}')">Declare</button></div>
         </div>
@@ -25706,12 +25706,12 @@ function renderConsolidatedMissions() {
           params.public = !!document.getElementById("treaty-declare-public")?.checked;
           if (dtype === "grant" || dtype === "proclamation") {
             const clauses = collectClauses('treaty-declare');
-            if (!clauses || clauses.length === 0) { const msg = dtype === "grant" ? "Grant declaration requires at least one clause" : "Proclamation requires at least one free_text clause"; appendLine("system", msg); alert(msg); return; }
+            if (!clauses || clauses.length === 0) { const msg = dtype === "grant" ? "Grant declaration requires at least one clause" : "Proclamation requires at least one clause (free_text or claim)"; appendLine("system", msg); alert(msg); return; }
             const err = validateClauses(clauses);
             if (err) { const msg = "Clause error: " + err; appendLine("system", msg); alert(msg); return; }
             if (dtype === "proclamation") {
               for (const c of clauses) {
-                if (c.type !== "free_text") { const msg = "Proclamations only support free_text clauses"; appendLine("system", msg); alert(msg); return; }
+                if (c.type !== "free_text" && c.type !== "claim") { const msg = "Proclamations only support free_text and claim clauses"; appendLine("system", msg); alert(msg); return; }
               }
             }
             params.clauses = clauses;

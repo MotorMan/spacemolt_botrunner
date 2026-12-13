@@ -21,6 +21,7 @@
           <option value="private">Private</option>
         </select>
         <input id="targetInput" type="text" class="target-input" placeholder="To (player name)…" disabled>
+        <button id="pmSoundBtn" class="pm-sound-btn" type="button" title="Play a sound when a private message arrives (click to toggle / test)" aria-pressed="true">PM Sound: On</button>
       </div>
     </header>
 
@@ -47,6 +48,7 @@
     const chatArea = document.getElementById("chatArea");
     const messageInput = document.getElementById("messageInput");
     const sendBtn = document.getElementById("sendBtn");
+    const pmSoundBtn = document.getElementById("pmSoundBtn");
 
     let currentBot = "";
     let currentChannel = "local";
@@ -60,6 +62,81 @@
     let pollTimer = null;
     let lastMessageTimestamp = 0;
     let isAtBottom = true;
+    let hasCompletedInitialLoad = false;
+
+    // --- Private-message alert sound ---
+    // Plays /pm-alert.wav (served from src/web/pm-alert.wav; replace that file
+    // to change the sound) when a private message arrives at a bot.
+    const PM_SOUND_STORAGE_KEY = "chatPmSoundEnabled";
+    let pmSoundEnabled = true;
+    try {
+      pmSoundEnabled = localStorage.getItem(PM_SOUND_STORAGE_KEY) !== "false";
+    } catch { /* localStorage unavailable — default to on */ }
+    const pmAlertAudio = new Audio("/pm-alert.wav");
+    pmAlertAudio.preload = "auto";
+    pmAlertAudio.volume = 0.7;
+    let pmAudioUnlocked = false;
+    let pmAudioWarned = false;
+    const seenPmAlerts = new Set();
+
+    function updatePmSoundBtn() {
+      pmSoundBtn.textContent = pmSoundEnabled ? "PM Sound: On" : "PM Sound: Off";
+      pmSoundBtn.classList.toggle("pm-sound-off", !pmSoundEnabled);
+      pmSoundBtn.setAttribute("aria-pressed", String(pmSoundEnabled));
+    }
+
+    function warnPmAudio(err) {
+      if (pmAudioWarned) return;
+      pmAudioWarned = true;
+      console.warn("[Chat] PM alert sound failed (browser may block sound until you interact with the page, or pm-alert.wav is missing):", err);
+    }
+
+    function playPmAlertSound() {
+      if (!pmSoundEnabled) return;
+      try {
+        pmAlertAudio.pause();
+        pmAlertAudio.currentTime = 0;
+        const result = pmAlertAudio.play();
+        if (result) {
+          result.then(() => { pmAudioUnlocked = true; }).catch(warnPmAudio);
+        }
+      } catch (err) {
+        warnPmAudio(err);
+      }
+    }
+
+    // Browsers block audio before the user has interacted with the page.
+    // Prime playback (muted) on the first click/keypress so later alerts play.
+    function unlockPmAudio() {
+      if (pmAudioUnlocked) return;
+      const wasMuted = pmAlertAudio.muted;
+      pmAlertAudio.muted = true;
+      try {
+        const result = pmAlertAudio.play();
+        Promise.resolve(result)
+          .then(() => {
+            pmAudioUnlocked = true;
+            pmAlertAudio.pause();
+            pmAlertAudio.currentTime = 0;
+          })
+          .catch(() => { /* still blocked — the toggle button click will retry audibly */ })
+          .finally(() => { pmAlertAudio.muted = wasMuted; });
+      } catch {
+        pmAlertAudio.muted = wasMuted;
+      }
+    }
+
+    function maybePlayPmAlert(msg) {
+      if (!msg || msg.channel !== "private" || msg.direction !== "in") return;
+      // The same message can arrive via both WebSocket and polling — play once.
+      const key = `${msg.botUsername}|${msg.timestamp}|${msg.sender}|${msg.content}`;
+      if (seenPmAlerts.has(key)) return;
+      seenPmAlerts.add(key);
+      if (seenPmAlerts.size > 500) {
+        seenPmAlerts.delete(seenPmAlerts.values().next().value);
+      }
+      playPmAlertSound();
+    }
 
     function formatTime(ts) {
       const d = new Date(ts);
@@ -224,14 +301,18 @@
           const data = await res.json();
           console.log(`[Chat] /api/messages response:`, data);
 
+          // Only alert for messages arriving after the initial history load.
+          const isIncremental = hasCompletedInitialLoad;
           if (data.messages && data.messages.length > 0) {
             for (const msg of data.messages) {
+              if (isIncremental) maybePlayPmAlert(msg);
               renderMessage(msg, false);
               lastMessageTimestamp = Math.max(lastMessageTimestamp, msg.timestamp);
             }
             checkEmpty();
             if (isAtBottom) scrollToBottom();
           }
+          hasCompletedInitialLoad = true;
         }
       } catch (err) {
         console.error("Failed to load messages:", err);
@@ -338,6 +419,9 @@
           wsLastMsg = Date.now();
           if (data.type === "new_message" && data.message) {
             const msg = data.message;
+            // Alert on any incoming private message, even if another
+            // bot/channel is currently being viewed.
+            maybePlayPmAlert(msg);
             const showBot = currentBot === "__all__";
             if (showBot || (msg.botUsername === currentBot && msg.channel === currentChannel)) {
               renderMessage(msg, showBot);
@@ -378,6 +462,7 @@
       currentBot = botSelect.value;
       messagesEl.innerHTML = "";
       lastMessageTimestamp = 0;
+      hasCompletedInitialLoad = false;
       isAtBottom = true;
       updateTargetInput();
       loadChannels().then(() => {
@@ -389,6 +474,7 @@
       currentChannel = channelSelect.value;
       messagesEl.innerHTML = "";
       lastMessageTimestamp = 0;
+      hasCompletedInitialLoad = false;
       isAtBottom = true;
       updateTargetInput();
       loadMessages();
@@ -396,6 +482,19 @@
 
     botSelect.addEventListener("change", switchBot);
     channelSelect.addEventListener("change", switchChannel);
+
+    pmSoundBtn.addEventListener("click", () => {
+      pmSoundEnabled = !pmSoundEnabled;
+      try { localStorage.setItem(PM_SOUND_STORAGE_KEY, String(pmSoundEnabled)); } catch { /* ignore */ }
+      updatePmSoundBtn();
+      // Turning it on plays the alert as a test (and unlocks audio in the browser).
+      if (pmSoundEnabled) playPmAlertSound();
+    });
+
+    // Unlock audio on first interaction so alerts can play later.
+    ["pointerdown", "keydown"].forEach((eventName) => {
+      document.addEventListener(eventName, unlockPmAudio, { capture: true });
+    });
 
     sendBtn.addEventListener("click", sendMessage);
     messageInput.addEventListener("keydown", (e) => {
@@ -410,6 +509,7 @@
     });
 
     async function init() {
+      updatePmSoundBtn();
       await loadBots();
       await loadChannels();
       updateTargetInput();

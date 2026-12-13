@@ -101,6 +101,26 @@ body {
   cursor: not-allowed;
 }
 
+.pm-sound-btn {
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pm-sound-btn:hover {
+  border-color: var(--accent);
+}
+
+.pm-sound-btn.pm-sound-off {
+  opacity: 0.55;
+}
+
 .chat-area {
   flex: 1;
   overflow-y: auto;
@@ -231,7 +251,8 @@ body {
     width: 100%;
   }
   .select,
-  .target-input {
+  .target-input,
+  .pm-sound-btn {
     width: 100%;
     min-width: unset;
   }

@@ -3695,6 +3695,20 @@ if (!this.settings.fuel_service) {
           });
         }
 
+        // Serve pm-alert.wav for chat private-message alert sound
+        if (url.pathname === "/pm-alert.wav") {
+          const pmAlertPath = join(import.meta.dir, "pm-alert.wav");
+          if (existsSync(pmAlertPath)) {
+            return new Response(readFileSync(pmAlertPath), {
+              headers: {
+                "Content-Type": "audio/wav",
+                "Cache-Control": "no-store",
+              },
+            });
+          }
+          return new Response("Not found", { status: 404 });
+        }
+
         // Serve map.html for map route
         if (url.pathname === "/map.html") {
           const mapPath = join(import.meta.dir, "map.html");

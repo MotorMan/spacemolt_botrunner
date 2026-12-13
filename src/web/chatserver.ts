@@ -27,6 +27,7 @@ export class ChatWebServer {
   start(): void {
     const indexPath = join(import.meta.dir, "chat.html");
     const cssPath = join(import.meta.dir, "chat.css");
+    const pmAlertPath = join(import.meta.dir, "pm-alert.wav");
 
     this.server = Bun.serve<WSData>({
       hostname: "0.0.0.0",
@@ -139,6 +140,19 @@ export class ChatWebServer {
               { status: 500, headers: corsHeaders }
             );
           }
+        }
+
+        if (url.pathname === "/pm-alert.wav") {
+          if (existsSync(pmAlertPath)) {
+            return new Response(readFileSync(pmAlertPath), {
+              headers: {
+                "Content-Type": "audio/wav",
+                "Cache-Control": "no-store",
+                ...corsHeaders,
+              },
+            });
+          }
+          return new Response("Not found", { status: 404, headers: corsHeaders });
         }
 
         if (url.pathname === "/chat.css") {

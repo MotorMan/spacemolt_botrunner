@@ -4324,6 +4324,21 @@ return {
     // Get AI Chat service from global scope (initialized by botmanager)
     const aiChatService = (globalThis as any).aiChatService;
 
+    // Verbose notification logging: dump ALL incoming notifications for debugging
+    const settings = loadSettings();
+    const generalSettings = (settings.general as Record<string, unknown>) || {};
+    const verboseNotifications = generalSettings.verboseNotifications === true;
+    if (verboseNotifications && notifications.length > 0) {
+      for (const n of notifications) {
+        try {
+          const json = JSON.stringify(n, null, 2);
+          this.log("info", `[VERBOSE_NOTIFY] ${json}`);
+        } catch {
+          this.log("info", `[VERBOSE_NOTIFY] ${String(n)}`);
+        }
+      }
+    }
+
     for (const n of notifications) {
       if (typeof n !== "object" || !n) {
         if (typeof n === "string") this.log("info", `[NOTIFY] ${n}`);

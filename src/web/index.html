@@ -15004,6 +15004,14 @@
 
       <div class="setting-row">
         <div>
+          <div class="setting-label">Verbose Notifications</div>
+          <div class="setting-hint">Log ALL websocket notifications and events for each bot (raw JSON). Useful for debugging delayed errors where commands are accepted but fail to complete on the game server. WARNING: generates a LOT of log output.</div>
+        </div>
+        <input type="checkbox" id="set-general-verboseNotifications" ${general.verboseNotifications ? "checked" : ""} />
+      </div>
+
+      <div class="setting-row">
+        <div>
           <div class="setting-label">Periodic Refresh Interval</div>
           <div class="setting-hint">How often to refresh ship/location data for bots that are running routines. Set to 0 to disable periodic refresh (bots still refresh when they start routines).</div>
         </div>
@@ -15162,6 +15170,9 @@
           ).checked,
           disableCustoms: document.getElementById(
             "set-general-disableCustoms",
+          ).checked,
+          verboseNotifications: document.getElementById(
+            "set-general-verboseNotifications",
           ).checked,
           periodicRefreshSec:
             parseInt(
@@ -25169,8 +25180,8 @@ function renderConsolidatedMissions() {
         gate_id: { placeholder: "gate_id (optional)", type: "text" },
         grantor: { placeholder: "grantor faction id/tag (REQUIRED)", type: "text" },
         war_id: { placeholder: "war_id (optional)", type: "text" },
-        systems: { placeholder: "system IDs (comma-separated, required)", type: "text" },
-        system_names: { placeholder: "system names (comma-separated, optional)", type: "text" },
+        systems: { placeholder: "system IDs (comma-separated, required, no trailing comma)", type: "text" },
+        system_names: { placeholder: "system names (comma-separated, optional, no trailing comma)", type: "text" },
         recipients: { placeholder: "recipient faction IDs (comma-separated)", type: "text" },
       };
 
@@ -25268,6 +25279,7 @@ function renderConsolidatedMissions() {
           if (c.type === "gate_access" && c.price !== undefined && (!Number.isInteger(c.price) || c.price < 0)) return "gate_access price must be integer >= 0";
           if (c.type === "market_fee" && (c.fee_bps === undefined || !Number.isInteger(c.fee_bps) || c.fee_bps < 0 || c.fee_bps > 1000)) return "market_fee requires fee_bps 0-1000";
           if (c.type === "claim" && (!Array.isArray(c.systems) || c.systems.length === 0)) return "claim requires at least one system";
+          if (c.type === "claim" && c.systems.length > 9) return "claim supports maximum 9 systems per proclamation";
           if (c.type === "acknowledge_claim" && (!Array.isArray(c.systems) || c.systems.length === 0)) return "acknowledge_claim requires at least one system";
           if (c.type === "acknowledge_claim" && !c.grantor) return "acknowledge_claim requires grantor (the faction acknowledging)";
           if (c.type === "acknowledge_claim" && (!Array.isArray(c.recipients) || c.recipients.length !== 1)) return "acknowledge_claim requires exactly one recipient (the claimant)";

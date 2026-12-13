@@ -25131,7 +25131,7 @@ function renderConsolidatedMissions() {
           .join("");
       }
 
-      const CLAUSE_TYPES = ["non_aggression","free_text","defense_pact","war_pact","end_war","intel_sharing","trade_intel_sharing","docking","service_access","facility_building","facility_use","fuel","repair_price","market_fee","gate_access","shipping_contracts","signing_payment","tribute"];
+      const CLAUSE_TYPES = ["non_aggression","free_text","defense_pact","war_pact","end_war","intel_sharing","trade_intel_sharing","docking","service_access","facility_building","facility_use","fuel","repair_price","market_fee","gate_access","shipping_contracts","signing_payment","tribute","claim","acknowledge_claim"];
       const CLAUSE_FIELD_MAP = {
         non_aggression: ["text"],
         free_text: ["text"],
@@ -25151,6 +25151,8 @@ function renderConsolidatedMissions() {
         shipping_contracts: [],
         signing_payment: ["credits","grantor"],
         tribute: ["credits","grantor"],
+        claim: ["systems","system_names"],
+        acknowledge_claim: ["systems","system_names","grantor","recipients"],
       };
       const SERVICE_LIST = ["market","refuel","repair","shipyard","crafting","salvage_yard","missions"];
       const MODE_OPTIONS = {
@@ -25167,6 +25169,9 @@ function renderConsolidatedMissions() {
         gate_id: { placeholder: "gate_id (optional)", type: "text" },
         grantor: { placeholder: "grantor faction id/tag (REQUIRED)", type: "text" },
         war_id: { placeholder: "war_id (optional)", type: "text" },
+        systems: { placeholder: "system IDs (comma-separated, required)", type: "text" },
+        system_names: { placeholder: "system names (comma-separated, optional)", type: "text" },
+        recipients: { placeholder: "recipient faction IDs (comma-separated)", type: "text" },
       };
 
       function renderFieldHtml(prefix, type, field) {
@@ -25179,6 +25184,9 @@ function renderConsolidatedMissions() {
         }
         if (field === "services") {
           return '<div style="display:flex;gap:6px;flex-wrap:wrap">' + SERVICE_LIST.map(s => '<label style="font-size:11px;color:var(--text-dim)"><input type="checkbox" id="' + prefix + '-' + type + '-svc-' + s + '"> ' + s + '</label>').join("") + '</div>';
+        }
+        if (field === "systems" || field === "system_names" || field === "recipients") {
+          return '<input type="text" id="' + id + '" placeholder="' + esc(hint.placeholder) + '" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:4px 6px;font-size:12px;width:100%;min-width:200px" title="Comma-separated list">';
         }
         const width = (field === "credits" || field === "price" || field === "fee_bps") ? "140px" : "100%";
         return '<input type="' + hint.type + '" id="' + id + '" placeholder="' + esc(hint.placeholder) + '" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:4px 6px;font-size:12px;width:' + width + '">';
@@ -25221,6 +25229,12 @@ function renderConsolidatedMissions() {
                 if (el && el.checked) svcs.push(s);
               }
               if (svcs.length) clause.services = svcs;
+            } else if (f === "systems" || f === "system_names" || f === "recipients") {
+              const el = document.getElementById(prefix + "-" + type + "-" + f);
+              if (!el) continue;
+              const raw = String(el.value || "").trim();
+              if (!raw) continue;
+              clause[f] = raw.split(",").map(s => s.trim()).filter(s => s);
             } else {
               const el = document.getElementById(prefix + "-" + type + "-" + f);
               if (!el) continue;
@@ -25253,6 +25267,10 @@ function renderConsolidatedMissions() {
           if (c.type === "repair_price" && c.price !== undefined && (!Number.isInteger(c.price) || c.price < 0)) return "repair_price price must be integer >= 0";
           if (c.type === "gate_access" && c.price !== undefined && (!Number.isInteger(c.price) || c.price < 0)) return "gate_access price must be integer >= 0";
           if (c.type === "market_fee" && (c.fee_bps === undefined || !Number.isInteger(c.fee_bps) || c.fee_bps < 0 || c.fee_bps > 1000)) return "market_fee requires fee_bps 0-1000";
+          if (c.type === "claim" && (!Array.isArray(c.systems) || c.systems.length === 0)) return "claim requires at least one system";
+          if (c.type === "acknowledge_claim" && (!Array.isArray(c.systems) || c.systems.length === 0)) return "acknowledge_claim requires at least one system";
+          if (c.type === "acknowledge_claim" && !c.grantor) return "acknowledge_claim requires grantor (the faction acknowledging)";
+          if (c.type === "acknowledge_claim" && (!Array.isArray(c.recipients) || c.recipients.length !== 1)) return "acknowledge_claim requires exactly one recipient (the claimant)";
         }
         return "";
       }
@@ -25267,6 +25285,35 @@ function renderConsolidatedMissions() {
           ? `<div style="display:flex;flex-wrap:wrap;gap:6px">${items.map((x) => `<span style="padding:3px 8px;border:1px solid var(--border);border-radius:999px;font-size:11px;color:${color}">${nameOf(x)}</span>`).join("")}</div>`
           : `<div class="faction-no-data">${empty}</div>`;
 
+        const warHtml = wars.length
+          ? `<div style="display:flex;flex-direction:column;gap:6px">${wars.map((w) => {
+              const ourKills = w.our_kills ?? 0;
+              const theirKills = w.their_kills ?? 0;
+              const name = esc(w.name || "(unnamed)");
+              const counterName = w.counter_name ? esc(w.counter_name) : null;
+              const targetName = esc(w.target_faction_name || w.faction_name || w.target_faction_id || "?");
+              const targetTag = w.target_faction_tag ? ` [${esc(w.target_faction_tag)}]` : "";
+              const warUrl = w.war_url ? `<a href="${esc(w.war_url)}" target="_blank" style="color:var(--accent);font-size:10px;margin-left:6px">View War</a>` : "";
+              const conflictNotice = w.war_pact_conflict ? `<div style="color:var(--orange);font-size:11px;font-weight:bold">⚠ War Pact Conflict: This faction has war pacts from both sides and fights for neither side.</div>` : "";
+              return `<div class="faction-card" style="padding:8px;display:flex;flex-direction:column;gap:4px">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  <span style="font-weight:600;color:var(--orange)">${name}</span>
+                  ${counterName ? `<span style="color:var(--text-dim);font-size:11px">vs "${counterName}"</span>` : ""}
+                  <span style="color:var(--text-dim);font-size:11px">vs ${targetName}${targetTag}</span>
+                  ${warUrl}
+                </div>
+                <div style="font-size:11px;color:var(--text-dim);display:flex;gap:16px;flex-wrap:wrap">
+                  <span>Our kills: <b style="color:var(--green)">${ourKills.toLocaleString()}</b></span>
+                  <span>Their kills: <b style="color:var(--red)">${theirKills.toLocaleString()}</b></span>
+                  <span>Started: ${esc(w.started_at || "?")}</span>
+                  <span>Declared by: ${esc(w.declared_by || "?")}</span>
+                </div>
+                ${w.reason ? `<div style="font-size:11px;color:var(--text-dim)"><b>Reason:</b> ${esc(w.reason)}</div>` : ""}
+                ${conflictNotice}
+              </div>`;
+            }).join("")}</div>`
+          : `<div class="faction-no-data">No active wars</div>`;
+
         return `
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px">
         <div class="faction-section" style="margin:0">
@@ -25279,7 +25326,7 @@ function renderConsolidatedMissions() {
         </div>
         <div class="faction-section" style="margin:0">
           <div class="faction-section-title">Wars</div>
-          ${list(wars, "var(--orange)", "No active wars")}
+          ${warHtml}
         </div>
       </div>
 
@@ -25314,13 +25361,17 @@ function renderConsolidatedMissions() {
         <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px">
             <input type="text" id="treaty-propose-target" placeholder="Target faction ID or tag (required)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px">
+            <input type="text" id="treaty-propose-additional-targets" placeholder="Additional targets (comma-separated faction IDs/tags)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px" title="For multi-party treaties: additional faction IDs or tags, comma-separated">
             <input type="text" id="treaty-propose-name" placeholder="Name (optional)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px">
             <input type="number" id="treaty-propose-duration" placeholder="Duration days (0=indefinite)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px">
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px">
+            <input type="text" id="treaty-propose-co-signers" placeholder="Co-signer IDs (comma-separated, for proclamations)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px" title="For proclamations: additional co-signer faction IDs, comma-separated">
           </div>
           <textarea id="treaty-propose-preamble" placeholder="Preamble (optional)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px;min-height:40px"></textarea>
           <textarea id="treaty-propose-closing" placeholder="Closing (optional)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px;min-height:40px"></textarea>
           <label style="font-size:12px;color:var(--text-dim)"><input type="checkbox" id="treaty-propose-public"> Public once signed</label>
-          <div style="font-size:11px;color:var(--text-dim)">Clauses (select at least one). Only fields shown per clause are sent.</div>
+          <div style="font-size:11px;color:var(--text-dim)">Clauses (select at least one). Only fields shown per clause are sent. For multi-party treaties, use Additional targets field. For proclamations with co-signers, use Co-signer IDs field.</div>
           ${clauseBuilderHtml('treaty-propose')}
           <div><button type="button" class="primary sm" onclick="proposeTreaty('${escJs(username)}')">Propose Treaty</button></div>
         </div>
@@ -25334,9 +25385,11 @@ function renderConsolidatedMissions() {
             <input type="text" id="treaty-counter-name" placeholder="Name (optional)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px">
             <input type="number" id="treaty-counter-duration" placeholder="Duration days (0=indefinite)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px">
           </div>
+          <input type="text" id="treaty-counter-drop-factions" placeholder="Faction IDs to remove from proposal (comma-separated)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px;max-width:400px" title="drop_faction_ids: removes a party from the proposal">
           <textarea id="treaty-counter-preamble" placeholder="Preamble (optional)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px;min-height:40px"></textarea>
           <textarea id="treaty-counter-closing" placeholder="Closing (optional)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px;min-height:40px"></textarea>
           <label style="font-size:12px;color:var(--text-dim)"><input type="checkbox" id="treaty-counter-public"> Public once signed</label>
+          <div style="font-size:11px;color:var(--text-dim)">Counter treaty clears all other signatures. Use drop_faction_ids to remove a party from the proposal. A decline ends the whole proposal.</div>
           ${clauseBuilderHtml('treaty-counter')}
           <div><button type="button" class="primary sm" onclick="counterTreaty('${escJs(username)}')">Counter Treaty</button></div>
         </div>
@@ -25352,14 +25405,26 @@ function renderConsolidatedMissions() {
               <option value="grant">grant</option>
               <option value="embargo">embargo</option>
             </select>
-            <input type="text" id="treaty-declare-name" placeholder="Name (optional)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px">
+            <input type="text" id="treaty-declare-name" placeholder="Name (required for war, max 250 chars)" maxlength="250" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px">
           </div>
           <textarea id="treaty-declare-reason" placeholder="Reason (war) / preamble (grant/embargo)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px;min-height:40px"></textarea>
           <textarea id="treaty-declare-closing" placeholder="Closing (optional)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px;min-height:40px"></textarea>
           <label style="font-size:12px;color:var(--text-dim)"><input type="checkbox" id="treaty-declare-public"> Public (grant)</label>
-          <div style="font-size:11px;color:var(--text-dim)">Clauses only used for <code>grant</code> declarations.</div>
+          <div style="font-size:11px;color:var(--text-dim)">Clauses only used for <code>grant</code> declarations. War declarations require a name (max 250 chars).</div>
           ${clauseBuilderHtml('treaty-declare')}
           <div><button type="button" class="sm" style="background:var(--red);border:none;color:#fff" onclick="declareTreaty('${escJs(username)}')">Declare</button></div>
+        </div>
+      </details>
+
+      <details class="faction-section" style="margin-top:10px">
+        <summary class="faction-section-title" style="cursor:pointer">Declare War Back (if war declared on you)</summary>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+          <div style="font-size:11px;color:var(--text-dim)">If a faction declared war on you, you can declare war back with your own name. Costs 50,000 credits, joins the same war.</div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px">
+            <input type="text" id="treaty-declare-back-war-id" placeholder="War ID (required)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px">
+            <input type="text" id="treaty-declare-back-name" placeholder="Your name for the war (required, max 250 chars)" maxlength="250" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px">
+          </div>
+          <div><button type="button" class="sm" style="background:var(--red);border:none;color:#fff" onclick="declareWarBack('${escJs(username)}')">Declare War Back</button></div>
         </div>
       </details>
 
@@ -25372,9 +25437,32 @@ function renderConsolidatedMissions() {
             <button type="button" class="sm" style="background:var(--green);border:none;color:#000" onclick="acceptTreaty('${escJs(username)}')">Accept</button>
             <button type="button" class="sm" onclick="declineTreaty('${escJs(username)}')">Decline</button>
             <button type="button" class="sm" onclick="withdrawTreaty('${escJs(username)}')">Withdraw</button>
-            <button type="button" class="sm" onclick="cancelTreaty('${escJs(username)}')">Cancel</button>
+            <button type="button" class="sm" onclick="cancelTreaty('${escJs(username)}')">Cancel (Leave Treaty)</button>
             <button type="button" class="sm" onclick="revokeTreaty('${escJs(username)}')">Revoke</button>
           </div>
+        </div>
+      </details>
+
+      <details class="faction-section" style="margin-top:10px">
+        <summary class="faction-section-title" style="cursor:pointer">Amend Treaty (Invite New Parties)</summary>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+          <div style="font-size:11px;color:var(--text-dim)">Invite new parties to an active treaty. They join when every party and invitee has signed. Invitees can pay signing payments as entry price.</div>
+          <input type="text" id="treaty-amend-id" placeholder="Treaty ID (required)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px;max-width:320px">
+          <input type="text" id="treaty-amend-add-factions" placeholder="Faction IDs to invite (comma-separated)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px;max-width:400px">
+          <div><button type="button" class="primary sm" onclick="amendTreatyInvite('${escJs(username)}')">Amend Treaty (Invite)</button></div>
+        </div>
+      </details>
+
+      <details class="faction-section" style="margin-top:10px">
+        <summary class="faction-section-title" style="cursor:pointer">End War (Peace Treaty)</summary>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+          <div style="font-size:11px;color:var(--text-dim)">End a war with a peace treaty. Can include other factions in the war (e.g., loser paying tribute). When every party signs, the war ends for all factions on both sides.</div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px">
+            <input type="text" id="treaty-end-war-id" placeholder="War ID (required)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px">
+            <input type="text" id="treaty-end-war-name" placeholder="Peace treaty name (optional)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px">
+          </div>
+          <input type="text" id="treaty-end-war-parties" placeholder="Additional party faction IDs (comma-separated, e.g., loser paying tribute)" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px;max-width:400px">
+          <div><button type="button" class="sm" style="background:var(--green);border:none;color:#000" onclick="endWar('${escJs(username)}')">Propose End War</button></div>
         </div>
       </details>
     `;
@@ -25404,8 +25492,17 @@ function renderConsolidatedMissions() {
         const name = t.name || "(unnamed)";
         const status = t.status || "?";
         const kind = t.kind || t.declaration_type || "treaty";
-        const parties = Array.isArray(t.parties) ? t.parties.map((p) => p.name || p.faction_name || p.faction_id || p).join(" & ") : "";
+        const parties = Array.isArray(t.parties) ? t.parties : [];
+        const signedBy = Array.isArray(t.signed_by) ? t.signed_by : [];
         const clauses = Array.isArray(t.clauses) ? t.clauses.length : 0;
+        const partyHtml = parties.length
+          ? parties.map(p => {
+              const pname = p.name || p.faction_name || p.faction_id || p.label || p;
+              const pid = p.faction_id || p.id || "";
+              const isSigned = pid && signedBy.includes(pid);
+              return `<span style="padding:2px 6px;border:1px solid var(--border);border-radius:3px;font-size:10px;color:${isSigned ? "var(--green)" : "var(--text-dim)"}">${esc(pname)}${isSigned ? " ✓" : ""}</span>`;
+            }).join(" ")
+          : "";
         return `<div class="faction-card" style="margin-bottom:6px">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px">
             <div>
@@ -25421,7 +25518,7 @@ function renderConsolidatedMissions() {
             <button class="sm" style="font-size:10px" onclick="revokeTreaty('${esc(username)}','${esc(String(id))}')">Revoke</button>
           </div>
           </div>
-          <div style="font-size:11px;color:var(--text-dim);margin-top:2px">${esc(parties)}${clauses ? " · " + clauses + " clauses" : ""}${id ? " · id: " + esc(String(id)) : ""}</div>
+          <div style="font-size:11px;color:var(--text-dim);margin-top:2px">${partyHtml}${clauses ? " · " + clauses + " clauses" : ""}${id ? " · id: " + esc(String(id)) : ""}</div>
         </div>`;
       }
 
@@ -25441,7 +25538,30 @@ function renderConsolidatedMissions() {
           const t = d.treaty || d;
           const text = t.rendered_text || "";
           const history = Array.isArray(t.history) ? t.history : [];
+          const parties = Array.isArray(t.parties) ? t.parties : [];
+          const signedBy = Array.isArray(t.signed_by) ? t.signed_by : [];
+          const clauses = Array.isArray(t.clauses) ? t.clauses : [];
           let html = '<div class="faction-card"><pre style="white-space:pre-wrap;font-size:11px;margin:0;max-height:300px;overflow-y:auto">' + esc(text || JSON.stringify(t, null, 2)) + '</pre></div>';
+          if (parties.length) {
+            html += '<div style="margin-top:8px;font-size:11px"><b>Parties:</b><br>' + parties.map(p => {
+              const pname = p.name || p.faction_name || p.faction_id || p.label || p;
+              const pid = p.faction_id || p.id || "";
+              const isSigned = pid && signedBy.includes(pid);
+              return `<span style="color:${isSigned ? "var(--green)" : "var(--text-dim)"}">${esc(pname)}${isSigned ? " ✓ (signed)" : " (pending)"}</span>`;
+            }).join("<br>") + '</div>';
+          }
+          if (clauses.length) {
+            html += '<div style="margin-top:8px;font-size:11px"><b>Clauses:</b><br>' + clauses.map(c => {
+              let cstr = `<span style="color:var(--accent)">${esc(c.type)}</span>`;
+              if (c.grantor) cstr += ` <span style="color:var(--text-dim)">from ${esc(c.grantor)}</span>`;
+              if (c.recipients && c.recipients.length) cstr += ` <span style="color:var(--text-dim)">to ${esc(c.recipients.join(", "))}</span>`;
+              if (c.systems && c.systems.length) cstr += ` <span style="color:var(--text-dim)">systems: ${esc(c.systems.join(", "))}</span>`;
+              if (c.system_names && c.system_names.length) cstr += ` <span style="color:var(--text-dim)">(${esc(c.system_names.join(", "))})</span>`;
+              if (c.credits) cstr += ` <span style="color:var(--yellow)">${c.credits.toLocaleString()} cr</span>`;
+              if (c.text) cstr += ` <span style="color:var(--text-dim)">"${esc(c.text)}"</span>`;
+              return cstr;
+            }).join("<br>") + '</div>';
+          }
           if (history.length) {
             html += '<div style="margin-top:6px;font-size:11px;color:var(--text-dim)">Versions: ' + history.length + '</div>';
           }
@@ -25479,6 +25599,14 @@ function renderConsolidatedMissions() {
           const err = validateClauses(clauses);
           if (err) { const msg = "Clause error: " + err; appendLine("system", msg); alert(msg); return; }
           const params = { target_faction_id: target, clauses: clauses };
+          const additionalTargets = document.getElementById("treaty-propose-additional-targets")?.value?.trim();
+          if (additionalTargets) {
+            params.target_faction_ids = additionalTargets.split(",").map(s => s.trim()).filter(s => s);
+          }
+          const coSigners = document.getElementById("treaty-propose-co-signers")?.value?.trim();
+          if (coSigners) {
+            params.co_signer_ids = coSigners.split(",").map(s => s.trim()).filter(s => s);
+          }
           const name = document.getElementById("treaty-propose-name")?.value?.trim();
           if (name) params.name = name;
           const preamble = document.getElementById("treaty-propose-preamble")?.value?.trim();
@@ -25488,7 +25616,7 @@ function renderConsolidatedMissions() {
           params.public = !!document.getElementById("treaty-propose-public")?.checked;
           const dur = document.getElementById("treaty-propose-duration")?.value?.trim();
           if (dur) params.duration_days = parseInt(dur, 10);
-          appendLine("system", username + " proposing treaty to " + target + " (" + clauses.length + " clause" + (clauses.length === 1 ? "" : "s") + ")");
+          appendLine("system", username + " proposing treaty to " + target + (additionalTargets ? " + " + additionalTargets : "") + " (" + clauses.length + " clause" + (clauses.length === 1 ? "" : "s") + ")");
           sendExec(username, "treaty_propose", params, (result) => {
             if (result.ok) {
               appendLine("system", username + " proposed treaty to " + target);
@@ -25527,6 +25655,10 @@ function renderConsolidatedMissions() {
           params.public = !!document.getElementById("treaty-counter-public")?.checked;
           const dur = document.getElementById("treaty-counter-duration")?.value?.trim();
           if (dur) params.duration_days = parseInt(dur, 10);
+          const dropFactions = document.getElementById("treaty-counter-drop-factions")?.value?.trim();
+          if (dropFactions) {
+            params.drop_faction_ids = dropFactions.split(",").map(s => s.trim()).filter(s => s);
+          }
           appendLine("system", username + " countering treaty " + id + " (" + clauses.length + " clause" + (clauses.length === 1 ? "" : "s") + ")");
           sendExec(username, "treaty_counter", params, (result) => {
             if (result.ok) appendLine("system", username + " countered treaty " + id);
@@ -25543,8 +25675,10 @@ function renderConsolidatedMissions() {
           const target = document.getElementById("treaty-declare-target")?.value?.trim();
           if (!target) { const msg = "Enter target faction"; appendLine("system", msg); alert(msg); return; }
           const dtype = document.getElementById("treaty-declare-type")?.value || "war";
-          const params = { target_faction_id: target, declaration_type: dtype };
           const name = document.getElementById("treaty-declare-name")?.value?.trim();
+          if (dtype === "war" && !name) { const msg = "War declaration requires a name (max 250 chars)"; appendLine("system", msg); alert(msg); return; }
+          if (name && name.length > 250) { const msg = "War name must be 250 characters or less"; appendLine("system", msg); alert(msg); return; }
+          const params = { target_faction_id: target, declaration_type: dtype };
           if (name) params.name = name;
           const reason = document.getElementById("treaty-declare-reason")?.value?.trim();
           if (reason) { if (dtype === "war") params.reason = reason; else params.preamble = reason; }
@@ -25566,6 +25700,25 @@ function renderConsolidatedMissions() {
         } catch (e) {
           const msg = "Declare treaty UI error: " + (e && e.message ? e.message : String(e));
           appendLine("system", msg); alert(msg); console.error("declareTreaty error", e);
+        }
+      }
+
+      function declareWarBack(username) {
+        try {
+          const warId = document.getElementById("treaty-declare-back-war-id")?.value?.trim();
+          if (!warId) { const msg = "Enter War ID"; appendLine("system", msg); alert(msg); return; }
+          const name = document.getElementById("treaty-declare-back-name")?.value?.trim();
+          if (!name) { const msg = "War name required (max 250 chars)"; appendLine("system", msg); alert(msg); return; }
+          if (name.length > 250) { const msg = "War name must be 250 characters or less"; appendLine("system", msg); alert(msg); return; }
+          const params = { war_id: warId, name: name };
+          appendLine("system", username + " declaring war back on war " + warId + " with name: " + name);
+          sendExec(username, "treaty_declare", params, (result) => {
+            if (result.ok) appendLine("system", username + " declared war back on war " + warId);
+            else appendLine("system", "Declare war back failed: " + (result.error || "unknown"));
+          });
+        } catch (e) {
+          const msg = "Declare war back UI error: " + (e && e.message ? e.message : String(e));
+          appendLine("system", msg); alert(msg); console.error("declareWarBack error", e);
         }
       }
 
@@ -25618,6 +25771,46 @@ function renderConsolidatedMissions() {
           if (result.ok) appendLine("system", username + " revoked treaty " + id);
           else appendLine("system", "Revoke failed: " + (result.error || "unknown"));
         });
+      }
+
+      function amendTreatyInvite(username) {
+        try {
+          const id = document.getElementById("treaty-amend-id")?.value?.trim();
+          if (!id) { const msg = "Enter treaty ID"; appendLine("system", msg); alert(msg); return; }
+          const addFactions = document.getElementById("treaty-amend-add-factions")?.value?.trim();
+          if (!addFactions) { const msg = "Enter faction IDs to invite"; appendLine("system", msg); alert(msg); return; }
+          const params = { treaty_id: id, add_faction_ids: addFactions.split(",").map(s => s.trim()).filter(s => s) };
+          appendLine("system", username + " amending treaty " + id + " to invite: " + addFactions);
+          sendExec(username, "treaty_amend", params, (result) => {
+            if (result.ok) appendLine("system", username + " amended treaty " + id + " to invite new parties");
+            else appendLine("system", "Amend treaty failed: " + (result.error || "unknown"));
+          });
+        } catch (e) {
+          const msg = "Amend treaty UI error: " + (e && e.message ? e.message : String(e));
+          appendLine("system", msg); alert(msg); console.error("amendTreatyInvite error", e);
+        }
+      }
+
+      function endWar(username) {
+        try {
+          const warId = document.getElementById("treaty-end-war-id")?.value?.trim();
+          if (!warId) { const msg = "Enter War ID"; appendLine("system", msg); alert(msg); return; }
+          const params = { war_id: warId, declaration_type: "end_war" };
+          const name = document.getElementById("treaty-end-war-name")?.value?.trim();
+          if (name) params.name = name;
+          const additionalParties = document.getElementById("treaty-end-war-parties")?.value?.trim();
+          if (additionalParties) {
+            params.target_faction_ids = additionalParties.split(",").map(s => s.trim()).filter(s => s);
+          }
+          appendLine("system", username + " proposing end_war for war " + warId);
+          sendExec(username, "treaty_declare", params, (result) => {
+            if (result.ok) appendLine("system", username + " proposed end_war for war " + warId);
+            else appendLine("system", "End war failed: " + (result.error || "unknown"));
+          });
+        } catch (e) {
+          const msg = "End war UI error: " + (e && e.message ? e.message : String(e));
+          appendLine("system", msg); alert(msg); console.error("endWar error", e);
+        }
       }
 
       function renderFactionIntel(f, username) {

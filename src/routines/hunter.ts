@@ -1148,6 +1148,7 @@ export async function navigateToHomeBaseAndDock(
   homeSystem: string,
   homeStation: string,
   navOpts: { fuelThresholdPct: number; hullThresholdPct: number; autoCloak?: boolean; skipBlacklist?: boolean; isCombatBot?: boolean; joinBattles?: boolean },
+  hunterSettings?: ReturnType<typeof getHunterSettings>,
 ): Promise<boolean> {
   const { bot } = ctx;
 
@@ -1198,8 +1199,12 @@ export async function navigateToHomeBaseAndDock(
   }
 
   // Navigate to the home system when we are not already there.
+  // Use navigateToSystemOrPathfinder with relaxed limits so we can always reach
+  // home even if it's across the frontier gap.
   if (effHomeSystem && !inHomeSystem) {
-    const arrived = await navigateToSystem(ctx, effHomeSystem, { ...navOpts, homeSystem: effHomeSystem, homeStation });
+    const arrived = hunterSettings
+      ? await navigateToSystemOrPathfinder(ctx, effHomeSystem, hunterSettings, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER)
+      : await navigateToSystem(ctx, effHomeSystem, { ...navOpts, homeSystem: effHomeSystem, homeStation });
     await bot.refreshLocation();
     const nowInHome = (bot.system || "").toLowerCase() === effHomeSystem.toLowerCase();
     if (!arrived || !nowInHome) {
@@ -1291,7 +1296,7 @@ async function returnToHomeAndResupply(
 
   ctx.log("system", `Returning to home base ${homeStation || homeSystem || "(default)"} — depositing loot + restocking...`);
   try {
-    const docked = await navigateToHomeBaseAndDock(ctx, homeSystem, homeStation, safetyOpts);
+    const docked = await navigateToHomeBaseAndDock(ctx, homeSystem, homeStation, safetyOpts, settings);
     if (!docked) {
       // Navigation can fail because a battle started mid-trip (jumps are
       // rejected with in_battle). Fight it instead of looping on the failure.
@@ -2891,7 +2896,7 @@ async function returnToCreatureFarmHome(
   try {
     // Strict home-base navigation: never dock/dump loot at a random station
     // when the home base cannot be reached — keep the cargo aboard instead.
-    const docked = await navigateToHomeBaseAndDock(ctx, homeSystem, homeStation, safetyOpts);
+    const docked = await navigateToHomeBaseAndDock(ctx, homeSystem, homeStation, safetyOpts, settings);
     if (!docked) {
       // A battle that started mid-trip rejects the jump/dock — fight it out
       // rather than spinning on the failed return.
@@ -8200,7 +8205,16 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
     }
     if (!inAmbushSystem()) {
       ctx.log("travel", `POI Ambush: returning to ambush system ${ambushSystem}...`);
-      const arrived = await navigateToSystemOrPathfinder(ctx, ambushSystem, startSettings);
+      // Use relaxed pathfinder limits for the ambush system — it's our "home"
+      // for this routine, so we should always be able to reach it even if the
+      // crossing exceeds the normal configured limits.
+      const arrived = await navigateToSystemOrPathfinder(
+        ctx,
+        ambushSystem,
+        startSettings,
+        Number.MAX_SAFE_INTEGER,
+        Number.MAX_SAFE_INTEGER,
+      );
       await bot.refreshStatus(true);
       if (!arrived || !inAmbushSystem()) {
         ctx.log("error", `POI Ambush: could not reach ${ambushSystem} — will retry`);
@@ -8409,15 +8423,7 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
         // bot would otherwise standby forever at the wrong POI ("running but doing
         // nothing"). get_status is authoritative for docked/system/poi.
         await bot.refreshStatus(true);
-        if (bot.docked || !inAmbushSystem() || bot.poi !== safePoi) {
-          ctx.log(
-            "system",
-            `POI Ambush: not at the safe POI (docked=${bot.docked}, location=${bot.system}/${bot.poi}) — repositioning`,
-          );
-          await goToSafePoi();
-          standbyLogged = false;
-          continue;
-        }
+
         // Keep shields topped up (to shieldRechargePct) and patch hull with repair
         // kits while standing by — same as the hunter does in and out of combat.
         // Only call topUpShields when actually below target so it doesn't spam
@@ -8460,6 +8466,18 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
           }
           if (noConsumables) emptyResupplyDone = true;
           await returnToHomeAndResupply(ctx, settings);
+          await goToSafePoi();
+          standbyLogged = false;
+          continue;
+        }
+
+        // Position validation: only reposition if no resupply is needed.
+        // This ensures ammo/fuel/cargo checks run even when not at the safe POI.
+        if (bot.docked || !inAmbushSystem() || bot.poi !== safePoi) {
+          ctx.log(
+            "system",
+            `POI Ambush: not at the safe POI (docked=${bot.docked}, location=${bot.system}/${bot.poi}) — repositioning`,
+          );
           await goToSafePoi();
           standbyLogged = false;
           continue;
@@ -8694,7 +8712,14 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
       await goToSafePoi();
     } else if (lootPoi && !settings.disableWreckSalvaging) {
       if (!inAmbushSystem()) {
-        await navigateToSystem(ctx, ambushSystem, safetyOpts);
+        // Use pathfinder with relaxed limits to reach ambush system for looting
+        await navigateToSystemOrPathfinder(
+          ctx,
+          ambushSystem,
+          startSettings,
+          Number.MAX_SAFE_INTEGER,
+          Number.MAX_SAFE_INTEGER,
+        );
         await bot.refreshLocation();
       }
       if (inAmbushSystem()) {

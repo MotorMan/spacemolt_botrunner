@@ -15,11 +15,11 @@
           <option value="">Loading bots…</option>
         </select>
         <select id="channelSelect" class="select" title="Channel">
-          <option value="__all__" selected>All Channels</option>
+          <option value="__all__">All Channels</option>
           <option value="local">Local</option>
           <option value="faction">Faction</option>
           <option value="system">System</option>
-          <option value="private">Private</option>
+          <option value="private" selected>Private</option>
         </select>
         <input id="targetInput" type="text" class="target-input" placeholder="To (player name)…" disabled>
         <button id="pmSoundBtn" class="pm-sound-btn" type="button" title="Play a sound when a private message arrives (click to toggle / test)" aria-pressed="true">PM Sound: On</button>
@@ -52,9 +52,9 @@
     const pmSoundBtn = document.getElementById("pmSoundBtn");
 
     let currentBot = "";
-    // "__all__" = all channels (only offered in All Bots mode; the main
-    // view defaults to it, i.e. the full firehose across bots+channels).
-    let currentChannel = "__all__";
+    // "__all__" = all channels (only offered in All Bots mode).
+    // Default on load: All Bots + Private.
+    let currentChannel = "private";
     let ws = null;
     let wsManualClose = false;
     let wsConnectTimer = null;
@@ -286,6 +286,8 @@
 
         if (values.includes(currentVal)) {
           channelSelect.value = currentVal;
+        } else if (showAllChannels && values.includes("private")) {
+          channelSelect.value = "private";
         } else if (showAllChannels) {
           channelSelect.value = "__all__";
         } else if (values.includes("local")) {

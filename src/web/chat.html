@@ -152,6 +152,33 @@
         .replace(/'/g, "&#039;");
     }
 
+    // --- Duplicate message suppression ---
+    // The same message can reach renderMessage more than once when a slow
+    // polling response overlaps a WebSocket delivery (or another poll).
+    // The game won't send identical timestamp+content twice (messages are
+    // rate-limited), so an exact repeat — same bot/channel/direction/
+    // sender/target/timestamp/content — is a UI duplicate: don't show it
+    // again. Legitimately repeated content has a different timestamp.
+    const renderedMessageKeys = new Set();
+
+    function messageDedupKey(msg) {
+      return JSON.stringify([
+        msg.botUsername, msg.channel, msg.direction,
+        msg.sender, msg.targetId || "", msg.timestamp, msg.content,
+      ]);
+    }
+
+    function renderMessageOnce(msg, showBot) {
+      const key = messageDedupKey(msg);
+      if (renderedMessageKeys.has(key)) return false;
+      renderedMessageKeys.add(key);
+      if (renderedMessageKeys.size > 2000) {
+        renderedMessageKeys.delete(renderedMessageKeys.values().next().value);
+      }
+      renderMessage(msg, showBot);
+      return true;
+    }
+
     function renderMessage(msg, showBot) {
       const el = document.createElement("div");
       el.className = `message ${msg.direction === "out" ? "message-out" : "message-in"}`;
@@ -276,9 +303,10 @@
           const data = await res.json();
           if (data.messages && data.messages.length > 0) {
             messagesEl.innerHTML = "";
+            renderedMessageKeys.clear();
             lastMessageTimestamp = 0;
             for (const msg of data.messages) {
-              renderMessage(msg, true);
+              renderMessageOnce(msg, true);
               lastMessageTimestamp = Math.max(lastMessageTimestamp, msg.timestamp);
             }
             checkEmpty();
@@ -306,7 +334,7 @@
           if (data.messages && data.messages.length > 0) {
             for (const msg of data.messages) {
               if (isIncremental) maybePlayPmAlert(msg);
-              renderMessage(msg, false);
+              renderMessageOnce(msg, false);
               lastMessageTimestamp = Math.max(lastMessageTimestamp, msg.timestamp);
             }
             checkEmpty();
@@ -424,7 +452,7 @@
             maybePlayPmAlert(msg);
             const showBot = currentBot === "__all__";
             if (showBot || (msg.botUsername === currentBot && msg.channel === currentChannel)) {
-              renderMessage(msg, showBot);
+              renderMessageOnce(msg, showBot);
               lastMessageTimestamp = Math.max(lastMessageTimestamp, msg.timestamp);
               checkEmpty();
               if (isAtBottom) scrollToBottom();
@@ -461,6 +489,7 @@
     function switchBot() {
       currentBot = botSelect.value;
       messagesEl.innerHTML = "";
+      renderedMessageKeys.clear();
       lastMessageTimestamp = 0;
       hasCompletedInitialLoad = false;
       isAtBottom = true;
@@ -473,6 +502,7 @@
     function switchChannel() {
       currentChannel = channelSelect.value;
       messagesEl.innerHTML = "";
+      renderedMessageKeys.clear();
       lastMessageTimestamp = 0;
       hasCompletedInitialLoad = false;
       isAtBottom = true;

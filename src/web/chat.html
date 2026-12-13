@@ -15,6 +15,7 @@
           <option value="">Loading bots…</option>
         </select>
         <select id="channelSelect" class="select" title="Channel">
+          <option value="__all__" selected>All Channels</option>
           <option value="local">Local</option>
           <option value="faction">Faction</option>
           <option value="system">System</option>
@@ -51,7 +52,9 @@
     const pmSoundBtn = document.getElementById("pmSoundBtn");
 
     let currentBot = "";
-    let currentChannel = "local";
+    // "__all__" = all channels (only offered in All Bots mode; the main
+    // view defaults to it, i.e. the full firehose across bots+channels).
+    let currentChannel = "__all__";
     let ws = null;
     let wsManualClose = false;
     let wsConnectTimer = null;
@@ -260,17 +263,33 @@
         const res = await fetch(url);
         const data = await res.json();
         const currentVal = channelSelect.value;
+        // "All Channels" is only meaningful on the All Bots (main) view.
+        const showAllChannels = !currentBot || currentBot === "__all__";
+        const values = [];
         channelSelect.innerHTML = "";
+
+        if (showAllChannels) {
+          const allOpt = document.createElement("option");
+          allOpt.value = "__all__";
+          allOpt.textContent = "All Channels";
+          channelSelect.appendChild(allOpt);
+          values.push("__all__");
+        }
 
         for (const ch of data.channels) {
           const opt = document.createElement("option");
           opt.value = ch.name;
           opt.textContent = ch.displayName;
           channelSelect.appendChild(opt);
+          values.push(ch.name);
         }
 
-        if (data.channels.some((ch) => ch.name === currentVal)) {
+        if (values.includes(currentVal)) {
           channelSelect.value = currentVal;
+        } else if (showAllChannels) {
+          channelSelect.value = "__all__";
+        } else if (values.includes("local")) {
+          channelSelect.value = "local";
         } else if (data.channels.length > 0) {
           channelSelect.value = data.channels[0].name;
         }
@@ -299,9 +318,13 @@
         if (currentBot === "__all__") {
           const url = new URL(`${API_BASE}/api/messages`, window.location.origin);
           url.searchParams.set("limit", "500");
+          // Specific channel filters across all bots; "__all__" = firehose.
+          if (currentChannel && currentChannel !== "__all__") {
+            url.searchParams.set("channel", currentChannel);
+          }
           const res = await fetch(url.toString());
           const data = await res.json();
-          if (data.messages && data.messages.length > 0) {
+          if (data.messages) {
             messagesEl.innerHTML = "";
             renderedMessageKeys.clear();
             lastMessageTimestamp = 0;
@@ -315,7 +338,9 @@
         } else if (currentBot) {
           const url = new URL(`${API_BASE}/api/messages`, window.location.origin);
           url.searchParams.set("bot", currentBot);
-          url.searchParams.set("channel", currentChannel);
+          if (currentChannel && currentChannel !== "__all__") {
+            url.searchParams.set("channel", currentChannel);
+          }
           url.searchParams.set("limit", "200");
           if (lastMessageTimestamp > 0) {
             url.searchParams.set("after", String(lastMessageTimestamp));
@@ -358,7 +383,7 @@
         alert("Select a bot first.");
         return;
       }
-      if (!currentChannel) {
+      if (!currentChannel || currentChannel === "__all__") {
         alert("Select a channel first.");
         return;
       }
@@ -451,7 +476,9 @@
             // bot/channel is currently being viewed.
             maybePlayPmAlert(msg);
             const showBot = currentBot === "__all__";
-            if (showBot || (msg.botUsername === currentBot && msg.channel === currentChannel)) {
+            const botMatches = showBot || msg.botUsername === currentBot;
+            const channelMatches = currentChannel === "__all__" || msg.channel === currentChannel;
+            if (botMatches && channelMatches) {
               renderMessageOnce(msg, showBot);
               lastMessageTimestamp = Math.max(lastMessageTimestamp, msg.timestamp);
               checkEmpty();

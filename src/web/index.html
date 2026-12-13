@@ -25719,8 +25719,19 @@ function renderConsolidatedMissions() {
           const logTarget = target || "(galaxy-wide proclamation)";
           appendLine("system", username + " declaring " + dtype + " on " + logTarget);
           sendExec(username, "treaty_declare", params, (result) => {
-            if (result.ok) appendLine("system", username + " declared " + dtype + " on " + logTarget);
-            else appendLine("system", "Declare failed: " + (result.error || "unknown"));
+            if (result.ok) {
+              if (result.pending) {
+                appendLine("system", username + " declared " + dtype + " on " + logTarget + " — pending, will execute on next tick");
+              } else {
+                const t = result.data?.treaty || result.data;
+                const tid = t?.id || t?.treaty_id;
+                const tname = t?.name;
+                appendLine("system", username + " declared " + dtype + " on " + logTarget + (tid ? " — treaty id: " + tid : "") + (tname ? " — name: " + tname : ""));
+                if (t) appendLine("system", "Result: " + JSON.stringify(t, null, 2));
+              }
+            } else {
+              appendLine("system", "Declare failed: " + (result.error || "unknown"));
+            }
           });
         } catch (e) {
           const msg = "Declare treaty UI error: " + (e && e.message ? e.message : String(e));

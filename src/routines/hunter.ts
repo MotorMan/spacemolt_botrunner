@@ -4233,16 +4233,28 @@ async function navigateToSystemOrPathfinder(
 
   // Frontier-aware routing: normal jump-gates whenever possible, otherwise a
   // safe Pathfinder crossing staged from the closest reachable hub.
-   const frontierCfg = buildFrontierTravelConfig(
-     {
-       pathfinderFrontierJumpThreshold: settings.pathfinderFrontierJumpThreshold,
-        pathfinderFrontierMaxJumps: maxJumpsOverride ?? settings.pathfinderFrontierMaxJumps,
-        pathfinderJumpTimeLimitMin: maxJumpMinutesOverride ?? settings.pathfinderJumpTimeLimitMin,
-      },
-     bot.hasPathfinderDrive,
-   );
+  // Use relaxed limits (MAX_SAFE_INTEGER) when crossing the main<->frontier gap
+  // so we can always reach any frontier system, not just the ambush system.
+  const fromFrontier = mapStore.isFrontierSystem(bot.system || "");
+  const toFrontier = mapStore.isFrontierSystem(targetSystem);
+  const crossingFrontierGap = fromFrontier !== toFrontier;
+  const effectiveMaxJumps = crossingFrontierGap && maxJumpsOverride === undefined
+    ? Number.MAX_SAFE_INTEGER
+    : (maxJumpsOverride ?? settings.pathfinderFrontierMaxJumps);
+  const effectiveMaxJumpMinutes = crossingFrontierGap && maxJumpMinutesOverride === undefined
+    ? Number.MAX_SAFE_INTEGER
+    : (maxJumpMinutesOverride ?? settings.pathfinderJumpTimeLimitMin);
 
-  ctx.log("travel", `Navigating to ${targetSystem}`);
+   const frontierCfg = buildFrontierTravelConfig(
+      {
+        pathfinderFrontierJumpThreshold: settings.pathfinderFrontierJumpThreshold,
+         pathfinderFrontierMaxJumps: effectiveMaxJumps,
+         pathfinderJumpTimeLimitMin: effectiveMaxJumpMinutes,
+       },
+      bot.hasPathfinderDrive,
+    );
+
+  ctx.log("travel", `Navigating to ${targetSystem}${crossingFrontierGap ? " (crossing frontier gap, relaxed limits)" : ""}`);
   const ok = await travelToSystemSmart(ctx, targetSystem, safetyOpts, frontierCfg);
   if (ok) {
     await bot.refreshLocation();

@@ -1,5 +1,6 @@
 import type { Routine, RoutineContext } from "../bot.js";
 import { isConnectionError } from "../connection.js";
+import { getEffectiveSystemBlacklist } from "../web/server.js";
 import {
   getSystemInfo,
   ensureDocked,
@@ -13,6 +14,7 @@ import {
   repairShip,
   waitForTransitCompletion,
   relearnLocation,
+  findNearestSystemWithRouteToTarget,
 } from "./common.js";
 import { fleetStatus, isFleetLeader } from "./fleet.js";
 
@@ -491,8 +493,55 @@ export const returnHomeRoutine: Routine = async function* (ctx: RoutineContext) 
     }
 
     if (!arrived) {
-      ctx.log("error", `Failed to reach ${homeSystem} after ${MAX_NAV_ATTEMPTS} attempts — routine cancelled`);
-      return; // Cancel routine
+      // ── FALLBACK: Find nearest system with a route to target via galactic coordinates ──
+      // Server route and local BFS both failed. Use our map's position data to find
+      // the closest system that CAN reach the target, then navigate there first.
+      ctx.log("travel", `Direct navigation to ${homeSystem} failed — searching for nearest system with a valid route via galactic coordinates...`);
+      
+      const blacklist = ignoreBlacklist ? [] : getEffectiveSystemBlacklist(bot);
+      const fallback = await findNearestSystemWithRouteToTarget(bot.system, homeSystem, blacklist, true);
+      
+      if (fallback) {
+        ctx.log("travel", `Found intermediate target: ${fallback.systemId} (${fallback.distance.toFixed(1)} GU away) — has ${fallback.route.length - 1} jump(s) to ${homeSystem}`);
+        
+        // Navigate to the intermediate system first
+        const intermediateArrived = await navigateToSystem(ctx, fallback.systemId, {
+          fuelThresholdPct: refuelThreshold,
+          hullThresholdPct: 40,
+          skipBlacklist: ignoreBlacklist,
+          preferServerRoute: true,
+          allowWormholes: true,
+        });
+        
+        if (intermediateArrived) {
+          ctx.log("travel", `Reached intermediate system ${fallback.systemId} — now navigating to ${homeSystem}...`);
+          
+          // Now try to navigate from intermediate to actual target
+          const finalArrived = await navigateToSystem(ctx, homeSystem, {
+            fuelThresholdPct: refuelThreshold,
+            hullThresholdPct: 40,
+            skipBlacklist: ignoreBlacklist,
+            preferServerRoute: true,
+            allowWormholes: true,
+          });
+          
+          if (finalArrived) {
+            ctx.log("travel", `Successfully reached ${homeSystem} via intermediate ${fallback.systemId}`);
+            arrived = true;
+          } else {
+            ctx.log("error", `Failed to reach ${homeSystem} from intermediate ${fallback.systemId}`);
+          }
+        } else {
+          ctx.log("error", `Failed to reach intermediate system ${fallback.systemId}`);
+        }
+      } else {
+        ctx.log("error", `No intermediate system found with a route to ${homeSystem} — cannot navigate`);
+      }
+      
+      if (!arrived) {
+        ctx.log("error", `Failed to reach ${homeSystem} after ${MAX_NAV_ATTEMPTS} attempts — routine cancelled`);
+        return; // Cancel routine
+      }
     }
   }
 

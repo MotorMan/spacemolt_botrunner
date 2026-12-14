@@ -3777,6 +3777,77 @@ function computeLocalRoute(
   return mapStore.findRoute(bot.system, targetSystemId, blacklist);
 }
 
+/**
+ * Find the nearest system (by galactic position) that has a valid route to the target.
+ * Used as a fallback when direct routing fails — we find an intermediate system
+ * that CAN reach the target, then navigate there first.
+ * 
+ * @param currentSystem - Current system ID
+ * @param targetSystemId - Target system we want to reach
+ * @param blacklist - Systems to avoid
+ * @param allowWormholes - Whether to allow wormhole routes
+ * @returns { systemId: string; distance: number; route: string[] } | null
+ */
+export async function findNearestSystemWithRouteToTarget(
+  currentSystem: string,
+  targetSystemId: string,
+  blacklist: string[],
+  allowWormholes: boolean,
+): Promise<{ systemId: string; distance: number; route: string[] } | null> {
+  const currentSys = mapStore.getSystem(currentSystem);
+  if (!currentSys?.position) {
+    return null;
+  }
+
+  const currentPos = currentSys.position;
+  let best: { systemId: string; distance: number; route: string[] } | null = null;
+  let minDist = Infinity;
+
+  for (const sys of mapStore.getSystems()) {
+    // Skip systems without position data
+    if (!sys.position || typeof sys.position.x !== "number" || typeof sys.position.y !== "number") {
+      continue;
+    }
+    // Skip the target itself
+    if (sys.id.toLowerCase() === targetSystemId.toLowerCase()) {
+      continue;
+    }
+    // Skip current system
+    if (sys.id.toLowerCase() === currentSystem.toLowerCase()) {
+      continue;
+    }
+    // Skip blacklisted systems
+    if (blacklist.some(b => b.toLowerCase() === sys.id.toLowerCase())) {
+      continue;
+    }
+    // Skip pirate systems
+    if (mapStore.isPirateSystem(sys.id)) {
+      continue;
+    }
+
+    // Check if this system has a route to the target
+    const route = allowWormholes
+      ? mapStore.findRouteWithMode(sys.id, targetSystemId, blacklist, blacklist.length > 0, true, true)
+      : mapStore.findRoute(sys.id, targetSystemId, blacklist);
+
+    if (!route || route.length <= 1) {
+      continue; // No route from this system to target
+    }
+
+    // Calculate galactic distance from current position
+    const dx = sys.position.x - currentPos.x;
+    const dy = sys.position.y - currentPos.y;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+
+    if (dist < minDist) {
+      minDist = dist;
+      best = { systemId: sys.id, distance: dist, route };
+    }
+  }
+
+  return best;
+}
+
 /** Route resolution outcome from the server `find_route` API. */
 async function resolveNextSystemViaServer(
   bot: any,

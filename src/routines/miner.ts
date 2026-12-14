@@ -1333,12 +1333,17 @@ function hasLocalMiningPoiOfType(
   miningType: "ore" | "gas" | "ice" | "radioactive",
   canMineHiddenRadioactive: boolean,
   canMineHiddenIce: boolean,
-  canMineDeepCoreOnly: boolean = false,
+  canMineHiddenDeepCore: boolean = false,
+  canMineVisibleDeepCore: boolean = false,
 ): boolean {
   const sys = mapStore.getSystem(botSystem);
   if (!sys) return false;
   for (const poi of sys.pois) {
-    if (poi.deep_core_only && !canMineDeepCoreOnly) continue;
+    // Deep-core-only POIs: hidden ones need scanner+extractor, visible ones need extractor.
+    if (poi.deep_core_only) {
+      if (poi.hidden === true && !canMineHiddenDeepCore) continue;
+      if (poi.hidden !== true && !canMineVisibleDeepCore) continue;
+    }
     const hidden = poi.hidden === true;
     if (hidden) {
       if (miningType === "radioactive" && !canMineHiddenRadioactive) continue;
@@ -1383,7 +1388,8 @@ async function reportNoViableTargetsAndDeepSleep(
   maxJumps?: number,
   allowFrontier: boolean = false,
   canMineHiddenPois?: boolean,
-  canMineDeepCoreOnly: boolean = false,
+  canMineHiddenDeepCore: boolean = false,
+  canMineVisibleDeepCore: boolean = false,
 ): Promise<void> {
   const depletionTimeoutMs = settings.depletionTimeoutHours * 60 * 60 * 1000;
   const oreList = [...new Set(candidateOres.filter(Boolean))].sort();
@@ -1393,12 +1399,13 @@ async function reportNoViableTargetsAndDeepSleep(
   ctx.log("mining", `miningType=${miningType} totalMiningPower=${totalMiningPower} deepSleepIntervalMin=${settings.deepSleepIntervalMin}`);
   ctx.log("mining", `systems tried + power requirement for each (candidate ores: ${oreList.join(", ") || "(none)"})`);
 
-  const reportLines: string[] = [];
+   const reportLines: string[] = [];
   let systemsTried = 0;
   let viableCount = 0;
 
   for (const ore of oreList) {
-    const locs = mapStore.findOreLocations(ore, blacklist, blacklist.length > 0, canMineDeepCoreOnly);
+    // Note: findOreLocations uses includeDeepCoreOnly which we set to true so we can filter properly here
+    const locs = mapStore.findOreLocations(ore, blacklist, blacklist.length > 0, true);
     if (locs.length === 0) {
       reportLines.push(`  • ore "${ore}": NOT PRESENT ANYWHERE IN MAP`);
       continue;
@@ -1420,8 +1427,12 @@ async function reportNoViableTargetsAndDeepSleep(
 
         if (blacklist.includes(loc.systemId)) {
           viable = false; reason = "blacklisted system";
-        } else if (poi?.deep_core_only && !canMineDeepCoreOnly) {
-          viable = false; reason = "deep-core-only POI (no extractor)";
+        } else if (poi?.deep_core_only) {
+          if (poi.hidden === true && !canMineHiddenDeepCore) {
+            viable = false; reason = "deep-core-only POI (no hidden access - needs scanner+extractor)";
+          } else if (poi.hidden !== true && !canMineVisibleDeepCore) {
+            viable = false; reason = "deep-core-only POI (no visible access - needs extractor)";
+          }
         } else if (poi?.hidden === true) {
           if (miningType === "radioactive" && !canMineHiddenRadioactive) {
             viable = false; reason = "hidden POI (no radioactive hidden access)";
@@ -1894,7 +1905,8 @@ export function findFirstAvailableQuotaTarget(
   hasModulatedMiningLaser?: boolean,
   allowFrontier: boolean = false,
   allowFactionGateFrontier: boolean = false,
-  canMineDeepCoreOnly: boolean = false,
+  canMineHiddenDeepCore: boolean = false,
+  canMineVisibleDeepCore: boolean = false,
 ): string {
   const excludeSet = new Set<string>();
   if (excludeTargets) {
@@ -1963,7 +1975,8 @@ export function findFirstAvailableQuotaTarget(
       hasModulatedMiningLaser,
       allowFrontier,
       allowFactionGateFrontier,
-      canMineDeepCoreOnly,
+      canMineHiddenDeepCore,
+      canMineVisibleDeepCore,
     );
     if (reachable.length > 0) {
       return entry.resourceId;
@@ -2006,7 +2019,8 @@ function getReachableOreLocations(
   hasModulatedMiningLaser?: boolean,
   allowFrontier: boolean = false,
   allowFactionGateFrontier: boolean = false,
-  canMineDeepCoreOnly: boolean = false,
+  canMineHiddenDeepCore: boolean = false,
+  canMineVisibleDeepCore: boolean = false,
 ): Array<{
   systemId: string; systemName: string; poiId: string; poiName: string;
   remaining: number; maxRemaining: number; richness: number;
@@ -2015,7 +2029,8 @@ function getReachableOreLocations(
   const jettisonSet = new Set(getJettisonListForMiningType(settings, miningType).map(o => o.toLowerCase()));
   if (jettisonSet.has(oreId.toLowerCase())) return [];
 
-  const raw = mapStore.findOreLocations(oreId, blacklist, skipPirateSystems, canMineDeepCoreOnly);
+  // Note: findOreLocations uses includeDeepCoreOnly which we set to true so we can filter properly here
+  const raw = mapStore.findOreLocations(oreId, blacklist, skipPirateSystems, true);
   const out: any[] = [];
 
   for (const loc of raw) {
@@ -2023,7 +2038,11 @@ function getReachableOreLocations(
     const sys = mapStore.getSystem(loc.systemId);
     const poi = sys?.pois.find((p: any) => p.id === loc.poiId);
     if (!poi) continue;
-    if (poi.deep_core_only && !canMineDeepCoreOnly) continue;
+    // Deep-core-only POIs: hidden ones need scanner+extractor, visible ones need extractor.
+    if (poi.deep_core_only) {
+      if (poi.hidden === true && !canMineHiddenDeepCore) continue;
+      if (poi.hidden !== true && !canMineVisibleDeepCore) continue;
+    }
 
     // POI type / hidden-access checks
     if (miningType === "radioactive") {
@@ -2110,6 +2129,8 @@ async function handleNoReachableTarget(
   quotas: Record<string, number>,
   factionStorage: Array<{ itemId: string; quantity: number }>,
   hasModulatedMiningLaser?: boolean,
+  canMineHiddenDeepCore?: boolean,
+  canMineVisibleDeepCore?: boolean,
 ): Promise<"local" | "retry"> {
   const jettisonSet = new Set(getJettisonListForMiningType(settings, miningType).map(o => o.toLowerCase()));
   if (allQuotaOresFull(quotas, factionStorage, jettisonSet)) {
@@ -2121,6 +2142,8 @@ async function handleNoReachableTarget(
     ctx, settings, miningType, totalMiningPower, blacklist,
     canMineHiddenRadioactive, canMineHiddenIce, botUsername, candidateOres,
     hasModulatedMiningLaser,
+    undefined, undefined, undefined, false, // canMineHiddenPois not needed here
+    canMineHiddenDeepCore, canMineVisibleDeepCore
   );
   return "retry";
 }
@@ -2207,16 +2230,20 @@ function findMiningPoi(
   targetResource?: string,
   allowHiddenPois?: boolean,
   depletionTimeoutMs?: number,
-  canMineDeepCoreOnly: boolean = false,
+  canMineHiddenDeepCore: boolean = false,
+  canMineVisibleDeepCore: boolean = false,
   botSystem?: string,
 ): { id: string; name: string } | null {
-  if (!canMineDeepCoreOnly) {
-    pois = pois.filter((poi) => {
-      const sysData = mapStore.getSystem(botSystem || poi.id.split("-")[0] || "");
-      const storedPoi = sysData?.pois.find((p: any) => p.id === poi.id);
-      return !storedPoi?.deep_core_only;
-    });
-  }
+  // Filter out deep-core-only POIs that we can't mine
+  // Deep-core-only POIs: hidden ones need scanner+extractor, visible ones need extractor.
+  pois = pois.filter((poi) => {
+    const sysData = mapStore.getSystem(botSystem || poi.id.split("-")[0] || "");
+    const storedPoi = sysData?.pois.find((p: any) => p.id === poi.id);
+    if (!storedPoi?.deep_core_only) return true;
+    if (storedPoi.hidden === true && !canMineHiddenDeepCore) return false;
+    if (storedPoi.hidden !== true && !canMineVisibleDeepCore) return false;
+    return true;
+  });
 
   const checkOreAvailable = (storedPoi: any, target: string) => {
     if (!target) return true;
@@ -3875,7 +3902,7 @@ if (shouldAbandon) {
         quotas, bot.factionStorage, miningType, settings, mapStore, depletionTimeoutMs,
         canMineHiddenRadioactive, canMineHiddenIce, canMineHiddenPois,
         Array.from(triedAndRejectedTargets), !(hasCloak && bot.isCloaked), totalMiningPower, bot.username,
-        blacklist, bot.system, maxJumps, hasModulatedLaser, allowFrontier, allowFactionGateFrontier, useDeepCore
+        blacklist, bot.system, maxJumps, hasModulatedLaser, allowFrontier, allowFactionGateFrontier, deepCoreCap.canMineHidden, deepCoreCap.canMineVisibleDeepCore
       );
       if (freshTarget) {
         effectiveTarget = freshTarget;
@@ -4119,12 +4146,13 @@ const scoredLocations = mapStore.findBestMiningLocation(deepCoreOre, bot.system,
           if (!foundDeepCoreTarget) {
             ctx.log("error", "No deep core ore targets found anywhere in map");
             const candidateOres = oresToCheck && oresToCheck.length > 0 ? oresToCheck : Object.keys(quotas);
-            await reportNoViableTargetsAndDeepSleep(
-              ctx, settings, "ore", totalMiningPower, blacklist,
-              canMineHiddenRadioactive, canMineHiddenIce, bot.username, candidateOres,
-              hasModulatedLaser,
-              undefined, undefined, undefined, undefined, true,
-            );
+                await reportNoViableTargetsAndDeepSleep(
+                  ctx, settings, miningType, totalMiningPower, blacklist,
+                  canMineHiddenRadioactive, canMineHiddenIce, bot.username, candidateOres,
+                  hasModulatedLaser,
+                  undefined, undefined, undefined, false,
+                  deepCoreCap.canMineHidden, deepCoreCap.canMineVisibleDeepCore
+                );
             continue;
           }
         }
@@ -4288,7 +4316,20 @@ const allLocations = mapStore.findOreLocations(effectiveTarget, blacklist, black
         const sys = mapStore.getSystem(loc.systemId);
         const poi = sys?.pois.find(p => p.id === loc.poiId);
         if (!poi) return true;
-        // Only filter by hidden status - trust map data
+        // Deep-core-only POIs require deep core equipment: hidden ones need scanner+extractor, visible ones need extractor.
+        // Hidden POIs from faction intel are accessible by any ship (you can dock/mine there).
+        if (poi.deep_core_only) {
+          if (miningType === "ore") {
+            if (poi.hidden === true && !deepCoreCap.canMineHidden) return false;
+            if (poi.hidden !== true && !deepCoreCap.canMineVisibleDeepCore) return false;
+          } else if (miningType === "radioactive") {
+            if (poi.hidden === true && !canMineHiddenRadioactive) return false;
+            // Visible deep core radioactive ores need deep core extractor
+            if (poi.hidden !== true && isDeepCoreRadioactiveOre(effectiveTarget) && !deepCoreCap.canMineVisibleDeepCore) return false;
+          } else if (miningType === "ice") {
+            if (poi.hidden === true && !canMineHiddenIce) return false;
+          }
+        }
         if (miningType === "ore") {
           // Frontier POIs are frequently hidden. A forced/global target with a
           // Pathfinder Drive is explicitly meant to reach the Frontier, so keep
@@ -4349,29 +4390,39 @@ const allLocations = mapStore.findOreLocations(effectiveTarget, blacklist, black
        });
 
         const afterPoiFilter = allLocations.filter(loc => {
-         const sys = mapStore.getSystem(loc.systemId);
-         const poi = sys?.pois.find(p => p.id === loc.poiId);
-         if (!poi) return true;
-         // Only filter by hidden status - trust map data
-         if (miningType === "ore") {
-           if (poi.hidden === true && !canMineHiddenPois) return false;
-           return true;
-         }
-          if (miningType === "radioactive") {
-            if (isForbiddenRadioactiveSystem(loc.systemId, allowFrontier, allowFactionGateFrontier)) return false;
-            if (poi.hidden === true && !canMineHiddenRadioactive) return false;
+          const sys = mapStore.getSystem(loc.systemId);
+          const poi = sys?.pois.find(p => p.id === loc.poiId);
+          if (!poi) return true;
+          // Deep-core-only POIs require deep core equipment: hidden ones need scanner+extractor, visible ones need extractor.
+          if (poi.deep_core_only) {
+            if (miningType === "ore") {
+              if (poi.hidden === true && !deepCoreCap.canMineHidden) return false;
+              if (poi.hidden !== true && !deepCoreCap.canMineVisibleDeepCore) return false;
+            } else if (miningType === "radioactive") {
+              if (poi.hidden === true && !canMineHiddenRadioactive) return false;
+              if (poi.hidden !== true && isDeepCoreRadioactiveOre(effectiveTarget) && !deepCoreCap.canMineVisibleDeepCore) return false;
+            } else if (miningType === "ice") {
+              if (poi.hidden === true && !canMineHiddenIce) return false;
+            }
+          }
+          if (miningType === "ore") {
+            if (poi.hidden === true && !canMineHiddenPois) return false;
             return true;
           }
-          if (miningType === "gas") {
-            if (poi.hidden === true && !canMineHiddenRadioactive) return false;
+           if (miningType === "radioactive") {
+             if (isForbiddenRadioactiveSystem(loc.systemId, allowFrontier, allowFactionGateFrontier)) return false;
+             if (poi.hidden === true && !canMineHiddenRadioactive) return false;
+             return true;
+           }
+           if (miningType === "gas") {
+             return true;
+           }
+          if (miningType === "ice") {
+            if (poi.hidden === true && !canMineHiddenIce) return false;
             return true;
           }
-         if (miningType === "ice") {
-           if (poi.hidden === true && !canMineHiddenIce) return false;
-           return true;
-         }
-         return true;
-       });
+          return true;
+        });
       const afterDepletionFilter = afterPoiFilter.filter(loc => {
         if (settings.ignoreDepletion) {
           if (loc.remaining !== undefined && loc.remaining <= 0 && loc.maxRemaining !== undefined && loc.maxRemaining > 0) {
@@ -4457,35 +4508,46 @@ const allLocations = mapStore.findOreLocations(effectiveTarget, blacklist, black
             const availableQuotaTarget = findFirstAvailableQuotaTarget(
               quotaTargetsToUse, bot.factionStorage, miningType, settings, mapStore, depletionTimeoutMs,
               canMineHiddenRadioactive, canMineHiddenIce, canMineHiddenPois, originalTarget, true, totalMiningPower, bot.username,
-              blacklist, bot.system, maxJumps, hasModulatedLaser, allowFrontier, allowFactionGateFrontier, useDeepCore
+              blacklist, bot.system, maxJumps, hasModulatedLaser, allowFrontier, allowFactionGateFrontier, deepCoreCap.canMineHidden, deepCoreCap.canMineVisibleDeepCore
             );
           if (availableQuotaTarget && availableQuotaTarget !== originalTarget) {
             effectiveTarget = availableQuotaTarget;
             ctx.log("mining", `Switching to available quota target: "${effectiveTarget}"`);
-            // Re-check locations with new target
-             const newLocations = mapStore.findOreLocations(effectiveTarget, blacklist, blacklist.length > 0, useDeepCore).filter(loc => {
-                const sys = mapStore.getSystem(loc.systemId);
-                const poi = sys?.pois.find(p => p.id === loc.poiId);
-                if (!poi) return true;
-                // Only filter by hidden status - trust map data
-                if (miningType === "ore") {
-                  if (poi.hidden === true && !canMineHiddenPois) return false;
+             // Re-check locations with new target
+              const newLocations = mapStore.findOreLocations(effectiveTarget, blacklist, blacklist.length > 0, useDeepCore).filter(loc => {
+                 const sys = mapStore.getSystem(loc.systemId);
+                 const poi = sys?.pois.find(p => p.id === loc.poiId);
+                 if (!poi) return true;
+                 // Deep-core-only POIs require deep core equipment: hidden ones need scanner+extractor, visible ones need extractor.
+                 if (poi.deep_core_only) {
+                   if (miningType === "ore") {
+                     if (poi.hidden === true && !deepCoreCap.canMineHidden) return false;
+                     if (poi.hidden !== true && !deepCoreCap.canMineVisibleDeepCore) return false;
+                   } else if (miningType === "radioactive") {
+                     if (poi.hidden === true && !canMineHiddenRadioactive) return false;
+                     if (poi.hidden !== true && isDeepCoreRadioactiveOre(effectiveTarget) && !deepCoreCap.canMineVisibleDeepCore) return false;
+                   } else if (miningType === "ice") {
+                     if (poi.hidden === true && !canMineHiddenIce) return false;
+                   }
+                 }
+                 if (miningType === "ore") {
+                   if (poi.hidden === true && !canMineHiddenPois) return false;
+                   return true;
+                 }
+                 if (miningType === "radioactive") {
+                   if (isForbiddenRadioactiveSystem(loc.systemId, allowFrontier, allowFactionGateFrontier)) return false;
+                   if (poi.hidden === true && !canMineHiddenRadioactive) return false;
+                   return true;
+                 }
+                 if (miningType === "gas") {
+                   return true;
+                 }
+                if (miningType === "ice") {
+                  if (poi.hidden === true && !canMineHiddenIce) return false;
                   return true;
                 }
-                if (miningType === "radioactive") {
-                  if (isForbiddenRadioactiveSystem(loc.systemId, allowFrontier, allowFactionGateFrontier)) return false;
-                  if (poi.hidden === true && !canMineHiddenRadioactive) return false;
-                  return true;
-                }
-                if (miningType === "gas") {
-                  return true;
-                }
-               if (miningType === "ice") {
-                 if (poi.hidden === true && !canMineHiddenIce) return false;
-                 return true;
-               }
-               return true;
-             }).filter(loc => {
+                return true;
+              }).filter(loc => {
                if (settings.ignoreDepletion) {
                  if (loc.remaining !== undefined && loc.remaining <= 0 && loc.maxRemaining !== undefined && loc.maxRemaining > 0) {
                    return false;
@@ -4533,17 +4595,18 @@ const allLocations = mapStore.findOreLocations(effectiveTarget, blacklist, black
            } else {
              ctx.log("warn", `No quota targets have available locations for "${originalTarget}"`);
            }
-           // If we still have no concrete location, decide local vs retry.
-           // Local mining is ONLY acceptable when every quota ore is full; otherwise
-           // we deep-sleep and retry (we keep searching rather than mine locally).
-           if (locations.length === 0) {
-             const candidateOres = [originalTarget, ...Object.keys(quotas)];
-              if (!hasLocalMiningPoiOfType(bot.system, miningType, canMineHiddenRadioactive, canMineHiddenIce, useDeepCore)) {
-             const decision = await handleNoReachableTarget(
-               ctx, settings, miningType, totalMiningPower, blacklist,
-               canMineHiddenRadioactive, canMineHiddenIce, bot.username,
-               candidateOres, quotas, bot.factionStorage, hasModulatedLaser
-             );
+             // If we still have no concrete location, decide local vs retry.
+             // Local mining is ONLY acceptable when every quota ore is full; otherwise
+             // we deep-sleep and retry (we keep searching rather than mine locally).
+             if (locations.length === 0) {
+               const candidateOres = [originalTarget, ...Object.keys(quotas)];
+                if (!hasLocalMiningPoiOfType(bot.system, miningType, canMineHiddenRadioactive, canMineHiddenIce, deepCoreCap.canMineHidden, deepCoreCap.canMineVisibleDeepCore)) {
+               const decision = await handleNoReachableTarget(
+                ctx, settings, miningType, totalMiningPower, blacklist,
+                canMineHiddenRadioactive, canMineHiddenIce, bot.username,
+                candidateOres, quotas, bot.factionStorage, hasModulatedLaser,
+                deepCoreCap.canMineHidden, deepCoreCap.canMineVisibleDeepCore
+              );
                if (decision === "retry") {
                  excludedNavSystems.clear();
                  continue;
@@ -4555,11 +4618,12 @@ const allLocations = mapStore.findOreLocations(effectiveTarget, blacklist, black
                 );
                 continue;
              }
-             const decision = await handleNoReachableTarget(
-               ctx, settings, miningType, totalMiningPower, blacklist,
-               canMineHiddenRadioactive, canMineHiddenIce, bot.username,
-               candidateOres, quotas, bot.factionStorage,
-             );
+              const decision = await handleNoReachableTarget(
+                ctx, settings, miningType, totalMiningPower, blacklist,
+                canMineHiddenRadioactive, canMineHiddenIce, bot.username,
+                candidateOres, quotas, bot.factionStorage,
+                undefined, deepCoreCap.canMineHidden, deepCoreCap.canMineVisibleDeepCore
+              );
              if (decision === "retry") {
                excludedNavSystems.clear();
                continue;
@@ -4614,7 +4678,8 @@ const allLocations = mapStore.findOreLocations(effectiveTarget, blacklist, black
             const decision = await handleNoReachableTarget(
               ctx, settings, miningType, totalMiningPower, blacklist,
               canMineHiddenRadioactive, canMineHiddenIce, bot.username,
-              [effectiveTarget, ...Object.keys(quotas)], quotas, bot.factionStorage, hasModulatedLaser
+              [effectiveTarget, ...Object.keys(quotas)], quotas, bot.factionStorage, hasModulatedLaser,
+              deepCoreCap.canMineHidden, deepCoreCap.canMineVisibleDeepCore
             );
             if (decision === "retry") {
               excludedNavSystems.clear();
@@ -4705,7 +4770,8 @@ const allLocations = mapStore.findOreLocations(effectiveTarget, blacklist, black
             const decision = await handleNoReachableTarget(
               ctx, settings, miningType, totalMiningPower, blacklist,
               canMineHiddenRadioactive, canMineHiddenIce, bot.username,
-              candidateOres, quotas, bot.factionStorage, hasModulatedLaser
+              candidateOres, quotas, bot.factionStorage, hasModulatedLaser,
+              deepCoreCap.canMineHidden, deepCoreCap.canMineVisibleDeepCore
             );
             if (decision === "retry") {
               excludedNavSystems.clear();
@@ -4714,52 +4780,63 @@ const allLocations = mapStore.findOreLocations(effectiveTarget, blacklist, black
             await reportNoViableTargetsAndDeepSleep(
               ctx, settings, miningType, totalMiningPower, blacklist,
               canMineHiddenRadioactive, canMineHiddenIce, bot.username, candidateOres,
-              hasModulatedLaser, bot.system, maxJumps, allowFrontier, canMineHiddenPois, useDeepCore,
+              hasModulatedLaser, bot.system, maxJumps, allowFrontier, canMineHiddenPois,
+              deepCoreCap.canMineHidden, deepCoreCap.canMineVisibleDeepCore
             );
             continue;
           }
           
-          // Loop through ALL quota ores to find one with locations within range
-          // This ensures we try every available ore before giving up.
-          // CRITICAL: Exclude jettison-listed ores (e.g. iron/copper when station
-          // storage is full). Selecting them here makes the miner fly out, mine,
-          // and immediately jettison the ore — a pointless loop that wastes fuel
-          // and time. findFirstAvailableQuotaTarget already filters these; this
-          // manual loop must do the same.
-          let foundAlternative = false;
-          const altJettisonSet = new Set(getJettisonListForMiningType(settings, miningType).map(o => o.toLowerCase()));
-          const allQuotaOres = Object.keys(quotas).filter(ore => quotas[ore] > 0 && !isDeepCoreOre(ore) && !altJettisonSet.has(ore.toLowerCase()));
-          
-          for (const oreId of allQuotaOres) {
-            if (oreId === effectiveTarget) continue;
-            
-            ctx.log("mining", `Trying alternative quota target: ${oreId}`);
-            
-            // Find locations for this target
-            const altLocations = mapStore.findOreLocations(oreId, blacklist, blacklist.length > 0, useDeepCore).filter(loc => {
-              const sys = mapStore.getSystem(loc.systemId);
-              const poi = sys?.pois.find(p => p.id === loc.poiId);
-              if (!poi) return true;
-              // Only filter by hidden status - trust map data
-              if (miningType === "ore") {
-                if (poi.hidden === true && !canMineHiddenPois) return false;
-                return true;
-              }
-              if (miningType === "radioactive") {
-                if (isForbiddenRadioactiveSystem(loc.systemId, allowFrontier, allowFactionGateFrontier)) return false;
-                if (poi.hidden === true && !canMineHiddenRadioactive) return false;
-                return true;
-              }
-              if (miningType === "gas") {
-                if (poi.hidden === true && !canMineHiddenRadioactive) return false;
-                return true;
-              }
-              if (miningType === "ice") {
-                if (poi.hidden === true && !canMineHiddenIce) return false;
-                return true;
-              }
-              return true;
-            }).filter(loc => {
+           // Loop through ALL quota ores to find one with locations within range
+           // This ensures we try every available ore before giving up.
+           // CRITICAL: Exclude jettison-listed ores (e.g. iron/copper when station
+           // storage is full). Selecting them here makes the miner fly out, mine,
+           // and immediately jettison the ore — a pointless loop that wastes fuel
+           // and time. findFirstAvailableQuotaTarget already filters these; this
+           // manual loop must do the same.
+           let foundAlternative = false;
+           const altJettisonSet = new Set(getJettisonListForMiningType(settings, miningType).map(o => o.toLowerCase()));
+           const allQuotaOres = Object.keys(quotas).filter(ore => quotas[ore] > 0 && !isDeepCoreOre(ore) && !altJettisonSet.has(ore.toLowerCase()));
+           
+           for (const oreId of allQuotaOres) {
+             if (oreId === effectiveTarget) continue;
+             
+             ctx.log("mining", `Trying alternative quota target: ${oreId}`);
+             
+             // Find locations for this target
+             const altLocations = mapStore.findOreLocations(oreId, blacklist, blacklist.length > 0, useDeepCore).filter(loc => {
+               const sys = mapStore.getSystem(loc.systemId);
+               const poi = sys?.pois.find(p => p.id === loc.poiId);
+               if (!poi) return true;
+               // Deep-core-only POIs require deep core equipment: hidden ones need scanner+extractor, visible ones need extractor.
+               if (poi.deep_core_only) {
+                 if (miningType === "ore") {
+                   if (poi.hidden === true && !deepCoreCap.canMineHidden) return false;
+                   if (poi.hidden !== true && !deepCoreCap.canMineVisibleDeepCore) return false;
+                 } else if (miningType === "radioactive") {
+                   if (poi.hidden === true && !canMineHiddenRadioactive) return false;
+                   if (poi.hidden !== true && isDeepCoreRadioactiveOre(oreId) && !deepCoreCap.canMineVisibleDeepCore) return false;
+                 } else if (miningType === "ice") {
+                   if (poi.hidden === true && !canMineHiddenIce) return false;
+                 }
+               }
+               if (miningType === "ore") {
+                 if (poi.hidden === true && !canMineHiddenPois) return false;
+                 return true;
+               }
+               if (miningType === "radioactive") {
+                 if (isForbiddenRadioactiveSystem(loc.systemId, allowFrontier, allowFactionGateFrontier)) return false;
+                 if (poi.hidden === true && !canMineHiddenRadioactive) return false;
+                 return true;
+               }
+               if (miningType === "gas") {
+                 return true;
+               }
+               if (miningType === "ice") {
+                 if (poi.hidden === true && !canMineHiddenIce) return false;
+                 return true;
+               }
+               return true;
+             }).filter(loc => {
               if (settings.ignoreDepletion) return true;
               const sys = mapStore.getSystem(loc.systemId);
               const poi = sys?.pois.find(p => p.id === loc.poiId);
@@ -4844,6 +4921,7 @@ const allLocations = mapStore.findOreLocations(effectiveTarget, blacklist, black
               ctx, settings, miningType, totalMiningPower, blacklist,
               canMineHiddenRadioactive, canMineHiddenIce, bot.username,
               candidateOres, quotas, bot.factionStorage,
+              undefined, deepCoreCap.canMineHidden, deepCoreCap.canMineVisibleDeepCore
             );
             if (decision === "retry") {
               excludedNavSystems.clear();
@@ -4858,7 +4936,7 @@ const allLocations = mapStore.findOreLocations(effectiveTarget, blacklist, black
               effectiveTarget,
               miningType === "radioactive" ? canMineHiddenRadioactive : canMineHiddenPois,
               depletionTimeoutMs,
-              useDeepCore,
+              deepCoreCap.canMineHidden, deepCoreCap.canMineVisibleDeepCore,
               bot.system,
             );
             if (localPoi) {
@@ -5514,7 +5592,7 @@ const allLocations = mapStore.findOreLocations(effectiveTarget, blacklist, black
           const newTarget = findFirstAvailableQuotaTarget(
             quotas, bot.factionStorage, miningType, settings, mapStore, depletionTimeoutMs,
             canMineHiddenRadioactive, canMineHiddenIce, canMineHiddenPois, excludeTarget, !(hasCloak && bot.isCloaked), totalMiningPower, bot.username,
-              blacklist, bot.system, maxJumps, hasModulatedLaser, allowFrontier, allowFactionGateFrontier, useDeepCore
+              blacklist, bot.system, maxJumps, hasModulatedLaser, allowFrontier, allowFactionGateFrontier, deepCoreCap.canMineHidden, deepCoreCap.canMineVisibleDeepCore
           );
           if (newTarget && newTarget !== effectiveTarget) {
             searchTarget = newTarget;
@@ -5532,7 +5610,12 @@ const allLocations = mapStore.findOreLocations(effectiveTarget, blacklist, black
           const poi = sys?.pois.find(p => p.id === loc.poiId);
           if (!poi) return true;
            // Ores only spawn in mineable POI types (or hidden deep-core POIs).
+           // Deep-core-only POIs require deep core equipment: hidden ones need scanner+extractor, visible ones need extractor.
            if (miningType === "ore") {
+             if (poi.deep_core_only) {
+               if (poi.hidden === true && !deepCoreCap.canMineHidden) return false;
+               if (poi.hidden !== true && !deepCoreCap.canMineVisibleDeepCore) return false;
+             }
              if (poi.hidden === true && !canMineHiddenPois) return false;
              if (poi.hidden !== true && !isOreBeltPoi(poi.type || "")) return false;
              return true;
@@ -5716,7 +5799,8 @@ if (miningType === "gas") return isGasCloudPoi(poi?.type || "");
                 const decision = await handleNoReachableTarget(
                   ctx, settings, miningType, totalMiningPower, blacklist,
                   canMineHiddenRadioactive, canMineHiddenIce, bot.username,
-                  candidateOres, quotas, bot.factionStorage, hasModulatedLaser
+                  candidateOres, quotas, bot.factionStorage, hasModulatedLaser,
+                  deepCoreCap.canMineHidden, deepCoreCap.canMineVisibleDeepCore
                 );
                 if (decision === "retry") {
                   excludedNavSystems.clear();
@@ -5764,7 +5848,8 @@ if (miningType === "gas") return isGasCloudPoi(poi?.type || "");
                 const decision = await handleNoReachableTarget(
                   ctx, settings, miningType, totalMiningPower, blacklist,
                   canMineHiddenRadioactive, canMineHiddenIce, bot.username,
-                  candidateOres, quotas, bot.factionStorage, hasModulatedLaser
+                  candidateOres, quotas, bot.factionStorage, hasModulatedLaser,
+                  deepCoreCap.canMineHidden, deepCoreCap.canMineVisibleDeepCore
                 );
                 if (decision === "retry") {
                   excludedNavSystems.clear();
@@ -7129,7 +7214,10 @@ if (miningType === "ore") return isOreBeltPoi(poi?.type || "");
         if (currentSys) {
           const altPoi = currentSys.pois.find(p => p.id !== bot.poi && 
             (isOreBeltPoi(p.type) || p.hidden === true) &&
-            !(p.deep_core_only && !useDeepCore));
+            !(p.deep_core_only && (
+              (p.hidden === true && !deepCoreCap.canMineHidden) ||
+              (p.hidden !== true && !deepCoreCap.canMineVisibleDeepCore)
+            )));
           if (altPoi) {
             const storedPoi = currentSys.pois.find(sp => sp.id === altPoi.id) ?? altPoi;
             const resourceEntry = storedPoi.resources?.find(r => r.resource_id === effectiveTarget);
@@ -7998,12 +8086,13 @@ const hiddenPoiResult = findBestHiddenPoiForOre(
             if (!newTarget) {
               ctx.log("mining", "No radioactive ores available anywhere in map");
               stopReason = "no radioactive ores available";
-              await reportNoViableTargetsAndDeepSleep(
-                ctx, settings, "radioactive", totalMiningPower, blacklist,
-                canMineHiddenRadioactive, canMineHiddenIce, bot.username, oresToSearch,
-                hasModulatedLaser,
-                undefined, undefined, undefined, undefined, useDeepCore,
-              );
+                await reportNoViableTargetsAndDeepSleep(
+                  ctx, settings, miningType, totalMiningPower, blacklist,
+                  canMineHiddenRadioactive, canMineHiddenIce, bot.username, oresToSearch,
+                  hasModulatedLaser,
+                  undefined, undefined, undefined, false,
+                  deepCoreCap.canMineHidden, deepCoreCap.canMineVisibleDeepCore
+                );
             }
           } else if (searchTarget) {
             ctx.log("mining", `Checking for configured global target ${resourceLabel}: ${searchTarget}...`);
@@ -8132,23 +8221,24 @@ const hiddenPoiResult = findBestHiddenPoiForOre(
             }
           }
 
-          // If still no target found and we're set for "any", find any nearby ore
-          // DEEP CORE FIX: Don't fall back to regular ores for deep core miners
-          if (!newTarget && !targetResource) {
-            // For deep core miners, don't fall back to regular ores
-            if (isDeepCoreMiner) {
-              ctx.log("mining", "Deep core miner — no target found anywhere in map");
-              stopReason = "no deep core target available";
-              const candidateOres = Object.keys(quotas).filter((o) => isDeepCoreOre(o));
-              await reportNoViableTargetsAndDeepSleep(
-                ctx, settings, "ore", totalMiningPower, blacklist,
-                canMineHiddenRadioactive, canMineHiddenIce, bot.username,
-                candidateOres.length > 0 ? candidateOres : Object.keys(quotas),
-                hasModulatedLaser,
-                undefined, undefined, undefined, undefined, true,
-              );
-              break;
-            }
+              // If still no target found and we're set for "any", find any nearby ore
+              // DEEP CORE FIX: Don't fall back to regular ores for deep core miners
+              if (!newTarget && !targetResource) {
+                // For deep core miners, don't fall back to regular ores
+                if (isDeepCoreMiner) {
+                  ctx.log("mining", "Deep core miner — no target found anywhere in map");
+                  stopReason = "no deep core target available";
+                  const candidateOres = Object.keys(quotas).filter((o) => isDeepCoreOre(o));
+                  await reportNoViableTargetsAndDeepSleep(
+                    ctx, settings, "ore", totalMiningPower, blacklist,
+                    canMineHiddenRadioactive, canMineHiddenIce, bot.username,
+                    candidateOres.length > 0 ? candidateOres : Object.keys(quotas),
+                    hasModulatedLaser,
+                    undefined, undefined, undefined, false,
+                    deepCoreCap.canMineHidden, deepCoreCap.canMineVisibleDeepCore
+                  );
+                  break;
+                }
             
             // First try current system
 const allPois = miningType === "ice" ? pois.filter(p => isIceFieldPoi(p.type)) :
@@ -8167,11 +8257,15 @@ const allPois = miningType === "ice" ? pois.filter(p => isIceFieldPoi(p.type)) :
                             }) :
                             pois.filter(p => isGasCloudPoi(p.type));
 
-             for (const poi of allPois) {
-               const sysData = mapStore.getSystem(bot.system);
-                const storedPoi = sysData?.pois.find(p => p.id === poi.id);
-                if (!storedPoi?.resources) continue;
-                if (storedPoi.deep_core_only && !useDeepCore) continue;
+              for (const poi of allPois) {
+                const sysData = mapStore.getSystem(bot.system);
+                 const storedPoi = sysData?.pois.find(p => p.id === poi.id);
+                 if (!storedPoi?.resources) continue;
+                 // Deep-core-only POIs: hidden ones need scanner+extractor, visible ones need extractor.
+                 if (storedPoi.deep_core_only) {
+                   if (storedPoi.hidden === true && !deepCoreCap.canMineHidden) continue;
+                   if (storedPoi.hidden !== true && !deepCoreCap.canMineVisibleDeepCore) continue;
+                 }
                const availableOres = storedPoi.resources.filter(r => {
                  const oreEntry = storedPoi.ores_found.find(o => o.item_id === r.resource_id);
                  if (miningType === "ice" && !r.resource_id.toLowerCase().includes("ice")) return false;

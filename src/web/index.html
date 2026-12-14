@@ -25279,7 +25279,6 @@ function renderConsolidatedMissions() {
           if (c.type === "gate_access" && c.price !== undefined && (!Number.isInteger(c.price) || c.price < 0)) return "gate_access price must be integer >= 0";
           if (c.type === "market_fee" && (c.fee_bps === undefined || !Number.isInteger(c.fee_bps) || c.fee_bps < 0 || c.fee_bps > 1000)) return "market_fee requires fee_bps 0-1000";
           if (c.type === "claim" && (!Array.isArray(c.systems) || c.systems.length === 0)) return "claim requires at least one system";
-          if (c.type === "claim" && c.systems.length > 9) return "claim supports maximum 9 systems per proclamation";
           if (c.type === "acknowledge_claim" && (!Array.isArray(c.systems) || c.systems.length === 0)) return "acknowledge_claim requires at least one system";
           if (c.type === "acknowledge_claim" && !c.grantor) return "acknowledge_claim requires grantor (the faction acknowledging)";
           if (c.type === "acknowledge_claim" && (!Array.isArray(c.recipients) || c.recipients.length !== 1)) return "acknowledge_claim requires exactly one recipient (the claimant)";

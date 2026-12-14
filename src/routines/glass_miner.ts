@@ -1524,10 +1524,10 @@ function broadcastGlassMinerHelpRequest(ctx: RoutineContext): void {
   if (!bot.system || !bot.poi) return;
   try {
     const channel = getBotChatChannel();
-    channel.send({
+    const msg = {
       sender: bot.username,
       recipients: [],
-      channel: "coordination",
+      channel: "coordination" as const,
       content: `[HELP REQUEST] ${bot.username} under attack | ${bot.system}/${bot.poi}`,
       metadata: {
         type: "help_request",
@@ -1535,8 +1535,9 @@ function broadcastGlassMinerHelpRequest(ctx: RoutineContext): void {
         poi: bot.poi,
         timestamp: Date.now(),
       },
-    });
-    ctx.log("combat", `Broadcast help request for ${bot.system}/${bot.poi}`);
+    };
+    channel.send(msg);
+    ctx.log("combat", `[DEBUG] Glass miner ${bot.username} SENT help request: system=${bot.system} poi=${bot.poi}`);
   } catch (e) {
     // non-fatal
   }
@@ -1549,10 +1550,10 @@ function broadcastRepeaterAnnouncement(ctx: RoutineContext): void {
   if (!bot.system || !bot.poi) return;
   try {
     const channel = getBotChatChannel();
-    channel.send({
+    const msg = {
       sender: bot.username,
       recipients: [],
-      channel: "coordination",
+      channel: "coordination" as const,
       content: `[REPEATER ANNOUNCEMENT] ${bot.username} detected repeater(s) at ${bot.system}/${bot.poi}`,
       metadata: {
         type: "repeater_announcement",
@@ -1560,8 +1561,9 @@ function broadcastRepeaterAnnouncement(ctx: RoutineContext): void {
         poi: bot.poi,
         timestamp: Date.now(),
       },
-    });
-    ctx.log("combat", `Broadcast repeater announcement for ${bot.system}/${bot.poi}`);
+    };
+    channel.send(msg);
+    ctx.log("combat", `[DEBUG] Glass miner ${bot.username} SENT repeater announcement: system=${bot.system} poi=${bot.poi}`);
   } catch (e) {
     // non-fatal
   }

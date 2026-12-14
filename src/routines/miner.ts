@@ -6090,16 +6090,27 @@ if (miningType === "gas") return isGasCloudPoi(poi?.type || "");
         if (!content.includes("[HELP REQUEST]")) continue;
         const ts = (msg.timestamp as number) || 0;
         if (ts > 0 && nowMs - ts > 5 * 60 * 1000) continue;
-        const m = content.match(/\|\s*(sys_[a-z0-9_]+)\/(\S+)/i);
-        if (!m) continue;
-        const sys = m[1];
-        const poi = m[2];
-        if (sys.toLowerCase() !== (bot.system || "").toLowerCase()) continue;
-        if (!poi || poi.toLowerCase() === (bot.poi || "").toLowerCase()) continue;
-        const key = `${sys}/${poi}`;
+        // Prefer metadata (structured, reliable) over content parsing
+        const meta = (msg.metadata as Record<string, unknown> | undefined) || {};
+        const sys = (meta.system as string) || "";
+        const poi = (meta.poi as string) || "";
+        // Fallback: parse from content if metadata missing
+        let parsedSys = sys;
+        let parsedPoi = poi;
+        if (!parsedSys || !parsedPoi) {
+          const m = content.match(/\|\s*(sys_[a-z0-9_]+)\/(\S+)/i);
+          if (m) {
+            parsedSys = parsedSys || m[1];
+            parsedPoi = parsedPoi || m[2];
+          }
+        }
+        if (!parsedSys || !parsedPoi) continue;
+        if (parsedSys.toLowerCase() !== (bot.system || "").toLowerCase()) continue;
+        if (!parsedPoi || parsedPoi.toLowerCase() === (bot.poi || "").toLowerCase()) continue;
+        const key = `${parsedSys}/${parsedPoi}`;
         const lastMs = minerAssistCooldown.get(key) ?? 0;
         if (nowMs - lastMs < 5 * 60 * 1000) continue;
-        assistPoi = poi;
+        assistPoi = parsedPoi;
         minerAssistCooldown.set(key, nowMs);
         break;
       }

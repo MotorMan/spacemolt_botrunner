@@ -2548,9 +2548,13 @@ continue;
     }
   }
 }
-/** Extract the system ID from a [COMBAT WARNING] or [HULL DAMAGE] faction message. */
-function extractAlertSystem(content: string): string | null {
-  // Both alert types end with:  ...| sys_xxxx/poi_yyyy
+/** Extract the system ID from a [COMBAT WARNING], [HULL DAMAGE], or [HELP REQUEST] message. */
+function extractAlertSystem(content: string, metadata?: Record<string, unknown>): string | null {
+  // Prefer metadata if available (structured, reliable)
+  if (metadata && typeof metadata.system === "string" && metadata.system) {
+    return metadata.system;
+  }
+  // Fallback: parse from content string ...| sys_xxxx/poi_yyyy
   const match = content.match(/\|\s*(sys_[a-z0-9_]+)\//i);
   return match ? match[1] : null;
 }
@@ -2587,8 +2591,17 @@ async function checkFactionAlerts(
       if (ageMs > ALERT_STALENESS_SECS * 1000) continue;
     }
 
-    const alertSystem = extractAlertSystem(content);
-    if (!alertSystem) continue;
+    const alertSystem = extractAlertSystem(content, msg.metadata as Record<string, unknown> | undefined);
+    if (!alertSystem) {
+      if (content.includes("[HELP REQUEST]")) {
+        ctx.log("debug", `[DEBUG] Hunter ${bot.username} RECEIVED help request but could not extract system: ${content.substring(0, 100)}`);
+      }
+      continue;
+    }
+
+    if (content.includes("[HELP REQUEST]")) {
+      ctx.log("debug", `[DEBUG] Hunter ${bot.username} RECEIVED help request from ${msg.sender}: system=${alertSystem} metadata.system=${msg.metadata?.system} metadata.poi=${msg.metadata?.poi}`);
+    }
 
     // Already here â€” no need to divert
     if (alertSystem === bot.system) continue;
@@ -2600,7 +2613,16 @@ async function checkFactionAlerts(
     // Check proximity via known map routes (use blacklist)
     const blacklist = getEffectiveSystemBlacklist(bot);
     const route = mapStore.findRoute(bot.system, alertSystem, blacklist);
-    if (!route || route.length > responseRange) continue;
+    if (!route || route.length > responseRange) {
+      if (content.includes("[HELP REQUEST]")) {
+        ctx.log("debug", `[DEBUG] Hunter ${bot.username} help request for ${alertSystem} out of range (route=${route?.length || "none"}, range=${responseRange})`);
+      }
+      continue;
+    }
+
+    if (content.includes("[HELP REQUEST]")) {
+      ctx.log("combat", `[DEBUG] Hunter ${bot.username} will respond to help request in ${alertSystem} (${route.length} jumps)`);
+    }
 
     return alertSystem;
   }
@@ -8532,22 +8554,43 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
             const content = (msg.content as string) || "";
             if (!content.includes("[HELP REQUEST]")) continue;
             const ts = (msg.timestamp as number) || 0;
-            if (ts > 0 && nowMs - ts > ALERT_STALENESS_SECS * 1000) continue;
-            const m = content.match(/\|\s*(sys_[a-z0-9_]+)\/(\S+)/i);
-            if (!m) continue;
-            const sys = m[1];
-            const poi = m[2];
-            if (sys.toLowerCase() !== (bot.system || "").toLowerCase()) continue;
-            if (!poi || poi.toLowerCase() === (bot.poi || "").toLowerCase()) continue;
-            const key = `${sys}/${poi}`;
+            if (ts > 0 && nowMs - ts > ALERT_STALENESS_SECS * 1000) {
+              ctx.log("debug", `[DEBUG] POI Ambush ${bot.username} skipping stale help request from ${msg.sender} (age=${Math.round((nowMs - ts)/1000)}s)`);
+              continue;
+            }
+            // Prefer metadata (structured, reliable) over content parsing
+            const meta = (msg.metadata as Record<string, unknown> | undefined) || {};
+            const sys = (meta.system as string) || "";
+            const poi = (meta.poi as string) || "";
+            // Fallback: parse from content if metadata missing
+            let parsedSys = sys;
+            let parsedPoi = poi;
+            if (!parsedSys || !parsedPoi) {
+              const m = content.match(/\|\s*(sys_[a-z0-9_]+)\/(\S+)/i);
+              if (m) {
+                parsedSys = parsedSys || m[1];
+                parsedPoi = parsedPoi || m[2];
+              }
+            }
+            if (!parsedSys || !parsedPoi) {
+              ctx.log("debug", `[DEBUG] POI Ambush ${bot.username} help request from ${msg.sender} missing system/poi: meta.sys=${sys} meta.poi=${poi}`);
+              continue;
+            }
+            ctx.log("debug", `[DEBUG] POI Ambush ${bot.username} RECEIVED help request from ${msg.sender}: system=${parsedSys} poi=${parsedPoi} (meta.system=${sys} meta.poi=${poi})`);
+            if (parsedSys.toLowerCase() !== (bot.system || "").toLowerCase()) continue;
+            if (!parsedPoi || parsedPoi.toLowerCase() === (bot.poi || "").toLowerCase()) continue;
+            const key = `${parsedSys}/${parsedPoi}`;
             const lastMs = respondedAlerts.get(key) ?? 0;
-            if (nowMs - lastMs < ALERT_RESPONSE_COOLDOWN_MS) continue;
-            assistPoi = poi;
+            if (nowMs - lastMs < ALERT_RESPONSE_COOLDOWN_MS) {
+              ctx.log("debug", `[DEBUG] POI Ambush ${bot.username} help request for ${key} on cooldown`);
+              continue;
+            }
+            assistPoi = parsedPoi;
             respondedAlerts.set(key, nowMs);
             break;
           }
           if (assistPoi) {
-            ctx.log("combat", `Assistance request at ${assistPoi} — moving to assist`);
+            ctx.log("combat", `[DEBUG] POI Ambush ${bot.username} responding to help request at ${assistPoi} — moving to assist`);
             const travelResp = await bot.exec("travel", { target_poi: assistPoi });
             if (travelResp.error && !travelResp.error.message.includes("already")) {
               ctx.log("error", `POI Ambush: travel to assist POI ${assistPoi} failed: ${travelResp.error.message}`);
@@ -8573,16 +8616,31 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
             const content = (msg.content as string) || "";
             if (!content.includes("[REPEATER ANNOUNCEMENT]")) continue;
             const ts = (msg.timestamp as number) || 0;
-            if (ts > 0 && nowMs - ts > ALERT_STALENESS_SECS * 1000) continue;
+            if (ts > 0 && nowMs - ts > ALERT_STALENESS_SECS * 1000) {
+              ctx.log("debug", `[DEBUG] POI Ambush ${bot.username} skipping stale repeater announcement from ${msg.sender} (age=${Math.round((nowMs - ts)/1000)}s)`);
+              continue;
+            }
             const meta = (msg.metadata as Record<string, unknown> | undefined) || {};
             const annSystem = (meta.system as string) || "";
             const annPoi = (meta.poi as string) || "";
-            // Only respond to announcements from our ambush system (or same system)
-            if (annSystem && annSystem.toLowerCase() !== ambushSystem.toLowerCase()) continue;
-            const key = `repeater_announcement:${annSystem || bot.system}/${annPoi || lootPoi}`;
+            ctx.log("debug", `[DEBUG] POI Ambush ${bot.username} RECEIVED repeater announcement from ${msg.sender}: system=${annSystem} poi=${annPoi}`);
+            // Require metadata for reliable cooldown key; skip if missing
+            if (!annSystem || !annPoi) {
+              ctx.log("debug", `[DEBUG] POI Ambush ${bot.username} repeater announcement missing metadata, skipping`);
+              continue;
+            }
+            // Only respond to announcements from our ambush system
+            if (annSystem.toLowerCase() !== ambushSystem.toLowerCase()) {
+              ctx.log("debug", `[DEBUG] POI Ambush ${bot.username} repeater announcement from different system (${annSystem} vs ${ambushSystem}), skipping`);
+              continue;
+            }
+            const key = `repeater_announcement:${annSystem}/${annPoi}`;
             const lastMs = respondedAlerts.get(key) ?? 0;
-            if (nowMs - lastMs < ALERT_RESPONSE_COOLDOWN_MS) continue;
-            ctx.log("combat", `Repeater announcement at ${annPoi || lootPoi} — checking dangerous loot POI for the repeater`);
+            if (nowMs - lastMs < ALERT_RESPONSE_COOLDOWN_MS) {
+              ctx.log("debug", `[DEBUG] POI Ambush ${bot.username} repeater announcement for ${key} on cooldown`);
+              continue;
+            }
+            ctx.log("combat", `[DEBUG] POI Ambush ${bot.username} responding to repeater announcement at ${annPoi} — checking POI for repeater`);
             respondedAlerts.set(key, nowMs);
             if (!inAmbushSystem()) {
               const arrived = await navigateToSystemOrPathfinder(ctx, ambushSystem, startSettings);
@@ -8592,13 +8650,15 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
                 break;
               }
             }
-            if (bot.poi !== lootPoi) {
-              ctx.log("travel", `Repeater announcement: traveling to loot POI ${lootPoi}...`);
-              const travelResp = await bot.exec("travel", { target_poi: lootPoi });
+            // Travel to the announced POI (where repeaters were detected), not just lootPoi
+            const targetPoi = annPoi || lootPoi;
+            if (bot.poi !== targetPoi) {
+              ctx.log("travel", `Repeater announcement: traveling to POI ${targetPoi}...`);
+              const travelResp = await bot.exec("travel", { target_poi: targetPoi });
               if (travelResp.error && !travelResp.error.message.includes("already")) {
-                ctx.log("error", `Repeater announcement: travel to loot POI ${lootPoi} failed: ${travelResp.error.message}`);
+                ctx.log("error", `Repeater announcement: travel to POI ${targetPoi} failed: ${travelResp.error.message}`);
               } else {
-                bot.poi = lootPoi;
+                bot.poi = targetPoi;
                 bot.clearObservationState();
               }
             }

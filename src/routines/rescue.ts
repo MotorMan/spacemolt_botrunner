@@ -335,12 +335,13 @@ function shouldHandleMaydayRescue(botUsername: string, pendingMaydayCount: numbe
 
 /**
  * Check if this bot is the primary assigned for fleet rescue operations.
- * Returns true if this bot is the primary fleet rescue bot, or if no assignment exists (legacy behavior).
+ * Returns true only if this bot is explicitly assigned as the fleet rescue bot.
+ * If no assignment exists, no bot is primary (explicit assignment required).
  */
 function isPrimaryFleetRescueBot(botUsername: string): boolean {
   const settings = getRescueSettings();
   if (!settings.fleetRescueBot) {
-    return true;
+    return false;
   }
   return botUsername === settings.fleetRescueBot;
 }
@@ -551,21 +552,21 @@ async function getSharedCreditTopOffPrimary(): Promise<string | null> {
 }
 /**
  * Check if this bot is the primary assigned for MAYDAY rescue operations.
- * Returns true if this bot is the primary MAYDAY rescue bot, or if no assignment exists (legacy behavior).
+ * Returns true if this bot is the elected cross-client primary, or if explicitly
+ * assigned via settings. If no assignment exists and cross-client election is
+ * not active, no bot is primary (explicit assignment required).
  */
 function isPrimaryMaydayRescueBot(botUsername: string): boolean {
   // Prefer the cross-client election (see refreshMaydayPrimary). It is aware of
   // bots running in OTHER connected clients, so a bot in a different client can
   // legitimately be the mayday primary and this bot yields to it — this is what
   // stops N rescue bots on N separate clients all answering the same MAYDAY.
-  // Only active when remote clients are present; single-client setups keep the
-  // legacy local behavior (unset `maydayRescueBot` => every bot may answer).
   if (crossClientMaydayActive && crossClientMaydayPrimary) {
     return botUsername === crossClientMaydayPrimary;
   }
   const settings = getRescueSettings();
   if (!settings.maydayRescueBot) {
-    return true;
+    return false;
   }
   return botUsername === settings.maydayRescueBot;
 }

@@ -4779,14 +4779,18 @@ if (this.craftQueueTracker && jobId && recipeId) {
              }
 
             if (recipeId && deposited.length > 0) {
-              const totalQuantity = deposited.reduce((sum, item) => sum + ((item.quantity as number) || 0), 0);
-              const outputName = deposited[0]?.name as string || deposited[0]?.item_id as string || recipeId;
+              const outputParts = deposited.map(item => {
+                const qty = (item.quantity as number) || 0;
+                const name = (item.name as string) || (item.item_id as string) || "unknown";
+                return `${qty}x ${name}`;
+              });
+              const outputSummary = outputParts.join(", ");
               if (completed) {
-                this.log("craft", `Crafting completed: ${totalQuantity}x ${outputName}`);
+                this.log("craft", `Crafting completed: ${outputSummary}`);
                 this.clearCraftingJobByRecipe(recipeId);
               } else {
                 const runsRemaining = (job.runs_remaining as number) || 0;
-                this.log("craft", `Crafting progress: ${totalQuantity}x ${outputName} - ${runsRemaining} runs remaining`);
+                this.log("craft", `Crafting progress: ${outputSummary} - ${runsRemaining} runs remaining`);
               }
             }
           }

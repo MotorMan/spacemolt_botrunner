@@ -366,7 +366,7 @@ let crossClientMaydayPrimaryAt = 0;
  *  cross-client election + handshake are only active then — single-client
  *  setups keep their legacy "any bot may answer a MAYDAY" behavior. */
 let crossClientMaydayActive = false;
-const PRIMARY_ELECTION_TTL_MS = 30000;
+const PRIMARY_ELECTION_TTL_MS = 5 * 60 * 1000;
 
 // ── Cross-client credit top-off primary election ─────────────────────────────
 // Elects exactly ONE credit-top-off primary across EVERY connected client using
@@ -445,6 +445,7 @@ async function refreshMaydayPrimary(ctx: RoutineContext): Promise<void> {
 async function refreshCreditTopOffPrimary(ctx: RoutineContext): Promise<void> {
   const now = Date.now();
   if (crossClientCreditTopOffPrimary && now - crossClientCreditTopOffPrimaryAt < PRIMARY_ELECTION_TTL_MS) {
+    ctx.log("rescue", `💰 Credit top-off primary unchanged: ${crossClientCreditTopOffPrimary} (TTL: ${Math.ceil((PRIMARY_ELECTION_TTL_MS - (now - crossClientCreditTopOffPrimaryAt)) / 1000)}s)`);
     return;
   }
   const settings = getRescueSettings();
@@ -458,17 +459,22 @@ async function refreshCreditTopOffPrimary(ctx: RoutineContext): Promise<void> {
     const designated = await getSharedCreditTopOffPrimary();
     if (designated && eligible.some((b) => b.username === designated)) {
       crossClientCreditTopOffPrimary = designated;
+      ctx.log("rescue", `💰 Credit top-off primary elected from master: ${designated}`);
     } else if (configured && eligible.some((b) => b.username === configured)) {
       crossClientCreditTopOffPrimary = configured;
+      ctx.log("rescue", `💰 Credit top-off primary elected from settings: ${configured}`);
     } else if (eligible.length > 0) {
       crossClientCreditTopOffPrimary = [...eligible]
         .sort((a, b) => a.username.localeCompare(b.username))[0].username;
+      ctx.log("rescue", `💰 Credit top-off primary elected (lexicographic): ${crossClientCreditTopOffPrimary} from ${eligible.length} eligible bots`);
     } else {
       // No fleet info available — fall back to configured or null (legacy).
       crossClientCreditTopOffPrimary = configured || null;
+      ctx.log("rescue", `💰 Credit top-off primary fallback: ${crossClientCreditTopOffPrimary ?? 'none'}`);
     }
     crossClientCreditTopOffPrimaryAt = now;
-  } catch {
+  } catch (e) {
+    ctx.log("rescue", `💰 Credit top-off primary election error: ${e}`);
     // Keep last elected primary (or null). Never throw out of a scan loop.
   }
 }
@@ -513,7 +519,9 @@ async function getSharedCreditTopOffPrimary(): Promise<string | null> {
   try {
     const masterGlobal = (globalThis as { syncMaster?: { getDesignatedCreditTopOffPrimary?: () => string | null } }).syncMaster;
     if (masterGlobal?.getDesignatedCreditTopOffPrimary) {
-      return masterGlobal.getDesignatedCreditTopOffPrimary() || null;
+      const primary = masterGlobal.getDesignatedCreditTopOffPrimary() || null;
+      console.log(`[rescue] 💰 getSharedCreditTopOffPrimary (master): ${primary ?? 'none'}`);
+      return primary;
     }
     const sync = (globalThis as { syncLight?: any; syncSlave?: any }).syncLight
       || (globalThis as { syncLight?: any; syncSlave?: any }).syncSlave;
@@ -522,13 +530,22 @@ async function getSharedCreditTopOffPrimary(): Promise<string | null> {
       || (sync?.settings?.selfUrl as string)
       || (globalThis as { clientSyncMasterUrl?: string }).clientSyncMasterUrl
       || "";
-    if (!masterUrl) return null;
+    if (!masterUrl) {
+      console.log(`[rescue] 💰 getSharedCreditTopOffPrimary: no masterUrl`);
+      return null;
+    }
     const url = masterUrl.replace(/\/+$/, "") + "/api/client-sync/credit-topoff-primary";
     const r = await fetch(url);
-    if (!r.ok) return null;
+    if (!r.ok) {
+      console.log(`[rescue] 💰 getSharedCreditTopOffPrimary: HTTP ${r.status} from ${url}`);
+      return null;
+    }
     const j = (await r.json()) as { username?: string };
-    return (j.username || "").trim() || null;
-  } catch {
+    const primary = (j.username || "").trim() || null;
+    console.log(`[rescue] 💰 getSharedCreditTopOffPrimary (slave): ${primary ?? 'none'} from ${url}`);
+    return primary;
+  } catch (e) {
+    console.log(`[rescue] 💰 getSharedCreditTopOffPrimary error: ${e}`);
     return null;
   }
 }
@@ -2432,28 +2449,30 @@ function startCreditTopOffBackground(ctx: RoutineContext, targetAmount: number):
     return;
   }
 
-  creditTopOffRoutineActive = true;
+   creditTopOffRoutineActive = true;
   const intervalMs = 30 * 1000; // 30 seconds
   ctx.log("rescue", `💰 Credit top-off background loop started (target: ${targetAmount}cr, interval: ${intervalMs / 1000}s)`);
 
    const loop = async () => {
-     // Re-entrancy guard...
-     if (creditTopOffLoopRunning) {
-       return;
-     }
-     creditTopOffLoopRunning = true;
-     try {
-       const { bot } = ctx;
+      // Re-entrancy guard...
+      if (creditTopOffLoopRunning) {
+        return;
+      }
+      creditTopOffLoopRunning = true;
+      try {
+        const { bot } = ctx;
 
-       // Re-elect / verify this bot is still the credit top-off primary. If
-       // another bot took over (or settings changed), stop this loop to avoid
-       // duplicate top-offs.
-       await refreshCreditTopOffPrimary(ctx);
-       if (!isCreditTopOffEnabledFor(bot.username)) {
-         ctx.log("rescue", `💰 This bot is no longer the credit top-off primary — stopping loop`);
-         stopCreditTopOffBackground();
-         return;
-       }
+        ctx.log("rescue", `💰 Credit top-off loop tick - checking primary status for ${bot.username}`);
+
+        // Re-elect / verify this bot is still the credit top-off primary. If
+        // another bot took over (or settings changed), stop this loop to avoid
+        // duplicate top-offs.
+        await refreshCreditTopOffPrimary(ctx);
+        if (!isCreditTopOffEnabledFor(bot.username)) {
+          ctx.log("rescue", `💰 This bot is no longer the credit top-off primary — stopping loop`);
+          stopCreditTopOffBackground();
+          return;
+        }
 
        // Stop if routine is no longer active
       if (!creditTopOffRoutineActive) {

@@ -23730,6 +23730,7 @@ When responding:
       let showConsolidatedMissions = false; // Toggle for consolidated view
       let factionSelectedBot = null;
       let factionData = null; // cached faction_info result
+      let factionNameCache = {}; // faction_id -> "Name [TAG]"
       let factionTreasury = null; // cached credit balance from view_faction_storage
       let factionFuelReserve = 0; // cached fuel reserve from view_faction_storage
       let factionFuelCapacity = 0; // cached fuel capacity from view_faction_storage
@@ -24562,6 +24563,13 @@ function renderConsolidatedMissions() {
 
         function finishFetch(finalData) {
           factionData = finalData;
+          // Populate name cache from allies, enemies, wars
+          const allFactions = [
+            ...(Array.isArray(finalData.allies) ? finalData.allies : []),
+            ...(Array.isArray(finalData.enemies) ? finalData.enemies : []),
+            ...(Array.isArray(finalData.wars) ? finalData.wars : []),
+          ];
+          updateFactionNameCache(allFactions);
           sendExec(
             username,
             "view_storage",
@@ -24755,6 +24763,7 @@ function renderConsolidatedMissions() {
             : Array.isArray(d.factions)
               ? d.factions
               : [];
+          updateFactionNameCache(factions);
           if (factions.length === 0) {
             container.innerHTML =
               '<div class="faction-no-data">No factions found</div>';
@@ -24772,6 +24781,21 @@ function renderConsolidatedMissions() {
             })
             .join("");
         });
+      }
+
+      // Faction name cache helpers
+      function updateFactionNameCache(factions) {
+        for (const f of factions) {
+          const id = f.faction_id || f.id;
+          const name = f.name || f.faction_name || id;
+          const tag = f.tag ? ` [${f.tag}]` : "";
+          if (id) factionNameCache[id] = name + tag;
+        }
+      }
+
+      function resolveFactionName(id) {
+        if (!id) return "Unknown";
+        return factionNameCache[id] || id;
       }
 
       function renderFactionContent(username) {
@@ -25291,7 +25315,10 @@ function renderConsolidatedMissions() {
         const enemies = Array.isArray(f.enemies) ? f.enemies : [];
         const wars = Array.isArray(f.wars) ? f.wars : [];
 
-        const nameOf = (x) => esc(String(x?.name || x?.faction_name || x?.id || x || "?"));
+        const nameOf = (x) => {
+          const id = x?.faction_id || x?.id || x;
+          return esc(resolveFactionName(id));
+        };
         const list = (items, color, empty) => items.length
           ? `<div style="display:flex;flex-wrap:wrap;gap:6px">${items.map((x) => `<span style="padding:3px 8px;border:1px solid var(--border);border-radius:999px;font-size:11px;color:${color}">${nameOf(x)}</span>`).join("")}</div>`
           : `<div class="faction-no-data">${empty}</div>`;
@@ -25317,7 +25344,7 @@ function renderConsolidatedMissions() {
                   <span>Our kills: <b style="color:var(--green)">${ourKills.toLocaleString()}</b></span>
                   <span>Their kills: <b style="color:var(--red)">${theirKills.toLocaleString()}</b></span>
                   <span>Started: ${esc(w.started_at || "?")}</span>
-                  <span>Declared by: ${esc(w.declared_by || "?")}</span>
+                  <span>Declared by: ${esc(resolveFactionName(w.declared_by))}</span>
                 </div>
                 ${w.reason ? `<div style="font-size:11px;color:var(--text-dim)"><b>Reason:</b> ${esc(w.reason)}</div>` : ""}
                 ${conflictNotice}
@@ -25526,8 +25553,8 @@ function renderConsolidatedMissions() {
         const clauses = Array.isArray(t.clauses) ? t.clauses.length : 0;
         const partyHtml = parties.length
           ? parties.map(p => {
-              const pname = p.name || p.faction_name || p.faction_id || p.label || p;
               const pid = p.faction_id || p.id || "";
+              const pname = resolveFactionName(pid);
               const isSigned = pid && signedBy.includes(pid);
               return `<span style="padding:2px 6px;border:1px solid var(--border);border-radius:3px;font-size:10px;color:${isSigned ? "var(--green)" : "var(--text-dim)"}">${esc(pname)}${isSigned ? " ✓" : ""}</span>`;
             }).join(" ")
@@ -25573,8 +25600,8 @@ function renderConsolidatedMissions() {
           let html = '<div class="faction-card"><pre style="white-space:pre-wrap;font-size:11px;margin:0;max-height:300px;overflow-y:auto">' + esc(text || JSON.stringify(t, null, 2)) + '</pre></div>';
           if (parties.length) {
             html += '<div style="margin-top:8px;font-size:11px"><b>Parties:</b><br>' + parties.map(p => {
-              const pname = p.name || p.faction_name || p.faction_id || p.label || p;
               const pid = p.faction_id || p.id || "";
+              const pname = resolveFactionName(pid);
               const isSigned = pid && signedBy.includes(pid);
               return `<span style="color:${isSigned ? "var(--green)" : "var(--text-dim)"}">${esc(pname)}${isSigned ? " ✓ (signed)" : " (pending)"}</span>`;
             }).join("<br>") + '</div>';
@@ -25582,8 +25609,8 @@ function renderConsolidatedMissions() {
           if (clauses.length) {
             html += '<div style="margin-top:8px;font-size:11px"><b>Clauses:</b><br>' + clauses.map(c => {
               let cstr = `<span style="color:var(--accent)">${esc(c.type)}</span>`;
-              if (c.grantor) cstr += ` <span style="color:var(--text-dim)">from ${esc(c.grantor)}</span>`;
-              if (c.recipients && c.recipients.length) cstr += ` <span style="color:var(--text-dim)">to ${esc(c.recipients.join(", "))}</span>`;
+              if (c.grantor) cstr += ` <span style="color:var(--text-dim)">from ${esc(resolveFactionName(c.grantor))}</span>`;
+              if (c.recipients && c.recipients.length) cstr += ` <span style="color:var(--text-dim)">to ${esc(c.recipients.map(resolveFactionName).join(", "))}</span>`;
               if (c.systems && c.systems.length) cstr += ` <span style="color:var(--text-dim)">systems: ${esc(c.systems.join(", "))}</span>`;
               if (c.system_names && c.system_names.length) cstr += ` <span style="color:var(--text-dim)">(${esc(c.system_names.join(", "))})</span>`;
               if (c.credits) cstr += ` <span style="color:var(--yellow)">${c.credits.toLocaleString()} cr</span>`;

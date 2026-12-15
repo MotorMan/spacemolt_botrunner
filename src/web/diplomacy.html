@@ -1,0 +1,2631 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Diplomacy Chancellery - SpaceMolt Commander</title>
+  <link rel="stylesheet" href="/index.css">
+</head>
+<body>
+  <div class="diplomacy-layout" style="display: flex; flex-direction: column; height: 100vh; min-height: 0;">
+
+    <!-- Top Chancellery Bar -->
+    <header class="diplomacy-header" style="
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: var(--bg-card);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      flex-shrink: 0;
+    ">
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;">
+        <div style="display: flex; align-items: center; gap: 12px;">
+          <div style="width: 40px; height: 40px; border-radius: 8px; background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center;">
+            <span style="font-size: 20px;">⚖️</span>
+          </div>
+          <div>
+            <h2 style="margin: 0; font-size: 18px; font-weight: 600; color: var(--text-bright);">Diplomacy Chancellery</h2>
+            <p style="margin: 2px 0 0 0; font-size: 12px; color: var(--text-dim);">Sovereign Treaty &amp; Dispatch Ledger</p>
+          </div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 12px;">
+          <select id="diplomacyBotSelect" style="
+            background: var(--bg-input);
+            color: var(--text);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 6px 12px;
+            font-size: 12px;
+            min-width: 200px;
+          ">
+            <option value="">Select a bot with faction...</option>
+          </select>
+          <button class="sm" onclick="refreshDiplomacyData()" title="Refresh diplomacy data">
+            ⟳ Refresh
+          </button>
+          <label style="display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-dim); cursor: pointer;">
+            <input type="checkbox" id="diplomacyDebugMode" onchange="toggleDiplomacyDebugMode()"> Debug: Show All Fields
+          </label>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main 3-Zone Workbench -->
+    <div class="diplomacy-workbench" style="
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 280px 1fr 300px;
+      gap: 16px;
+      padding: 16px;
+      overflow: hidden;
+    ">
+
+      <!-- Left Navigation Rail: Diplomacy Tabs -->
+      <aside class="diplomacy-nav-rail" style="
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 16px;
+        overflow-y: auto;
+        max-height: 100%;
+        flex-shrink: 0;
+      ">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--border);">
+          <span style="font-size: 13px; font-weight: 600; color: var(--text-bright); text-transform: uppercase; letter-spacing: 0.5px;">Document Actions</span>
+          <span id="diplomacyTabCount" style="font-size: 11px; font-weight: 600; padding: 2px 8px; background: var(--accent); color: #fff; border-radius: 999px;">16</span>
+        </div>
+
+        <div class="diplomacy-tab-groups" style="display: flex; flex-direction: column; gap: 16px;">
+          <!-- Group 1: Review & Archives (3) -->
+          <div class="diplomacy-tab-group">
+            <span style="font-size: 10px; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.5px; padding: 0 4px; margin-bottom: 6px; display: block;">Review &amp; Archives</span>
+            <button role="tab" class="diplomacy-tab-btn active" data-tab-target="panel-current-treaties" style="
+              width: 100%;
+              text-align: left;
+              padding: 10px 12px;
+              border-radius: 8px;
+              border: 1px solid var(--accent);
+              background: var(--accent);
+              color: #fff;
+              font-size: 13px;
+              font-weight: 500;
+              cursor: pointer;
+              display: flex;
+              align-items: center;
+              gap: 10px;
+              margin-bottom: 6px;
+              transition: all 0.15s;
+            ">
+              <span style="font-size: 18px;">📜</span>
+              <span>Current Treaties</span>
+            </button>
+            <button role="tab" class="diplomacy-tab-btn" data-tab-target="panel-view-treaty" style="
+              width: 100%;
+              text-align: left;
+              padding: 10px 12px;
+              border-radius: 8px;
+              border: 1px solid transparent;
+              background: transparent;
+              color: var(--text-dim);
+              font-size: 13px;
+              font-weight: 500;
+              cursor: pointer;
+              display: flex;
+              align-items: center;
+              gap: 10px;
+              margin-bottom: 6px;
+              transition: all 0.15s;
+            ">
+              <span style="font-size: 18px;">🔍</span>
+              <span>View Treaty (UUID)</span>
+            </button>
+            <button role="tab" class="diplomacy-tab-btn" data-tab-target="panel-public-treaties" style="
+              width: 100%;
+              text-align: left;
+              padding: 10px 12px;
+              border-radius: 8px;
+              border: 1px solid transparent;
+              background: transparent;
+              color: var(--text-dim);
+              font-size: 13px;
+              font-weight: 500;
+              cursor: pointer;
+              display: flex;
+              align-items: center;
+              gap: 10px;
+              transition: all 0.15s;
+            ">
+              <span style="font-size: 18px;">🌐</span>
+              <span>Browse Public Treaties</span>
+            </button>
+          </div>
+
+          <!-- Group 2: Negotiate & Peace (4) -->
+          <div class="diplomacy-tab-group">
+            <span style="font-size: 10px; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.5px; padding: 0 4px; margin-bottom: 6px; display: block;">Negotiate &amp; Peace</span>
+            <button role="tab" class="diplomacy-tab-btn" data-tab-target="panel-propose-treaty" style="
+              width: 100%;
+              text-align: left;
+              padding: 10px 12px;
+              border-radius: 8px;
+              border: 1px solid transparent;
+              background: transparent;
+              color: var(--text-dim);
+              font-size: 13px;
+              font-weight: 500;
+              cursor: pointer;
+              display: flex;
+              align-items: center;
+              gap: 10px;
+              margin-bottom: 6px;
+              transition: all 0.15s;
+            ">
+              <span style="font-size: 18px;">📝</span>
+              <span>Propose Treaty</span>
+            </button>
+            <button role="tab" class="diplomacy-tab-btn" data-tab-target="panel-counter-treaty" style="
+              width: 100%;
+              text-align: left;
+              padding: 10px 12px;
+              border-radius: 8px;
+              border: 1px solid transparent;
+              background: transparent;
+              color: var(--text-dim);
+              font-size: 13px;
+              font-weight: 500;
+              cursor: pointer;
+              display: flex;
+              align-items: center;
+              gap: 10px;
+              margin-bottom: 6px;
+              transition: all 0.15s;
+            ">
+              <span style="font-size: 18px;">🔄</span>
+              <span>Counter Treaty</span>
+            </button>
+            <button role="tab" class="diplomacy-tab-btn" data-tab-target="panel-ratify-treaty" style="
+              width: 100%;
+              text-align: left;
+              padding: 10px 12px;
+              border-radius: 8px;
+              border: 1px solid transparent;
+              background: transparent;
+              color: var(--text-dim);
+              font-size: 13px;
+              font-weight: 500;
+              cursor: pointer;
+              display: flex;
+              align-items: center;
+              gap: 10px;
+              margin-bottom: 6px;
+              transition: all 0.15s;
+            ">
+              <span style="font-size: 18px;">✅</span>
+              <span>Ratify / Sign Treaty</span>
+            </button>
+            <button role="tab" class="diplomacy-tab-btn" data-tab-target="panel-end-war" style="
+              width: 100%;
+              text-align: left;
+              padding: 10px 12px;
+              border-radius: 8px;
+              border: 1px solid transparent;
+              background: transparent;
+              color: var(--text-dim);
+              font-size: 13px;
+              font-weight: 500;
+              cursor: pointer;
+              display: flex;
+              align-items: center;
+              gap: 10px;
+              transition: all 0.15s;
+            ">
+              <span style="font-size: 18px;">🤝</span>
+              <span>End War</span>
+            </button>
+          </div>
+
+          <!-- Group 3: Declarations (4) -->
+          <div class="diplomacy-tab-group">
+            <span style="font-size: 10px; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.5px; padding: 0 4px; margin-bottom: 6px; display: block;">Declarations</span>
+            <button role="tab" class="diplomacy-tab-btn" data-tab-target="panel-declare-war" style="
+              width: 100%;
+              text-align: left;
+              padding: 10px 12px;
+              border-radius: 8px;
+              border: 1px solid transparent;
+              background: transparent;
+              color: var(--text-dim);
+              font-size: 13px;
+              font-weight: 500;
+              cursor: pointer;
+              display: flex;
+              align-items: center;
+              gap: 10px;
+              margin-bottom: 6px;
+              transition: all 0.15s;
+            ">
+              <span style="font-size: 18px;">⚔️</span>
+              <span>Declare War</span>
+            </button>
+            <button role="tab" class="diplomacy-tab-btn" data-tab-target="panel-declare-grant" style="
+              width: 100%;
+              text-align: left;
+              padding: 10px 12px;
+              border-radius: 8px;
+              border: 1px solid transparent;
+              background: transparent;
+              color: var(--text-dim);
+              font-size: 13px;
+              font-weight: 500;
+              cursor: pointer;
+              display: flex;
+              align-items: center;
+              gap: 10px;
+              margin-bottom: 6px;
+              transition: all 0.15s;
+            ">
+              <span style="font-size: 18px;">💰</span>
+              <span>Declare Grant</span>
+            </button>
+            <button role="tab" class="diplomacy-tab-btn" data-tab-target="panel-declare-embargo" style="
+              width: 100%;
+              text-align: left;
+              padding: 10px 12px;
+              border-radius: 8px;
+              border: 1px solid transparent;
+              background: transparent;
+              color: var(--text-dim);
+              font-size: 13px;
+              font-weight: 500;
+              cursor: pointer;
+              display: flex;
+              align-items: center;
+              gap: 10px;
+              margin-bottom: 6px;
+              transition: all 0.15s;
+            ">
+              <span style="font-size: 18px;">🚫</span>
+              <span>Declare Embargo</span>
+            </button>
+            <button role="tab" class="diplomacy-tab-btn" data-tab-target="panel-declare-proclamation" style="
+              width: 100%;
+              text-align: left;
+              padding: 10px 12px;
+              border-radius: 8px;
+              border: 1px solid transparent;
+              background: transparent;
+              color: var(--text-dim);
+              font-size: 13px;
+              font-weight: 500;
+              cursor: pointer;
+              display: flex;
+              align-items: center;
+              gap: 10px;
+              transition: all 0.15s;
+            ">
+              <span style="font-size: 18px;">📢</span>
+              <span>Declare Proclamation</span>
+            </button>
+          </div>
+
+          <!-- Group 4: Amendments & Repeal (3) -->
+          <div class="diplomacy-tab-group">
+            <span style="font-size: 10px; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.5px; padding: 0 4px; margin-bottom: 6px; display: block;">Amendments &amp; Repeal</span>
+            <button role="tab" class="diplomacy-tab-btn" data-tab-target="panel-amend-parties" style="
+              width: 100%;
+              text-align: left;
+              padding: 10px 12px;
+              border-radius: 8px;
+              border: 1px solid transparent;
+              background: transparent;
+              color: var(--text-dim);
+              font-size: 13px;
+              font-weight: 500;
+              cursor: pointer;
+              display: flex;
+              align-items: center;
+              gap: 10px;
+              margin-bottom: 6px;
+              transition: all 0.15s;
+            ">
+              <span style="font-size: 18px;">➕</span>
+              <span>Amend: Add Parties</span>
+            </button>
+            <button role="tab" class="diplomacy-tab-btn" data-tab-target="panel-amend-terms" style="
+              width: 100%;
+              text-align: left;
+              padding: 10px 12px;
+              border-radius: 8px;
+              border: 1px solid transparent;
+              background: transparent;
+              color: var(--text-dim);
+              font-size: 13px;
+              font-weight: 500;
+              cursor: pointer;
+              display: flex;
+              align-items: center;
+              gap: 10px;
+              margin-bottom: 6px;
+              transition: all 0.15s;
+            ">
+              <span style="font-size: 18px;">✏️</span>
+              <span>Amend: Change Terms</span>
+            </button>
+            <button role="tab" class="diplomacy-tab-btn" data-tab-target="panel-revoke-treaty" style="
+              width: 100%;
+              text-align: left;
+              padding: 10px 12px;
+              border-radius: 8px;
+              border: 1px solid transparent;
+              background: transparent;
+              color: var(--text-dim);
+              font-size: 13px;
+              font-weight: 500;
+              cursor: pointer;
+              display: flex;
+              align-items: center;
+              gap: 10px;
+              transition: all 0.15s;
+            ">
+              <span style="font-size: 18px;">🗑️</span>
+              <span>Revoke / Denounce</span>
+            </button>
+          </div>
+
+          <!-- Group 5: Respond & Manage (2) -->
+          <div class="diplomacy-tab-group">
+            <span style="font-size: 10px; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.5px; padding: 0 4px; margin-bottom: 6px; display: block;">Respond &amp; Manage</span>
+            <button role="tab" class="diplomacy-tab-btn" data-tab-target="panel-respond-manage" style="
+              width: 100%;
+              text-align: left;
+              padding: 10px 12px;
+              border-radius: 8px;
+              border: 1px solid transparent;
+              background: transparent;
+              color: var(--text-dim);
+              font-size: 13px;
+              font-weight: 500;
+              cursor: pointer;
+              display: flex;
+              align-items: center;
+              gap: 10px;
+              margin-bottom: 6px;
+              transition: all 0.15s;
+            ">
+              <span style="font-size: 18px;">📋</span>
+              <span>Accept / Decline / Withdraw</span>
+            </button>
+            <button role="tab" class="diplomacy-tab-btn" data-tab-target="panel-declare-war-back" style="
+              width: 100%;
+              text-align: left;
+              padding: 10px 12px;
+              border-radius: 8px;
+              border: 1px solid transparent;
+              background: transparent;
+              color: var(--text-dim);
+              font-size: 13px;
+              font-weight: 500;
+              cursor: pointer;
+              display: flex;
+              align-items: center;
+              gap: 10px;
+              transition: all 0.15s;
+            ">
+              <span style="font-size: 18px;">⚔️</span>
+              <span>Declare War Back</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Center Document Workbench (Tab Panels) -->
+      <main class="diplomacy-workbench-center" style="
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        overflow: hidden;
+      ">
+
+        <!-- 1. Current Treaties -->
+        <section role="tabpanel" id="panel-current-treaties" class="diplomacy-panel" style="
+          background: var(--bg-card);
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          padding: 20px;
+          display: flex;
+          flex-direction: column;
+          gap: 16px;
+          flex: 1;
+          min-height: 0;
+          overflow-y: auto;
+        ">
+          <header style="display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--border);">
+            <div>
+              <h3 style="margin: 0 0 4px 0; font-size: 18px; font-weight: 600; color: var(--text-bright);">Current Treaties</h3>
+              <p style="margin: 0; font-size: 13px; color: var(--text-dim);">Active, pending, and amended bilateral or multilateral agreements involving your faction.</p>
+            </div>
+            <span id="diplomacyTreatyCount" style="
+              display: inline-flex;
+              align-items: center;
+              padding: 4px 10px;
+              border-radius: 999px;
+              background: var(--accent);
+              color: #fff;
+              font-size: 11px;
+              font-weight: 600;
+            ">0 Active</span>
+          </header>
+
+          <div id="diplomacyTreatyList" style="display: flex; flex-direction: column; gap: 10px;">
+            <div class="diplomacy-empty" style="
+              flex: 1;
+              display: flex;
+              flex-direction: column;
+              align-items: center;
+              justify-content: center;
+              padding: 40px;
+              text-align: center;
+              color: var(--text-dim);
+            ">
+              <span style="font-size: 48px; margin-bottom: 16px;">📜</span>
+              <div style="font-size: 16px; font-weight: 500; color: var(--text); margin-bottom: 8px;">No Treaties Loaded</div>
+              <div style="font-size: 13px;">Select a bot and click Refresh to load treaties</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. View Treaty (UUID) -->
+        <section role="tabpanel" id="panel-view-treaty" class="diplomacy-panel" hidden style="
+          background: var(--bg-card);
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          padding: 20px;
+          display: flex;
+          flex-direction: column;
+          gap: 16px;
+          flex: 1;
+          min-height: 0;
+          overflow-y: auto;
+        ">
+          <header style="display: flex; flex-direction: column; gap: 4px; padding-bottom: 16px; border-bottom: 1px solid var(--border);">
+            <h3 style="margin: 0; font-size: 18px; font-weight: 600; color: var(--text-bright);">View Treaty by UUID</h3>
+            <p style="margin: 0; font-size: 13px; color: var(--text-dim);">Inspect any diplomatic document, its signatories, and structured clauses using its 36-character UUID.</p>
+          </header>
+
+          <div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-bottom: 16px;">
+            <label style="flex: 1; min-width: 200px; display: flex; flex-direction: column; gap: 4px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Treaty UUID</span>
+              <div style="position: relative;">
+                <span style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--text-dim); pointer-events: none;">🔑</span>
+                <input id="diplomacyUuidInput" type="text" value="" placeholder="Enter 36-character treaty UUID..." style="
+                  width: 100%;
+                  padding: 8px 12px 8px 40px;
+                  border-radius: 8px;
+                  background: var(--bg-input);
+                  border: 1px solid var(--border);
+                  color: var(--text);
+                  font-family: monospace;
+                  font-size: 13px;
+                ">
+              </div>
+            </label>
+            <button id="diplomacyUuidLookupBtn" onclick="lookupTreatyByUuid()" style="
+              padding: 8px 16px;
+              border-radius: 8px;
+              background: var(--accent);
+              border: none;
+              color: #fff;
+              font-size: 13px;
+              font-weight: 500;
+              cursor: pointer;
+              white-space: nowrap;
+            ">Lookup UUID</button>
+          </div>
+
+          <div id="diplomacyTreatyView" style="display: none; flex-direction: column; gap: 12px;">
+            <article style="
+              padding: 16px;
+              border-radius: 8px;
+              background: var(--bg-input);
+              border: 1px solid var(--border);
+            ">
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px;">
+                <h4 id="diplomacyViewTitle" style="margin: 0; font-size: 16px; font-weight: 600; color: var(--text-bright);">Treaty Details</h4>
+                <span id="diplomacyViewStatus" style="
+                  display: inline-flex;
+                  align-items: center;
+                  padding: 4px 10px;
+                  border-radius: 999px;
+                  font-size: 11px;
+                  font-weight: 600;
+                ">Active</span>
+              </div>
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; font-size: 12px;">
+                <div>
+                  <div style="color: var(--text-dim); font-size: 11px; font-weight: 600; text-transform: uppercase; margin-bottom: 2px;">Signatories</div>
+                  <div id="diplomacyViewSignatories" style="color: var(--text);">-</div>
+                </div>
+                <div>
+                  <div style="color: var(--text-dim); font-size: 11px; font-weight: 600; text-transform: uppercase; margin-bottom: 2px;">Effective Cycle</div>
+                  <div id="diplomacyViewCycle" style="color: var(--text); font-family: monospace;">-</div>
+                </div>
+                <div>
+                  <div style="color: var(--text-dim); font-size: 11px; font-weight: 600; text-transform: uppercase; margin-bottom: 2px;">Type</div>
+                  <div id="diplomacyViewType" style="color: var(--text);">-</div>
+                </div>
+                <div>
+                  <div style="color: var(--text-dim); font-size: 11px; font-weight: 600; text-transform: uppercase; margin-bottom: 2px;">Parties</div>
+                  <div id="diplomacyViewParties" style="color: var(--text);">-</div>
+                </div>
+              </div>
+              <div style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);">
+                <div style="color: var(--text-dim); font-size: 11px; font-weight: 600; text-transform: uppercase; margin-bottom: 6px;">Clauses</div>
+                <div id="diplomacyViewClauses" style="color: var(--text); font-size: 13px; line-height: 1.6;">-</div>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- 3. Browse Public Treaties -->
+        <section role="tabpanel" id="panel-public-treaties" class="diplomacy-panel" hidden style="
+          background: var(--bg-card);
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          padding: 20px;
+          display: flex;
+          flex-direction: column;
+          gap: 16px;
+          flex: 1;
+          min-height: 0;
+          overflow-y: auto;
+        ">
+          <header style="display: flex; flex-direction: column; gap: 4px; padding-bottom: 16px; border-bottom: 1px solid var(--border);">
+            <h3 style="margin: 0; font-size: 18px; font-weight: 600; color: var(--text-bright);">Browse Public Treaties</h3>
+            <p style="margin: 0; font-size: 13px; color: var(--text-dim);">Publicly registered treaties across all star-nations. Click any treaty to view its details.</p>
+          </header>
+
+          <label style="display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px;">
+            <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Filter by Faction or UUID</span>
+            <input type="search" id="diplomacyPublicFilter" placeholder="Search faction, treaty name, or UUID prefix..." style="
+              padding: 10px 14px;
+              border-radius: 8px;
+              background: var(--bg-input);
+              border: 1px solid var(--border);
+              color: var(--text);
+              font-size: 13px;
+            ">
+          </label>
+
+          <div id="diplomacyPublicTreaties" style="display: flex; flex-direction: column; gap: 8px;">
+            <div class="diplomacy-empty" style="
+              flex: 1;
+              display: flex;
+              flex-direction: column;
+              align-items: center;
+              justify-content: center;
+              padding: 40px;
+              text-align: center;
+              color: var(--text-dim);
+            ">
+              <span style="font-size: 48px; margin-bottom: 16px;">🌐</span>
+              <div style="font-size: 16px; font-weight: 500; color: var(--text); margin-bottom: 8px;">No Public Treaties Loaded</div>
+              <div style="font-size: 13px;">Select a bot and use the filter to browse</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. Propose Treaty -->
+        <section role="tabpanel" id="panel-propose-treaty" class="diplomacy-panel" hidden style="
+          background: var(--bg-card);
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          padding: 20px;
+          display: flex;
+          flex-direction: column;
+          gap: 16px;
+          flex: 1;
+          min-height: 0;
+          overflow-y: auto;
+        ">
+          <header style="display: flex; flex-direction: column; gap: 4px; padding-bottom: 16px; border-bottom: 1px solid var(--border);">
+            <h3 style="margin: 0; font-size: 18px; font-weight: 600; color: var(--text-bright);">Propose Treaty</h3>
+            <p style="margin: 0; font-size: 13px; color: var(--text-dim);">Draft a new diplomatic agreement and transmit it to target signatories.</p>
+          </header>
+
+          <form id="diplomacyProposeForm" onsubmit="event.preventDefault(); proposeTreatyFromPanel()" style="display: flex; flex-direction: column; gap: 16px;">
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px;">
+              <label style="display: flex; flex-direction: column; gap: 6px;">
+                <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Target Faction *</span>
+                <input type="text" id="dipPropTarget" placeholder="Faction ID or tag (required)" style="
+                  padding: 10px 14px;
+                  border-radius: 8px;
+                  background: var(--bg-input);
+                  border: 1px solid var(--border);
+                  color: var(--text);
+                  font-size: 13px;
+                " required>
+              </label>
+              <label style="display: flex; flex-direction: column; gap: 6px;">
+                <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Additional Targets</span>
+                <input type="text" id="dipPropAdditional" placeholder="Comma-separated faction IDs/tags" style="
+                  padding: 10px 14px;
+                  border-radius: 8px;
+                  background: var(--bg-input);
+                  border: 1px solid var(--border);
+                  color: var(--text);
+                  font-size: 13px;
+                ">
+              </label>
+              <label style="display: flex; flex-direction: column; gap: 6px;">
+                <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Treaty Name</span>
+                <input type="text" id="dipPropName" placeholder="e.g. Trade Accord (optional)" style="
+                  padding: 10px 14px;
+                  border-radius: 8px;
+                  background: var(--bg-input);
+                  border: 1px solid var(--border);
+                  color: var(--text);
+                  font-size: 13px;
+                ">
+              </label>
+              <label style="display: flex; flex-direction: column; gap: 6px;">
+                <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Duration (days)</span>
+                <input type="number" id="dipPropDuration" value="20" min="0" style="
+                  padding: 10px 14px;
+                  border-radius: 8px;
+                  background: var(--bg-input);
+                  border: 1px solid var(--border);
+                  color: var(--text);
+                  font-size: 13px;
+                ">
+              </label>
+            </div>
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Co-signer IDs (for proclamations)</span>
+              <input type="text" id="dipPropCosigners" placeholder="Comma-separated faction IDs" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+              ">
+            </label>
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Preamble</span>
+              <textarea id="dipPropPreamble" placeholder="Preamble (optional)" rows="3" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+                font-family: inherit;
+                resize: vertical;
+              "></textarea>
+            </label>
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Closing</span>
+              <textarea id="dipPropClosing" placeholder="Closing (optional)" rows="3" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+                font-family: inherit;
+                resize: vertical;
+              "></textarea>
+            </label>
+            <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-dim); cursor: pointer;">
+              <input type="checkbox" id="dipPropPublic">
+              <span>Public once signed</span>
+            </label>
+            <div style="font-size: 11px; color: var(--text-dim); padding: 8px; background: var(--bg-input); border-radius: 6px; border: 1px solid var(--border);">
+              Clauses: Select at least one. Only relevant fields per clause type are shown. For multi-party treaties, use Additional Targets field. For proclamations with co-signers, use Co-signer IDs field.
+            </div>
+            <div id="dipPropClauses" style="display: flex; flex-direction: column; gap: 8px;">
+              <!-- Clause builders will be inserted here by JS -->
+            </div>
+            <div style="display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--border);">
+              <button type="submit" style="
+                padding: 10px 20px;
+                border-radius: 8px;
+                background: var(--accent);
+                border: none;
+                color: #fff;
+                font-size: 13px;
+                font-weight: 500;
+                cursor: pointer;
+              ">Transmit Proposal</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- 5. Counter Treaty -->
+        <section role="tabpanel" id="panel-counter-treaty" class="diplomacy-panel" hidden style="
+          background: var(--bg-card);
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          padding: 20px;
+          display: flex;
+          flex-direction: column;
+          gap: 16px;
+          flex: 1;
+          min-height: 0;
+          overflow-y: auto;
+        ">
+          <header style="display: flex; flex-direction: column; gap: 4px; padding-bottom: 16px; border-bottom: 1px solid var(--border);">
+            <h3 style="margin: 0; font-size: 18px; font-weight: 600; color: var(--text-bright);">Counter Treaty</h3>
+            <p style="margin: 0; font-size: 13px; color: var(--text-dim);">Respond to an incoming proposal with revised terms while preserving the negotiation thread UUID.</p>
+          </header>
+
+          <form id="diplomacyCounterForm" onsubmit="event.preventDefault(); counterTreatyFromPanel()" style="display: flex; flex-direction: column; gap: 16px;">
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Incoming Proposal UUID *</span>
+              <input type="text" id="dipCounterUuid" placeholder="Treaty UUID (required)" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-family: monospace;
+                font-size: 13px;
+              " required>
+            </label>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px;">
+              <label style="display: flex; flex-direction: column; gap: 6px;">
+                <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">New Name</span>
+                <input type="text" id="dipCounterName" placeholder="Optional" style="
+                  padding: 10px 14px;
+                  border-radius: 8px;
+                  background: var(--bg-input);
+                  border: 1px solid var(--border);
+                  color: var(--text);
+                  font-size: 13px;
+                ">
+              </label>
+              <label style="display: flex; flex-direction: column; gap: 6px;">
+                <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Duration (days)</span>
+                <input type="number" id="dipCounterDuration" value="20" min="0" style="
+                  padding: 10px 14px;
+                  border-radius: 8px;
+                  background: var(--bg-input);
+                  border: 1px solid var(--border);
+                  color: var(--text);
+                  font-size: 13px;
+                ">
+              </label>
+            </div>
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Factions to Remove</span>
+              <input type="text" id="dipCounterDropFactions" placeholder="Comma-separated faction IDs to remove from proposal" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+              ">
+            </label>
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Preamble</span>
+              <textarea id="dipCounterPreamble" placeholder="Preamble (optional)" rows="3" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+                font-family: inherit;
+                resize: vertical;
+              "></textarea>
+            </label>
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Closing</span>
+              <textarea id="dipCounterClosing" placeholder="Closing (optional)" rows="3" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+                font-family: inherit;
+                resize: vertical;
+              "></textarea>
+            </label>
+            <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-dim); cursor: pointer;">
+              <input type="checkbox" id="dipCounterPublic">
+              <span>Public once signed</span>
+            </label>
+            <div style="font-size: 11px; color: var(--text-dim); padding: 8px; background: var(--bg-input); border-radius: 6px; border: 1px solid var(--border);">
+              Counter treaty clears all other signatures. Use Factions to Remove to drop a party from the proposal. A decline ends the whole proposal.
+            </div>
+            <div id="dipCounterClauses" style="display: flex; flex-direction: column; gap: 8px;">
+              <!-- Clause builders will be inserted here by JS -->
+            </div>
+            <div style="display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--border);">
+              <button type="submit" style="
+                padding: 10px 20px;
+                border-radius: 8px;
+                background: var(--accent);
+                border: none;
+                color: #fff;
+                font-size: 13px;
+                font-weight: 500;
+                cursor: pointer;
+              ">Send Counter-Offer</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- 6. Ratify / Sign Treaty -->
+        <section role="tabpanel" id="panel-ratify-treaty" class="diplomacy-panel" hidden style="
+          background: var(--bg-card);
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          padding: 20px;
+          display: flex;
+          flex-direction: column;
+          gap: 16px;
+          flex: 1;
+          min-height: 0;
+          overflow-y: auto;
+        ">
+          <header style="display: flex; flex-direction: column; gap: 4px; padding-bottom: 16px; border-bottom: 1px solid var(--border);">
+            <h3 style="margin: 0; font-size: 18px; font-weight: 600; color: var(--text-bright);">Ratify / Sign Treaty</h3>
+            <p style="margin: 0; font-size: 13px; color: var(--text-dim);">Affix your chancellery seal to a pending treaty UUID to bring it into active force.</p>
+          </header>
+
+          <form id="diplomacyRatifyForm" onsubmit="event.preventDefault(); ratifyTreatyFromPanel()" style="display: flex; flex-direction: column; gap: 16px;">
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Pending Treaty UUID *</span>
+              <input type="text" id="dipRatifyUuid" placeholder="Treaty UUID (required)" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-family: monospace;
+                font-size: 13px;
+              " required>
+            </label>
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Ratification Note</span>
+              <input type="text" id="dipRatifyNote" placeholder="Optional diplomatic endorsement..." style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+              ">
+            </label>
+            <div style="display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--border);">
+              <button type="submit" style="
+                padding: 10px 20px;
+                border-radius: 8px;
+                background: var(--accent);
+                border: none;
+                color: #fff;
+                font-size: 13px;
+                font-weight: 500;
+                cursor: pointer;
+              ">Ratify &amp; Sign</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- 7. End War -->
+        <section role="tabpanel" id="panel-end-war" class="diplomacy-panel" hidden style="
+          background: var(--bg-card);
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          padding: 20px;
+          display: flex;
+          flex-direction: column;
+          gap: 16px;
+          flex: 1;
+          min-height: 0;
+          overflow-y: auto;
+        ">
+          <header style="display: flex; flex-direction: column; gap: 4px; padding-bottom: 16px; border-bottom: 1px solid var(--border);">
+            <h3 style="margin: 0; font-size: 18px; font-weight: 600; color: var(--text-bright);">End War (Peace Settlement)</h3>
+            <p style="margin: 0; font-size: 13px; color: var(--text-dim);">Propose an armistice or formal peace treaty to conclude an active state of war.</p>
+          </header>
+
+          <form id="diplomacyEndWarForm" onsubmit="event.preventDefault(); endWarFromPanel()" style="display: flex; flex-direction: column; gap: 16px;">
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Active Conflict / War UUID *</span>
+              <input type="text" id="dipEndWarId" placeholder="e.g. 9d11a4f0-882c-4e19-a011-3c9b2201f44e" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-family: monospace;
+                font-size: 13px;
+              " required>
+            </label>
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Armistice &amp; Reparation Terms</span>
+              <textarea id="dipEndWarTerms" placeholder="Border restoration, prisoner exchange, or war reparations..." rows="4" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+                font-family: inherit;
+                resize: vertical;
+              "></textarea>
+            </label>
+            <div style="display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--border);">
+              <button type="submit" style="
+                padding: 10px 20px;
+                border-radius: 8px;
+                background: var(--accent);
+                border: none;
+                color: #fff;
+                font-size: 13px;
+                font-weight: 500;
+                cursor: pointer;
+              ">Propose Peace Settlement</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- 8. Declare War -->
+        <section role="tabpanel" id="panel-declare-war" class="diplomacy-panel" hidden style="
+          background: var(--bg-card);
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          padding: 20px;
+          display: flex;
+          flex-direction: column;
+          gap: 16px;
+          flex: 1;
+          min-height: 0;
+          overflow-y: auto;
+        ">
+          <header style="display: flex; flex-direction: column; gap: 4px; padding-bottom: 16px; border-bottom: 1px solid var(--border);">
+            <h3 style="margin: 0; font-size: 18px; font-weight: 600; color: var(--text-bright);">Declare War</h3>
+            <p style="margin: 0; font-size: 13px; color: var(--text-dim);">Issue a formal declaration of war. All non-aggression pacts with the target will be voided.</p>
+          </header>
+
+          <form id="diplomacyDeclareWarForm" onsubmit="event.preventDefault(); declareWarFromPanel()" style="display: flex; flex-direction: column; gap: 16px;">
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px;">
+              <label style="display: flex; flex-direction: column; gap: 6px;">
+                <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Target Star-Nation *</span>
+                <input type="text" id="dipDeclareWarTarget" placeholder="Faction ID or tag (required)" style="
+                  padding: 10px 14px;
+                  border-radius: 8px;
+                  background: var(--bg-input);
+                  border: 1px solid var(--border);
+                  color: var(--text);
+                  font-size: 13px;
+                " required>
+              </label>
+              <label style="display: flex; flex-direction: column; gap: 6px;">
+                <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">War Name *</span>
+                <input type="text" id="dipDeclareWarName" placeholder="Required, max 250 chars" maxlength="250" style="
+                  padding: 10px 14px;
+                  border-radius: 8px;
+                  background: var(--bg-input);
+                  border: 1px solid var(--border);
+                  color: var(--text);
+                  font-size: 13px;
+                " required>
+              </label>
+            </div>
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Casus Belli / Statement</span>
+              <textarea id="dipDeclareWarReason" placeholder="Formal justification entered into the galactic record..." rows="4" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+                font-family: inherit;
+                resize: vertical;
+              "></textarea>
+            </label>
+            <div style="display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--border);">
+              <button type="submit" style="
+                padding: 10px 20px;
+                border-radius: 8px;
+                background: var(--red);
+                border: none;
+                color: #fff;
+                font-size: 13px;
+                font-weight: 500;
+                cursor: pointer;
+              ">Serve War Declaration</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- 9. Declare Grant -->
+        <section role="tabpanel" id="panel-declare-grant" class="diplomacy-panel" hidden style="
+          background: var(--bg-card);
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          padding: 20px;
+          display: flex;
+          flex-direction: column;
+          gap: 16px;
+          flex: 1;
+          min-height: 0;
+          overflow-y: auto;
+        ">
+          <header style="display: flex; flex-direction: column; gap: 4px; padding-bottom: 16px; border-bottom: 1px solid var(--border);">
+            <h3 style="margin: 0; font-size: 18px; font-weight: 600; color: var(--text-bright);">Declare Grant</h3>
+            <p style="margin: 0; font-size: 13px; color: var(--text-dim);">Authorize a unilateral resource, credit, or territorial grant to an allied faction.</p>
+          </header>
+
+          <form id="diplomacyGrantForm" onsubmit="event.preventDefault(); declareGrantFromPanel()" style="display: flex; flex-direction: column; gap: 16px;">
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px;">
+              <label style="display: flex; flex-direction: column; gap: 6px;">
+                <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Recipient Faction *</span>
+                <input type="text" id="dipGrantTarget" placeholder="Faction ID or tag (required)" style="
+                  padding: 10px 14px;
+                  border-radius: 8px;
+                  background: var(--bg-input);
+                  border: 1px solid var(--border);
+                  color: var(--text);
+                  font-size: 13px;
+                " required>
+              </label>
+              <label style="display: flex; flex-direction: column; gap: 6px;">
+                <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Grant Allocation *</span>
+                <input type="text" id="dipGrantAllocation" placeholder="e.g. 50,000 Credits / Cycle" style="
+                  padding: 10px 14px;
+                  border-radius: 8px;
+                  background: var(--bg-input);
+                  border: 1px solid var(--border);
+                  color: var(--text);
+                  font-family: monospace;
+                  font-size: 13px;
+                " required>
+              </label>
+            </div>
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Grant Charter Notes</span>
+              <textarea id="dipGrantNotes" placeholder="Purpose and conditions of the grant..." rows="3" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+                font-family: inherit;
+                resize: vertical;
+              "></textarea>
+            </label>
+            <div style="display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--border);">
+              <button type="submit" style="
+                padding: 10px 20px;
+                border-radius: 8px;
+                background: var(--accent);
+                border: none;
+                color: #fff;
+                font-size: 13px;
+                font-weight: 500;
+                cursor: pointer;
+              ">Issue Grant</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- 10. Declare Embargo -->
+        <section role="tabpanel" id="panel-declare-embargo" class="diplomacy-panel" hidden style="
+          background: var(--bg-card);
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          padding: 20px;
+          display: flex;
+          flex-direction: column;
+          gap: 16px;
+          flex: 1;
+          min-height: 0;
+          overflow-y: auto
+        ">
+          <header style="display: flex; flex-direction: column; gap: 4px; padding-bottom: 16px; border-bottom: 1px solid var(--border);">
+            <h3 style="margin: 0; font-size: 18px; font-weight: 600; color: var(--text-bright);">Declare Embargo</h3>
+            <p style="margin: 0; font-size: 13px; color: var(--text-dim);">Suspend trade corridors and freeze commercial dockings for a designated faction.</p>
+          </header>
+
+          <form id="diplomacyEmbargoForm" onsubmit="event.preventDefault(); declareEmbargoFromPanel()" style="display: flex; flex-direction: column; gap: 16px;">
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Embargoed Faction *</span>
+              <input type="text" id="dipEmbargoTarget" placeholder="Faction ID or tag (required)" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+              " required>
+            </label>
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Restricted Goods &amp; Sectors</span>
+              <textarea id="dipEmbargoRestrictions" placeholder="List restricted commodities, ports, or transit lanes..." rows="3" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+                font-family: inherit;
+                resize: vertical;
+              "></textarea>
+            </label>
+            <div style="display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--border);">
+              <button type="submit" style="
+                padding: 10px 20px;
+                border-radius: 8px;
+                background: var(--red);
+                border: none;
+                color: #fff;
+                font-size: 13px;
+                font-weight: 500;
+                cursor: pointer;
+              ">Enact Embargo</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- 11. Declare Proclamation -->
+        <section role="tabpanel" id="panel-declare-proclamation" class="diplomacy-panel" hidden style="
+          background: var(--bg-card);
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          padding: 20px;
+          display: flex;
+          flex-direction: column;
+          gap: 16px;
+          flex: 1;
+          min-height: 0;
+          overflow-y: auto;
+        ">
+          <header style="display: flex; flex-direction: column; gap: 4px; padding-bottom: 16px; border-bottom: 1px solid var(--border);">
+            <h3 style="margin: 0; font-size: 18px; font-weight: 600; color: var(--text-bright);">Declare Proclamation</h3>
+            <p style="margin: 0; font-size: 13px; color: var(--text-dim);">Publish an official diplomatic proclamation to the public galactic registry.</p>
+          </header>
+
+          <form id="diplomacyProclamationForm" onsubmit="event.preventDefault(); declareProclamationFromPanel()" style="display: flex; flex-direction: column; gap: 16px;">
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Proclamation Headline *</span>
+              <input type="text" id="dipProcHeadline" placeholder="e.g. Neutrality of the Cygnus Relay" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+              " required>
+            </label>
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Proclamation Text</span>
+              <textarea id="dipProcText" placeholder="Official public statement..." rows="4" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+                font-family: inherit;
+                resize: vertical;
+              "></textarea>
+            </label>
+            <div style="display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--border);">
+              <button type="submit" style="
+                padding: 10px 20px;
+                border-radius: 8px;
+                background: var(--accent);
+                border: none;
+                color: #fff;
+                font-size: 13px;
+                font-weight: 500;
+                cursor: pointer;
+              ">Publish Proclamation</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- 12. Amend Treaty: Add Parties -->
+        <section role="tabpanel" id="panel-amend-parties" class="diplomacy-panel" hidden style="
+          background: var(--bg-card);
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          padding: 20px;
+          display: flex;
+          flex-direction: column;
+          gap: 16px;
+          flex: 1;
+          min-height: 0;
+          overflow-y: auto;
+        ">
+          <header style="display: flex; flex-direction: column; gap: 4px; padding-bottom: 16px; border-bottom: 1px solid var(--border);">
+            <h3 style="margin: 0; font-size: 18px; font-weight: 600; color: var(--text-bright);">Amend Treaty: Add Parties</h3>
+            <p style="margin: 0; font-size: 13px; color: var(--text-dim);">Invite additional signatories to an existing treaty UUID without altering its core terms.</p>
+          </header>
+
+          <form id="diplomacyAmendPartiesForm" onsubmit="event.preventDefault(); amendTreatyInviteFromPanel()" style="display: flex; flex-direction: column; gap: 16px;">
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Target Treaty UUID *</span>
+              <input type="text" id="dipAmendPartiesUuid" placeholder="Treaty UUID (required)" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-family: monospace;
+                font-size: 13px;
+              " required>
+            </label>
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">New Signatory Faction(s) *</span>
+              <input type="text" id="dipAmendPartiesFactions" placeholder="Comma-separated faction IDs" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+              " required>
+            </label>
+            <div style="display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--border);">
+              <button type="submit" style="
+                padding: 10px 20px;
+                border-radius: 8px;
+                background: var(--accent);
+                border: none;
+                color: #fff;
+                font-size: 13px;
+                font-weight: 500;
+                cursor: pointer;
+              ">Submit Party Amendment</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- 13. Amend Treaty: Change Terms -->
+        <section role="tabpanel" id="panel-amend-terms" class="diplomacy-panel" hidden style="
+          background: var(--bg-card);
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          padding: 20px;
+          display: flex;
+          flex-direction: column;
+          gap: 16px;
+          flex: 1;
+          min-height: 0;
+          overflow-y: auto;
+        ">
+          <header style="display: flex; flex-direction: column; gap: 4px; padding-bottom: 16px; border-bottom: 1px solid var(--border);">
+            <h3 style="margin: 0; font-size: 18px; font-weight: 600; color: var(--text-bright);">Amend Treaty: Change Terms</h3>
+            <p style="margin: 0; font-size: 13px; color: var(--text-dim);">Propose revisions to the clauses or duration of an active treaty UUID.</p>
+          </header>
+
+          <form id="diplomacyAmendTermsForm" onsubmit="event.preventDefault(); amendTreatyTermsFromPanel()" style="display: flex; flex-direction: column; gap: 16px;">
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Target Treaty UUID *</span>
+              <input type="text" id="dipAmendTermsUuid" placeholder="Treaty UUID (required)" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-family: monospace;
+                font-size: 13px;
+              " required>
+            </label>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px;">
+              <label style="display: flex; flex-direction: column; gap: 6px;">
+                <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">New Name</span>
+                <input type="text" id="dipAmendTermsName" placeholder="Optional" style="
+                  padding: 10px 14px;
+                  border-radius: 8px;
+                  background: var(--bg-input);
+                  border: 1px solid var(--border);
+                  color: var(--text);
+                  font-size: 13px;
+                ">
+              </label>
+              <label style="display: flex; flex-direction: column; gap: 6px;">
+                <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Duration (days)</span>
+                <input type="number" id="dipAmendTermsDuration" placeholder="0=indefinite, omit to keep current" min="0" style="
+                  padding: 10px 14px;
+                  border-radius: 8px;
+                  background: var(--bg-input);
+                  border: 1px solid var(--border);
+                  color: var(--text);
+                  font-size: 13px;
+                ">
+              </label>
+            </div>
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">New Preamble</span>
+              <textarea id="dipAmendTermsPreamble" placeholder="Optional" rows="3" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+                font-family: inherit;
+                resize: vertical;
+              "></textarea>
+            </label>
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">New Closing</span>
+              <textarea id="dipAmendTermsClosing" placeholder="Optional" rows="3" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+                font-family: inherit;
+                resize: vertical;
+              "></textarea>
+            </label>
+            <div style="display: flex; gap: 16px; align-items: center; font-size: 12px; color: var(--text-dim);">
+              <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+                <input type="checkbox" id="dipAmendTermsPublic"> Public
+              </label>
+              <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+                <input type="checkbox" id="dipAmendTermsKeepEnd"> Keep current end date
+              </label>
+            </div>
+            <div style="font-size: 11px; color: var(--text-dim); padding: 8px; background: var(--bg-input); border-radius: 6px; border: 1px solid var(--border);">
+              Leave fields blank to keep current values. Select clauses to replace all current clauses.
+            </div>
+            <div id="dipAmendTermsClauses" style="display: flex; flex-direction: column; gap: 8px;">
+              <!-- Clause builders will be inserted here by JS -->
+            </div>
+            <div style="display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--border);">
+              <button type="submit" style="
+                padding: 10px 20px;
+                border-radius: 8px;
+                background: var(--accent);
+                border: none;
+                color: #fff;
+                font-size: 13px;
+                font-weight: 500;
+                cursor: pointer;
+              ">Propose Term Amendment</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- 14. Revoke / Denounce Treaty -->
+        <section role="tabpanel" id="panel-revoke-treaty" class="diplomacy-panel" hidden style="
+          background: var(--bg-card);
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          padding: 20px;
+          display: flex;
+          flex-direction: column;
+          gap: 16px;
+          flex: 1;
+          min-height: 0;
+          overflow-y: auto;
+        ">
+          <header style="display: flex; flex-direction: column; gap: 4px; padding-bottom: 16px; border-bottom: 1px solid var(--border);">
+            <h3 style="margin: 0; font-size: 18px; font-weight: 600; color: var(--text-bright);">Revoke / Denounce Treaty</h3>
+            <p style="margin: 0; font-size: 13px; color: var(--text-dim);">Serve formal notice of withdrawal or denunciation against an active treaty UUID.</p>
+          </header>
+
+          <form id="diplomacyRevokeForm" onsubmit="event.preventDefault(); revokeTreatyFromPanel()" style="display: flex; flex-direction: column; gap: 16px;">
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Treaty UUID to Revoke *</span>
+              <input type="text" id="dipRevokeUuid" placeholder="Enter 36-character treaty UUID..." style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-family: monospace;
+                font-size: 13px;
+              " required>
+            </label>
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Withdrawal Reason</span>
+              <textarea id="dipRevokeReason" placeholder="Formal grounds for treaty denunciation..." rows="3" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+                font-family: inherit;
+                resize: vertical;
+              "></textarea>
+            </label>
+            <div style="display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--border);">
+              <button type="submit" style="
+                padding: 10px 20px;
+                border-radius: 8px;
+                background: var(--red);
+                border: none;
+                color: #fff;
+                font-size: 13px;
+                font-weight: 500;
+                cursor: pointer;
+              ">Revoke Treaty</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- 15. Respond / Manage -->
+        <section role="tabpanel" id="panel-respond-manage" class="diplomacy-panel" hidden style="
+          background: var(--bg-card);
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          padding: 20px;
+          display: flex;
+          flex-direction: column;
+          gap: 16px;
+          flex: 1;
+          min-height: 0;
+          overflow-y: auto;
+        ">
+          <header style="display: flex; flex-direction: column; gap: 4px; padding-bottom: 16px; border-bottom: 1px solid var(--border);">
+            <h3 style="margin: 0; font-size: 18px; font-weight: 600; color: var(--text-bright);">Respond / Manage</h3>
+            <p style="margin: 0; font-size: 13px; color: var(--text-dim);">Accept, decline, withdraw, cancel, or revoke treaties.</p>
+          </header>
+
+          <div style="display: flex; flex-direction: column; gap: 12px;">
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Treaty ID *</span>
+              <input type="text" id="dipManageId" placeholder="Treaty ID" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+              ">
+            </label>
+            <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-dim); cursor: pointer;">
+              <input type="checkbox" id="dipConfirmWars">
+              <span>Confirm join wars (war pact)</span>
+            </label>
+            <div style="display: flex; flex-wrap: wrap; gap: 8px; padding-top: 8px; border-top: 1px solid var(--border);">
+              <button type="button" onclick="acceptTreatyFromPanel()" style="
+                padding: 10px 16px;
+                border-radius: 8px;
+                background: var(--green);
+                border: none;
+                color: #000;
+                font-size: 13px;
+                font-weight: 500;
+                cursor: pointer;
+              ">Accept</button>
+              <button type="button" onclick="declineTreatyFromPanel()" style="
+                padding: 10px 16px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+                font-weight: 500;
+                cursor: pointer;
+              ">Decline</button>
+              <button type="button" onclick="withdrawTreatyFromPanel()" style="
+                padding: 10px 16px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+                font-weight: 500;
+                cursor: pointer;
+              ">Withdraw</button>
+              <button type="button" onclick="cancelTreatyFromPanel()" style="
+                padding: 10px 16px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+                font-weight: 500;
+                cursor: pointer;
+              ">Cancel (Leave Treaty)</button>
+              <button type="button" onclick="revokeTreatyFromPanel()" style="
+                padding: 10px 16px;
+                border-radius: 8px;
+                background: var(--red);
+                border: none;
+                color: #fff;
+                font-size: 13px;
+                font-weight: 500;
+                cursor: pointer;
+              ">Revoke</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 16. Declare War Back -->
+        <section role="tabpanel" id="panel-declare-war-back" class="diplomacy-panel" hidden style="
+          background: var(--bg-card);
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          padding: 20px;
+          display: flex;
+          flex-direction: column;
+          gap: 16px;
+          flex: 1;
+          min-height: 0;
+          overflow-y: auto;
+        ">
+          <header style="display: flex; flex-direction: column; gap: 4px; padding-bottom: 16px; border-bottom: 1px solid var(--border);">
+            <h3 style="margin: 0; font-size: 18px; font-weight: 600; color: var(--text-bright);">Declare War Back</h3>
+            <p style="margin: 0; font-size: 13px; color: var(--text-dim);">If a faction declared war on you, you can declare war back with your own name. Costs 50,000 credits, joins the same war.</p>
+          </header>
+
+          <form id="diplomacyWarBackForm" onsubmit="event.preventDefault(); declareWarBackFromPanel()" style="display: flex; flex-direction: column; gap: 16px;">
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px;">
+              <label style="display: flex; flex-direction: column; gap: 6px;">
+                <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">War ID *</span>
+                <input type="text" id="dipWarBackId" placeholder="War ID (required)" style="
+                  padding: 10px 14px;
+                  border-radius: 8px;
+                  background: var(--bg-input);
+                  border: 1px solid var(--border);
+                  color: var(--text);
+                  font-size: 13px;
+                " required>
+              </label>
+              <label style="display: flex; flex-direction: column; gap: 6px;">
+                <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Your War Name *</span>
+                <input type="text" id="dipWarBackName" placeholder="Required, max 250 chars" maxlength="250" style="
+                  padding: 10px 14px;
+                  border-radius: 8px;
+                  background: var(--bg-input);
+                  border: 1px solid var(--border);
+                  color: var(--text);
+                  font-size: 13px;
+                " required>
+              </label>
+            </div>
+            <div style="display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--border);">
+              <button type="submit" style="
+                padding: 10px 20px;
+                border-radius: 8px;
+                background: var(--red);
+                border: none;
+                color: #fff;
+                font-size: 13px;
+                font-weight: 500;
+                cursor: pointer;
+              ">Declare War Back</button>
+            </div>
+          </form>
+        </section>
+
+      </main>
+
+      <!-- Right Context & Quick-Reference Rail -->
+      <aside class="diplomacy-context-rail" style="
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 16px;
+        overflow-y: auto;
+        max-height: 100%;
+        flex-shrink: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      ">
+        <div style="display: flex; flex-direction: column; gap: 8px;">
+          <h4 style="margin: 0; font-size: 14px; font-weight: 600; color: var(--text-bright);">Active Document</h4>
+          <div style="display: flex; flex-direction: column; gap: 4px;">
+            <span style="font-size: 10px; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.5px;">Selected Tab</span>
+            <span id="diplomacyInspectorTab" style="font-size: 13px; font-weight: 500; color: var(--accent);">Current Treaties</span>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 4px;">
+            <span style="font-size: 10px; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.5px;">Document Schema</span>
+            <span id="diplomacyInspectorSchema" style="font-family: monospace; font-size: 11px; color: var(--text);">diplomacy.list_current</span>
+          </div>
+        </div>
+
+        <div style="padding-top: 8px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px;">
+          <h4 style="margin: 0; font-size: 14px; font-weight: 600; color: var(--text-bright);">Quick-Load Treaties</h4>
+          <p style="margin: 0; font-size: 11px; color: var(--text-dim);">Click any treaty to inspect its full record.</p>
+          <div id="diplomacyQuickUuids" style="display: flex; flex-direction: column; gap: 6px;">
+            <div class="diplomacy-empty" style="
+              padding: 16px;
+              text-align: center;
+              color: var(--text-dim);
+              font-size: 12px;
+            ">Load treaties to see quick references</div>
+          </div>
+        </div>
+
+        <div style="padding-top: 8px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px;">
+          <h4 style="margin: 0; font-size: 14px; font-weight: 600; color: var(--text-bright);">Faction Relations</h4>
+          <div id="diplomacyFactionRelations" style="display: flex; flex-direction: column; gap: 8px;">
+            <div class="diplomacy-empty" style="
+              padding: 16px;
+              text-align: center;
+              color: var(--text-dim);
+              font-size: 12px;
+            ">Select a bot to see faction relations</div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    // ── Diplomacy Tab State ─────────────────────────────────────
+    let diplomacySelectedBot = null;
+    let diplomacyTreaties = [];
+    let diplomacyDebugMode = false;
+
+    // Clause type definitions matching the server
+    const DIPLOMACY_CLAUSE_TYPES = [
+      "non_aggression", "free_text", "defense_pact", "war_pact", "end_war",
+      "intel_sharing", "trade_intel_sharing", "docking", "service_access",
+      "facility_building", "facility_use", "fuel", "repair_price", "market_fee",
+      "gate_access", "shipping_contracts", "signing_payment", "tribute",
+      "claim", "acknowledge_claim", "law_code", "territorial_access", "chart_sharing"
+    ];
+
+    const DIPLOMACY_CLAUSE_FIELD_MAP = {
+      non_aggression: ["text"],
+      free_text: ["text"],
+      defense_pact: [],
+      war_pact: [],
+      end_war: ["war_id"],
+      intel_sharing: ["intel"],
+      trade_intel_sharing: [],
+      docking: ["base_id", "grantor"],
+      service_access: ["services", "base_id", "grantor"],
+      facility_building: ["mode", "price", "base_id", "grantor"],
+      facility_use: ["mode", "price", "base_id", "grantor"],
+      fuel: ["mode", "price", "base_id", "grantor"],
+      repair_price: ["price", "base_id", "grantor"],
+      market_fee: ["fee_bps", "base_id", "grantor"],
+      gate_access: ["price", "gate_id", "grantor"],
+      shipping_contracts: [],
+      signing_payment: ["credits", "grantor"],
+      tribute: ["credits", "grantor"],
+      claim: ["systems", "system_names"],
+      acknowledge_claim: ["systems", "system_names", "grantor", "recipients"],
+      law_code: ["laws"],
+      territorial_access: ["grantor", "recipients", "right"],
+      chart_sharing: [],
+    };
+
+    const DIPLOMACY_SERVICE_LIST = ["market", "refuel", "repair", "shipyard", "crafting", "salvage_yard", "missions"];
+    const DIPLOMACY_MODE_OPTIONS = {
+      facility_building: ["free", "rate", "normal"],
+      facility_use: ["free", "price"],
+      fuel: ["bunker", "price"],
+    };
+    const DIPLOMACY_RIGHT_OPTIONS = ["entry", "extraction", "aggression", "murder", "piracy", "mine_placement"];
+    const DIPLOMACY_INTEL_OPTIONS = ["both", "resources", "mines"];
+
+    // Treaty type to relevant clause mapping for UI filtering
+    const TREATY_TYPE_CLAUSE_MAP = {
+      propose: DIPLOMACY_CLAUSE_TYPES,
+      counter: DIPLOMACY_CLAUSE_TYPES,
+      declare_war: ["war_pact", "claim", "acknowledge_claim"],
+      declare_grant: ["signing_payment", "tribute", "free_text", "claim"],
+      declare_embargo: ["claim", "free_text", "territorial_access"],
+      declare_proclamation: ["free_text", "claim", "chart_sharing"],
+      amend_terms: DIPLOMACY_CLAUSE_TYPES,
+    };
+
+    // Schema map for inspector
+    const DIPLOMACY_SCHEMA_MAP = {
+      'panel-current-treaties': 'diplomacy.list_current',
+      'panel-view-treaty': 'diplomacy.view_uuid',
+      'panel-public-treaties': 'diplomacy.browse_public',
+      'panel-propose-treaty': 'diplomacy.propose_treaty',
+      'panel-counter-treaty': 'diplomacy.counter_treaty',
+      'panel-ratify-treaty': 'diplomacy.ratify_treaty',
+      'panel-end-war': 'diplomacy.end_war',
+      'panel-declare-war': 'diplomacy.declare_war',
+      'panel-declare-grant': 'diplomacy.declare_grant',
+      'panel-declare-embargo': 'diplomacy.declare_embargo',
+      'panel-declare-proclamation': 'diplomacy.declare_proclamation',
+      'panel-amend-parties': 'diplomacy.amend_add_parties',
+      'panel-amend-terms': 'diplomacy.amend_change_terms',
+      'panel-revoke-treaty': 'diplomacy.revoke_treaty',
+      'panel-respond-manage': 'diplomacy.respond_manage',
+      'panel-declare-war-back': 'diplomacy.declare_war_back',
+    };
+
+    function esc(str) {
+      return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+    }
+
+    function switchDiplomacyTab(tabBtn) {
+      const targetId = tabBtn.getAttribute('data-tab-target');
+      const tabs = document.querySelectorAll('.diplomacy-tab-btn');
+      const panels = document.querySelectorAll('.diplomacy-panel');
+
+      tabs.forEach(t => {
+        const isTarget = t === tabBtn;
+        t.classList.toggle('active', isTarget);
+        if (isTarget) {
+          t.style.borderColor = 'var(--accent)';
+          t.style.background = 'var(--accent)';
+          t.style.color = '#fff';
+        } else {
+          t.style.borderColor = 'transparent';
+          t.style.background = 'transparent';
+          t.style.color = 'var(--text-dim)';
+        }
+      });
+
+      panels.forEach(p => {
+        if (p.id === targetId) {
+          p.removeAttribute('hidden');
+        } else {
+          p.setAttribute('hidden', '');
+        }
+      });
+
+      // Update inspector
+      const inspectorTab = document.getElementById('diplomacyInspectorTab');
+      const inspectorSchema = document.getElementById('diplomacyInspectorSchema');
+      if (inspectorTab) {
+        const label = tabBtn.querySelector('span:last-child');
+        if (label) inspectorTab.textContent = label.textContent;
+      }
+      if (inspectorSchema && DIPLOMACY_SCHEMA_MAP[targetId]) {
+        inspectorSchema.textContent = DIPLOMACY_SCHEMA_MAP[targetId];
+      }
+
+      // Load clause builders for relevant panels
+      if (targetId === 'panel-propose-treaty') {
+        buildClauseUI('dipProp', 'propose');
+      } else if (targetId === 'panel-counter-treaty') {
+        buildClauseUI('dipCounter', 'counter');
+      } else if (targetId === 'panel-amend-terms') {
+        buildClauseUI('dipAmendTerms', 'amend_terms');
+      }
+    }
+
+    function toggleDiplomacyDebugMode() {
+      diplomacyDebugMode = document.getElementById('diplomacyDebugMode').checked;
+      // Rebuild clause UIs to show/hide fields
+      const activeTab = document.querySelector('.diplomacy-tab-btn.active');
+      if (activeTab) {
+        const targetId = activeTab.getAttribute('data-tab-target');
+        if (targetId === 'panel-propose-treaty') {
+          buildClauseUI('dipProp', 'propose');
+        } else if (targetId === 'panel-counter-treaty') {
+          buildClauseUI('dipCounter', 'counter');
+        } else if (targetId === 'panel-amend-terms') {
+          buildClauseUI('dipAmendTerms', 'amend_terms');
+        }
+      }
+    }
+
+    function buildClauseUI(prefix, treatyType) {
+      const container = document.getElementById(prefix + 'Clauses');
+      if (!container) return;
+
+      const relevantClauses = TREATY_TYPE_CLAUSE_MAP[treatyType] || DIPLOMACY_CLAUSE_TYPES;
+      let html = '';
+
+      for (const type of relevantClauses) {
+        const fields = DIPLOMACY_CLAUSE_FIELD_MAP[type] || [];
+        const isDebug = diplomacyDebugMode;
+        const shouldShow = isDebug || fields.length > 0 || ['defense_pact', 'war_pact', 'trade_intel_sharing', 'shipping_contracts', 'chart_sharing'].includes(type);
+
+        if (!shouldShow) continue;
+
+        html += '<div style="border:1px solid var(--border);border-radius:8px;padding:12px;background:var(--bg-input);margin-bottom:8px">';
+        html += '<label style="font-size:12px;color:var(--text);display:flex;align-items:center;gap:10px;cursor:pointer">';
+        html += '<input type="checkbox" id="' + prefix + '-cb-' + type + '" onchange="toggleClauseFields(\'' + prefix + '\',\'' + type + '\')" style="accent-color: var(--accent);">';
+        html += '<span style="font-weight:500;text-transform:capitalize">' + esc(type.replace(/_/g, ' ')) + '</span>';
+        if (fields.length) {
+          html += '<span style="color:var(--text-dim);font-size:11px;margin-left:auto">' + esc(fields.join(', ')) + '</span>';
+        } else {
+          html += '<span style="color:var(--text-dim);font-size:11px;margin-left:auto">no fields</span>';
+        }
+        html += '</label>';
+        html += '<div id="' + prefix + '-fields-' + type + '" style="display:none;margin-top:10px;margin-left:28px">';
+
+        for (const f of fields) {
+          html += '<div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">';
+          html += '<span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">' + esc(f) + '</span>';
+          html += '<div style="flex:1;min-width:180px">' + renderDiplomacyFieldHtml(prefix, type, f) + '</div>';
+          html += '</div>';
+        }
+        html += '</div></div>';
+      }
+      container.innerHTML = html;
+    }
+
+    function renderDiplomacyFieldHtml(prefix, type, field) {
+      const id = prefix + '-' + type + '-' + field;
+      if (field === 'intel') {
+        return '<select id="' + id + '" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px">' +
+          DIPLOMACY_INTEL_OPTIONS.map(o => '<option value="' + o + '">' + o + '</option>').join('') + '</select>';
+      }
+      if (field === 'mode') {
+        const opts = DIPLOMACY_MODE_OPTIONS[type] || ['free', 'rate', 'normal', 'price', 'bunker'];
+        return '<select id="' + id + '" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px">' +
+          opts.map(o => '<option value="' + o + '">' + o + '</option>').join('') + '</select>';
+      }
+      if (field === 'services') {
+        return '<div style="display:flex;flex-wrap:wrap;gap:8px">' +
+          DIPLOMACY_SERVICE_LIST.map(s => '<label style="font-size:11px;color:var(--text-dim);cursor:pointer;display:flex;align-items:center;gap:4px"><input type="checkbox" id="' + prefix + '-' + type + '-svc-' + s + '" style="accent-color:var(--accent);"> ' + s + '</label>').join('') +
+          '</div>';
+      }
+      if (field === 'right') {
+        return '<select id="' + id + '" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px">' +
+          DIPLOMACY_RIGHT_OPTIONS.map(o => '<option value="' + o + '">' + o + '</option>').join('') + '</select>';
+      }
+      if (field === 'laws') {
+        return '<textarea id="' + id + '" placeholder="JSON array of law objects: [{type,fine,effective_at},...]" style="width:100%;min-height:80px;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:11px;font-family:monospace;resize:vertical"></textarea>';
+      }
+      if (field === 'systems' || field === 'system_names' || field === 'recipients') {
+        return '<input type="text" id="' + id + '" placeholder="Comma-separated list" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px" title="Comma-separated list">';
+      }
+      const isNumber = ['credits', 'price', 'fee_bps'].includes(field);
+      return '<input type="' + (isNumber ? 'number' : 'text') + '" id="' + id + '" placeholder="' + esc(field) + '" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px"' + (isNumber ? ' min="0"' : '') + '>';
+    }
+
+    function toggleClauseFields(prefix, type) {
+      const cb = document.getElementById(prefix + '-cb-' + type);
+      const div = document.getElementById(prefix + '-fields-' + type);
+      if (div) div.style.display = (cb && cb.checked) ? 'block' : 'none';
+    }
+
+    function collectClauses(prefix) {
+      const clauses = [];
+      for (const type of DIPLOMACY_CLAUSE_TYPES) {
+        const cb = document.getElementById(prefix + '-cb-' + type);
+        if (!cb || !cb.checked) continue;
+        const clause = { type: type };
+        const fields = DIPLOMACY_CLAUSE_FIELD_MAP[type] || [];
+        for (const f of fields) {
+          if (f === 'services') {
+            const svcs = [];
+            for (const s of DIPLOMACY_SERVICE_LIST) {
+              const el = document.getElementById(prefix + '-' + type + '-svc-' + s);
+              if (el && el.checked) svcs.push(s);
+            }
+            if (svcs.length) clause.services = svcs;
+          } else if (f === 'systems' || f === 'system_names' || f === 'recipients') {
+            const el = document.getElementById(prefix + '-' + type + '-' + f);
+            if (!el) continue;
+            const raw = String(el.value || '').trim();
+            if (!raw) continue;
+            clause[f] = raw.split(',').map(s => s.trim()).filter(s => s);
+          } else if (f === 'laws') {
+            const el = document.getElementById(prefix + '-' + type + '-' + f);
+            if (!el) continue;
+            const raw = String(el.value || '').trim();
+            if (!raw) continue;
+            try {
+              clause[f] = JSON.parse(raw);
+            } catch (e) {
+              throw new Error(type + '.laws must be valid JSON array');
+            }
+          } else if (f === 'right') {
+            const el = document.getElementById(prefix + '-' + type + '-' + f);
+            if (!el) continue;
+            const raw = String(el.value || '').trim();
+            if (!raw) continue;
+            clause[f] = raw;
+          } else {
+            const el = document.getElementById(prefix + '-' + type + '-' + f);
+            if (!el) continue;
+            const raw = String(el.value || '').trim();
+            if (!raw) continue;
+            if (['credits', 'price', 'fee_bps'].includes(f)) {
+              const n = parseInt(raw, 10);
+              if (Number.isNaN(n)) throw new Error(type + '.' + f + ' must be a number');
+              clause[f] = n;
+            } else {
+              clause[f] = raw;
+            }
+          }
+        }
+        clauses.push(clause);
+      }
+      return clauses;
+    }
+
+    function validateClauses(clauses) {
+      for (const c of clauses) {
+        if (c.type === 'free_text' && !c.text) return 'free_text requires text';
+        if (c.type === 'service_access' && (!Array.isArray(c.services) || c.services.length === 0)) return 'service_access requires at least one service';
+        if ((c.type === 'signing_payment' || c.type === 'tribute') && (!Number.isInteger(c.credits) || c.credits < 1)) return c.type + ' requires credits >= 1';
+        if ((c.type === 'signing_payment' || c.type === 'tribute') && !c.grantor) return c.type + ' requires grantor (payer)';
+        if ((c.base_id || c.gate_id) && !c.grantor) return c.type + ': grantor is required when base_id/gate_id is set';
+        if (c.type === 'facility_building' && c.mode === 'rate' && (!Number.isInteger(c.price) || c.price < 1)) return 'facility_building rate requires price >= 1';
+        if (c.type === 'facility_use' && c.mode === 'price' && (!Number.isInteger(c.price) || c.price < 1)) return 'facility_use price requires price >= 1';
+        if (c.type === 'fuel' && c.mode === 'price' && (!Number.isInteger(c.price) || c.price < 1)) return 'fuel price requires price >= 1';
+        if (c.type === 'repair_price' && c.price !== undefined && (!Number.isInteger(c.price) || c.price < 0)) return 'repair_price price must be integer >= 0';
+        if (c.type === 'gate_access' && c.price !== undefined && (!Number.isInteger(c.price) || c.price < 0)) return 'gate_access price must be integer >= 0';
+        if (c.type === 'market_fee' && (c.fee_bps === undefined || !Number.isInteger(c.fee_bps) || c.fee_bps < 0 || c.fee_bps > 1000)) return 'market_fee requires fee_bps 0-1000';
+        if (c.type === 'claim' && (!Array.isArray(c.systems) || c.systems.length === 0)) return 'claim requires at least one system';
+      }
+      return '';
+    }
+
+    function updateDiplomacyBotSelect() {
+      // This will be populated by the parent window via postMessage
+    }
+
+    function onDiplomacyBotChange() {
+      const select = document.getElementById('diplomacyBotSelect');
+      diplomacySelectedBot = select.value || null;
+      if (diplomacySelectedBot) {
+        refreshDiplomacyData();
+      } else {
+        clearDiplomacyData();
+      }
+    }
+
+    function clearDiplomacyData() {
+      diplomacyTreaties = [];
+      const list = document.getElementById('diplomacyTreatyList');
+      if (list) list.innerHTML = '<div class="diplomacy-empty" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:40px;text-align:center;color:var(--text-dim)"><span style="font-size:48px;margin-bottom:16px">📜</span><div style="font-size:16px;font-weight:500;color:var(--text);margin-bottom:8px">No Treaties Loaded</div><div style="font-size:13px">Select a bot and click Refresh to load treaties</div></div>';
+      const count = document.getElementById('diplomacyTreatyCount');
+      if (count) count.textContent = '0 Active';
+      const quickUuids = document.getElementById('diplomacyQuickUuids');
+      if (quickUuids) quickUuids.innerHTML = '<div class="diplomacy-empty" style="padding:16px;text-align:center;color:var(--text-dim);font-size:12px">Load treaties to see quick references</div>';
+      const relations = document.getElementById('diplomacyFactionRelations');
+      if (relations) relations.innerHTML = '<div class="diplomacy-empty" style="padding:16px;text-align:center;color:var(--text-dim);font-size:12px">Select a bot to see faction relations</div>';
+    }
+
+    async function refreshDiplomacyData() {
+      if (!diplomacySelectedBot) return;
+      const btn = event?.target?.closest('button');
+      if (btn) btn.disabled = true;
+
+      try {
+        const res = await fetch('/api/faction/diplomacy?treaties=1&relations=1', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: diplomacySelectedBot })
+        });
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+
+        diplomacyTreaties = data.treaties || [];
+        renderTreatyList(data.treaties || []);
+        renderQuickUuids(data.treaties || []);
+        renderFactionRelations(data.relations || {});
+
+        if (btn) btn.disabled = false;
+      } catch (e) {
+        console.error('Failed to load diplomacy data:', e);
+        if (btn) btn.disabled = false;
+        alert('Failed to load diplomacy data: ' + e.message);
+      }
+    }
+
+    function renderTreatyList(treaties) {
+      const container = document.getElementById('diplomacyTreatyList');
+      const countEl = document.getElementById('diplomacyTreatyCount');
+      if (!container) return;
+
+      if (countEl) {
+        const activeCount = treaties.filter(t => t.status === 'active').length;
+        countEl.textContent = activeCount + ' Active';
+      }
+
+      if (!treaties || treaties.length === 0) {
+        container.innerHTML = '<div class="diplomacy-empty" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:40px;text-align:center;color:var(--text-dim)"><span style="font-size:48px;margin-bottom:16px">📜</span><div style="font-size:16px;font-weight:500;color:var(--text);margin-bottom:8px">No Treaties Found</div><div style="font-size:13px">No treaties for this faction</div></div>';
+        return;
+      }
+
+      container.innerHTML = treaties.map(t => {
+        const statusColors = {
+          active: 'var(--green)',
+          pending: 'var(--yellow)',
+          expired: 'var(--text-dim)',
+          revoked: 'var(--red)',
+          embargo: 'var(--orange)',
+        };
+        const statusColor = statusColors[t.status] || 'var(--text-dim)';
+        const parties = (t.parties || []).map(p => esc(p.name || p.faction_name || p.faction_id || p)).join(', ');
+        const typeLabel = t.treaty_type ? t.treaty_type.replace(/_/g, ' ') : 'Treaty';
+
+        return '<div class="treaty-row" style="padding:14px;border-radius:8px;background:var(--bg-input);border:1px solid var(--border);cursor:pointer;transition:all 0.15s" onmouseover="this.style.borderColor=\'var(--accent)\'" onmouseout="this.style.borderColor=\'var(--border)\'" onclick="loadTreatyView(\'' + esc(t.id) + '\')">' +
+          '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:6px">' +
+          '<h4 style="margin:0;font-size:14px;font-weight:600;color:var(--text-bright)">' + esc(t.name || '(unnamed)') + '</h4>' +
+          '<span style="display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:10px;font-weight:600;background:' + statusColor + '20;color:' + statusColor + ';border:1px solid ' + statusColor + '40">' + esc(t.status || 'unknown') + '</span>' +
+          '</div>' +
+          '<p style="margin:0 0 8px 0;font-size:12px;color:var(--text-dim);line-height:1.4">' + esc(t.preamble || t.description || 'No description') + '</p>' +
+          '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;font-size:11px">' +
+          '<span style="color:var(--text-dim)"><b>Type:</b> ' + esc(typeLabel) + '</span>' +
+          '<span style="color:var(--text-dim)"><b>Parties:</b> ' + (parties || 'Unknown') + '</span>' +
+          (t.ends_at ? '<span style="color:var(--text-dim)"><b>Ends:</b> ' + esc(new Date(t.ends_at * 1000).toLocaleDateString()) + '</span>' : '') +
+          '<span style="color:var(--accent);font-family:monospace;font-size:10px;margin-left:auto">' + esc(t.id) + '</span>' +
+          '</div>' +
+          '</div>';
+      }).join('');
+    }
+
+    function renderQuickUuids(treaties) {
+      const container = document.getElementById('diplomacyQuickUuids');
+      if (!container) return;
+
+      if (!treaties || treaties.length === 0) {
+        container.innerHTML = '<div class="diplomacy-empty" style="padding:16px;text-align:center;color:var(--text-dim);font-size:12px">Load treaties to see quick references</div>';
+        return;
+      }
+
+      container.innerHTML = treaties.slice(0, 10).map(t => 
+        '<button type="button" onclick="loadTreatyView(\'' + esc(t.id) + '\')" style="text-align:left;padding:10px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px;cursor:pointer;transition:all 0.15s" onmouseover="this.style.borderColor=\'var(--accent)\';this.style.background=\'var(--bg-card)\'" onmouseout="this.style.borderColor=\'var(--border)\';this.style.background=\'var(--bg-input)\'">' +
+        '<div style="font-weight:500;margin-bottom:2px">' + esc(t.name || '(unnamed)') + '</div>' +
+        '<div style="font-family:monospace;font-size:10px;color:var(--accent)">' + esc(t.id).substring(0, 36) + '</div>' +
+        '</button>'
+      ).join('');
+    }
+
+    function renderFactionRelations(relations) {
+      const container = document.getElementById('diplomacyFactionRelations');
+      if (!container) return;
+
+      const allies = relations.allies || [];
+      const enemies = relations.enemies || [];
+      const wars = relations.wars || [];
+
+      let html = '';
+
+      if (allies.length > 0) {
+        html += '<div style="margin-bottom:12px"><div style="font-size:10px;font-weight:600;color:var(--green);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px">Allies (' + allies.length + ')</div>';
+        html += '<div style="display:flex;flex-wrap:wrap;gap:4px">' + allies.map(a => '<span style="padding:2px 8px;border-radius:999px;font-size:11px;background:var(--green)20;color:var(--green);border:1px solid var(--green)40">' + esc(a.name || a.faction_name || a.faction_id || a) + '</span>').join('') + '</div></div>';
+      }
+
+      if (enemies.length > 0) {
+        html += '<div style="margin-bottom:12px"><div style="font-size:10px;font-weight:600;color:var(--red);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px">Enemies (' + enemies.length + ')</div>';
+        html += '<div style="display:flex;flex-wrap:wrap;gap:4px">' + enemies.map(e => '<span style="padding:2px 8px;border-radius:999px;font-size:11px;background:var(--red)20;color:var(--red);border:1px solid var(--red)40">' + esc(e.name || e.faction_name || e.faction_id || e) + '</span>').join('') + '</div></div>';
+      }
+
+      if (wars.length > 0) {
+        html += '<div style="margin-bottom:12px"><div style="font-size:10px;font-weight:600;color:var(--orange);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px">Wars (' + wars.length + ')</div>';
+        html += '<div style="display:flex;flex-direction:column;gap:4px">' + wars.map(w => '<div style="padding:8px;border-radius:6px;background:var(--orange)10;border:1px solid var(--orange)30;font-size:11px"><div style="font-weight:600;color:var(--orange)">' + esc(w.name || '(unnamed)') + '</div><div style="color:var(--text-dim)">vs ' + esc(w.target_faction_name || w.faction_name || '?') + (w.target_faction_tag ? ' [' + esc(w.target_faction_tag) + ']' : '') + '</div><div style="color:var(--text-dim);font-size:10px">Our kills: <b style="color:var(--green)">' + (w.our_kills || 0).toLocaleString() + '</b> | Their kills: <b style="color:var(--red)">' + (w.their_kills || 0).toLocaleString() + '</b></div></div>').join('') + '</div></div>';
+      }
+
+      if (!allies.length && !enemies.length && !wars.length) {
+        html = '<div class="diplomacy-empty" style="padding:16px;text-align:center;color:var(--text-dim);font-size:12px">No faction relations data</div>';
+      }
+
+      container.innerHTML = html;
+    }
+
+    function loadTreatyView(uuid) {
+      const viewTab = document.querySelector('.diplomacy-tab-btn[data-tab-target="panel-view-treaty"]');
+      if (viewTab) switchDiplomacyTab(viewTab);
+      const input = document.getElementById('diplomacyUuidInput');
+      if (input) input.value = uuid;
+      lookupTreatyByUuid();
+    }
+
+    async function lookupTreatyByUuid() {
+      const input = document.getElementById('diplomacyUuidInput');
+      const uuid = input?.value?.trim();
+      if (!uuid) return alert('Enter a treaty UUID');
+
+      const view = document.getElementById('diplomacyTreatyView');
+      if (view) view.style.display = 'none';
+
+      try {
+        const res = await fetch('/api/faction/diplomacy?view=1', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: diplomacySelectedBot, treaty_id: uuid })
+        });
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+
+        const t = data.treaty;
+        if (!t) throw new Error('Treaty not found');
+
+        document.getElementById('diplomacyViewTitle').textContent = t.name || '(unnamed)';
+        document.getElementById('diplomacyViewStatus').textContent = (t.status || 'unknown').toUpperCase();
+        document.getElementById('diplomacyViewStatus').style.background = (t.status === 'active' ? 'var(--green)' : t.status === 'pending' ? 'var(--yellow)' : 'var(--red)') + '30';
+        document.getElementById('diplomacyViewStatus').style.color = t.status === 'active' ? 'var(--green)' : t.status === 'pending' ? 'var(--yellow)' : 'var(--red)';
+        document.getElementById('diplomacyViewStatus').style.border = '1px solid ' + (t.status === 'active' ? 'var(--green)' : t.status === 'pending' ? 'var(--yellow)' : 'var(--red)') + '60';
+
+        const parties = (t.parties || []).map(p => esc(p.name || p.faction_name || p.faction_id || p)).join(', ');
+        document.getElementById('diplomacyViewSignatories').textContent = parties || 'Unknown';
+        document.getElementById('diplomacyViewCycle').textContent = t.starts_at ? new Date(t.starts_at * 1000).toLocaleDateString() + ' - ' + (t.ends_at ? new Date(t.ends_at * 1000).toLocaleDateString() : 'indefinite') : 'Unknown';
+        document.getElementById('diplomacyViewType').textContent = (t.treaty_type || 'treaty').replace(/_/g, ' ');
+        document.getElementById('diplomacyViewParties').textContent = (t.parties || []).length + ' parties';
+
+        const clausesHtml = (t.clauses || []).map(c => {
+          const fields = Object.entries(c).filter(([k]) => k !== 'type').map(([k, v]) => '<b>' + k + ':</b> ' + (Array.isArray(v) ? v.join(', ') : JSON.stringify(v))).join('; ');
+          return '<div style="margin-bottom:6px;padding:8px;background:var(--bg-input);border-radius:6px;border:1px solid var(--border)"><span style="font-weight:600;text-transform:capitalize;color:var(--accent)">' + c.type.replace(/_/g, ' ') + '</span>' + (fields ? '<span style="color:var(--text-dim);margin-left:8px;font-size:12px">' + fields + '</span>' : '') + '</div>';
+        }).join('');
+        document.getElementById('diplomacyViewClauses').innerHTML = clausesHtml || '<div style="color:var(--text-dim);font-style:italic">No clauses</div>';
+
+        if (view) view.style.display = 'flex';
+      } catch (e) {
+        console.error('Failed to load treaty:', e);
+        alert('Failed to load treaty: ' + e.message);
+      }
+    }
+
+    // Form handlers
+    async function proposeTreatyFromPanel() {
+      if (!diplomacySelectedBot) return alert('Select a bot first');
+      const clauses = collectClauses('dipProp');
+      const err = validateClauses(clauses);
+      if (err) return alert(err);
+      if (clauses.length === 0) return alert('Select at least one clause');
+
+      const payload = {
+        username: diplomacySelectedBot,
+        target: document.getElementById('dipPropTarget').value.trim(),
+        additional_targets: document.getElementById('dipPropAdditional').value.trim() || undefined,
+        name: document.getElementById('dipPropName').value.trim() || undefined,
+        duration_days: parseInt(document.getElementById('dipPropDuration').value) || 0,
+        co_signer_ids: document.getElementById('dipPropCosigners').value.trim() || undefined,
+        preamble: document.getElementById('dipPropPreamble').value.trim() || undefined,
+        closing: document.getElementById('dipPropClosing').value.trim() || undefined,
+        public: document.getElementById('dipPropPublic').checked,
+        clauses: clauses,
+      };
+
+      try {
+        const res = await fetch('/api/faction/diplomacy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'propose', ...payload })
+        });
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+        alert('Treaty proposed successfully!');
+        refreshDiplomacyData();
+      } catch (e) {
+        alert('Failed to propose treaty: ' + e.message);
+      }
+    }
+
+    async function counterTreatyFromPanel() {
+      if (!diplomacySelectedBot) return alert('Select a bot first');
+      const clauses = collectClauses('dipCounter');
+      const err = validateClauses(clauses);
+      if (err) return alert(err);
+
+      const payload = {
+        username: diplomacySelectedBot,
+        treaty_id: document.getElementById('dipCounterUuid').value.trim(),
+        name: document.getElementById('dipCounterName').value.trim() || undefined,
+        duration_days: parseInt(document.getElementById('dipCounterDuration').value) || 0,
+        drop_faction_ids: document.getElementById('dipCounterDropFactions').value.trim() || undefined,
+        preamble: document.getElementById('dipCounterPreamble').value.trim() || undefined,
+        closing: document.getElementById('dipCounterClosing').value.trim() || undefined,
+        public: document.getElementById('dipCounterPublic').checked,
+        clauses: clauses,
+      };
+
+      if (!payload.treaty_id) return alert('Treaty UUID is required');
+
+      try {
+        const res = await fetch('/api/faction/diplomacy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'counter', ...payload })
+        });
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+        alert('Counter treaty sent!');
+        refreshDiplomacyData();
+      } catch (e) {
+        alert('Failed to counter treaty: ' + e.message);
+      }
+    }
+
+    async function ratifyTreatyFromPanel() {
+      if (!diplomacySelectedBot) return alert('Select a bot first');
+      const uuid = document.getElementById('dipRatifyUuid').value.trim();
+      if (!uuid) return alert('Treaty UUID is required');
+
+      try {
+        const res = await fetch('/api/faction/diplomacy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'ratify',
+            username: diplomacySelectedBot,
+            treaty_id: uuid,
+            note: document.getElementById('dipRatifyNote').value.trim() || undefined,
+          })
+        });
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+        alert('Treaty ratified!');
+        refreshDiplomacyData();
+      } catch (e) {
+        alert('Failed to ratify: ' + e.message);
+      }
+    }
+
+    async function endWarFromPanel() {
+      if (!diplomacySelectedBot) return alert('Select a bot first');
+      const warId = document.getElementById('dipEndWarId').value.trim();
+      if (!warId) return alert('War ID is required');
+
+      try {
+        const res = await fetch('/api/faction/diplomacy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'end_war',
+            username: diplomacySelectedBot,
+            war_id: warId,
+            terms: document.getElementById('dipEndWarTerms').value.trim() || undefined,
+          })
+        });
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+        alert('Peace settlement proposed!');
+        refreshDiplomacyData();
+      } catch (e) {
+        alert('Failed to end war: ' + e.message);
+      }
+    }
+
+    async function declareWarFromPanel() {
+      if (!diplomacySelectedBot) return alert('Select a bot first');
+      const target = document.getElementById('dipDeclareWarTarget').value.trim();
+      const name = document.getElementById('dipDeclareWarName').value.trim();
+      if (!target || !name) return alert('Target and Name are required');
+
+      try {
+        const res = await fetch('/api/faction/diplomacy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'declare_war',
+            username: diplomacySelectedBot,
+            target_faction: target,
+            name: name,
+            reason: document.getElementById('dipDeclareWarReason').value.trim() || undefined,
+          })
+        });
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+        alert('War declared!');
+        refreshDiplomacyData();
+      } catch (e) {
+        alert('Failed to declare war: ' + e.message);
+      }
+    }
+
+    async function declareGrantFromPanel() {
+      if (!diplomacySelectedBot) return alert('Select a bot first');
+      const target = document.getElementById('dipGrantTarget').value.trim();
+      const allocation = document.getElementById('dipGrantAllocation').value.trim();
+      if (!target || !allocation) return alert('Target and Allocation are required');
+
+      try {
+        const res = await fetch('/api/faction/diplomacy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'declare_grant',
+            username: diplomacySelectedBot,
+            target_faction: target,
+            allocation: allocation,
+            notes: document.getElementById('dipGrantNotes').value.trim() || undefined,
+          })
+        });
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+        alert('Grant declared!');
+        refreshDiplomacyData();
+      } catch (e) {
+        alert('Failed to declare grant: ' + e.message);
+      }
+    }
+
+    async function declareEmbargoFromPanel() {
+      if (!diplomacySelectedBot) return alert('Select a bot first');
+      const target = document.getElementById('dipEmbargoTarget').value.trim();
+      if (!target) return alert('Target is required');
+
+      try {
+        const res = await fetch('/api/faction/diplomacy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'declare_embargo',
+            username: diplomacySelectedBot,
+            target_faction: target,
+            restrictions: document.getElementById('dipEmbargoRestrictions').value.trim() || undefined,
+          })
+        });
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+        alert('Embargo enacted!');
+        refreshDiplomacyData();
+      } catch (e) {
+        alert('Failed to declare embargo: ' + e.message);
+      }
+    }
+
+    async function declareProclamationFromPanel() {
+      if (!diplomacySelectedBot) return alert('Select a bot first');
+      const headline = document.getElementById('dipProcHeadline').value.trim();
+      if (!headline) return alert('Headline is required');
+
+      try {
+        const res = await fetch('/api/faction/diplomacy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'declare_proclamation',
+            username: diplomacySelectedBot,
+            headline: headline,
+            text: document.getElementById('dipProcText').value.trim() || undefined,
+          })
+        });
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+        alert('Proclamation published!');
+        refreshDiplomacyData();
+      } catch (e) {
+        alert('Failed to publish proclamation: ' + e.message);
+      }
+    }
+
+    async function amendTreatyInviteFromPanel() {
+      if (!diplomacySelectedBot) return alert('Select a bot first');
+      const uuid = document.getElementById('dipAmendPartiesUuid').value.trim();
+      const factions = document.getElementById('dipAmendPartiesFactions').value.trim();
+      if (!uuid || !factions) return alert('Treaty UUID and Factions are required');
+
+      try {
+        const res = await fetch('/api/faction/diplomacy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'amend_invite',
+            username: diplomacySelectedBot,
+            treaty_id: uuid,
+            add_faction_ids: factions.split(',').map(s => s.trim()).filter(s => s),
+          })
+        });
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+        alert('Party amendment submitted!');
+        refreshDiplomacyData();
+      } catch (e) {
+        alert('Failed to amend treaty: ' + e.message);
+      }
+    }
+
+    async function amendTreatyTermsFromPanel() {
+      if (!diplomacySelectedBot) return alert('Select a bot first');
+      const clauses = collectClauses('dipAmendTerms');
+      const err = validateClauses(clauses);
+      if (err) return alert(err);
+
+      const uuid = document.getElementById('dipAmendTermsUuid').value.trim();
+      if (!uuid) return alert('Treaty UUID is required');
+
+      try {
+        const res = await fetch('/api/faction/diplomacy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'amend_terms',
+            username: diplomacySelectedBot,
+            treaty_id: uuid,
+            name: document.getElementById('dipAmendTermsName').value.trim() || undefined,
+            duration_days: document.getElementById('dipAmendTermsDuration').value ? parseInt(document.getElementById('dipAmendTermsDuration').value) : undefined,
+            preamble: document.getElementById('dipAmendTermsPreamble').value.trim() || undefined,
+            closing: document.getElementById('dipAmendTermsClosing').value.trim() || undefined,
+            public: document.getElementById('dipAmendTermsPublic').checked,
+            keep_ends_at: document.getElementById('dipAmendTermsKeepEnd').checked,
+            clauses: clauses.length > 0 ? clauses : undefined,
+          })
+        });
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+        alert('Term amendment proposed!');
+        refreshDiplomacyData();
+      } catch (e) {
+        alert('Failed to amend terms: ' + e.message);
+      }
+    }
+
+    async function revokeTreatyFromPanel() {
+      if (!diplomacySelectedBot) return alert('Select a bot first');
+      const uuid = document.getElementById('dipRevokeUuid').value.trim() || document.getElementById('dipManageId').value.trim();
+      if (!uuid) return alert('Treaty UUID is required');
+
+      if (!confirm('Revoke/denounce this treaty? This action cannot be undone.')) return;
+
+      try {
+        const res = await fetch('/api/faction/diplomacy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'revoke',
+            username: diplomacySelectedBot,
+            treaty_id: uuid,
+            reason: document.getElementById('dipRevokeReason').value.trim() || undefined,
+          })
+        });
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+        alert('Treaty revoked!');
+        refreshDiplomacyData();
+      } catch (e) {
+        alert('Failed to revoke treaty: ' + e.message);
+      }
+    }
+
+    async function acceptTreatyFromPanel() {
+      if (!diplomacySelectedBot) return alert('Select a bot first');
+      const uuid = document.getElementById('dipManageId').value.trim();
+      if (!uuid) return alert('Treaty ID is required');
+
+      try {
+        const res = await fetch('/api/faction/diplomacy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'accept',
+            username: diplomacySelectedBot,
+            treaty_id: uuid,
+            confirm_wars: document.getElementById('dipConfirmWars').checked,
+          })
+        });
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+        alert('Treaty accepted!');
+        refreshDiplomacyData();
+      } catch (e) {
+        alert('Failed to accept: ' + e.message);
+      }
+    }
+
+    async function declineTreatyFromPanel() {
+      if (!diplomacySelectedBot) return alert('Select a bot first');
+      const uuid = document.getElementById('dipManageId').value.trim();
+      if (!uuid) return alert('Treaty ID is required');
+
+      try {
+        const res = await fetch('/api/faction/diplomacy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'decline', username: diplomacySelectedBot, treaty_id: uuid })
+        });
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+        alert('Treaty declined!');
+        refreshDiplomacyData();
+      } catch (e) {
+        alert('Failed to decline: ' + e.message);
+      }
+    }
+
+    async function withdrawTreatyFromPanel() {
+      if (!diplomacySelectedBot) return alert('Select a bot first');
+      const uuid = document.getElementById('dipManageId').value.trim();
+      if (!uuid) return alert('Treaty ID is required');
+
+      try {
+        const res = await fetch('/api/faction/diplomacy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'withdraw', username: diplomacySelectedBot, treaty_id: uuid })
+        });
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+        alert('Treaty withdrawn!');
+        refreshDiplomacyData();
+      } catch (e) {
+        alert('Failed to withdraw: ' + e.message);
+      }
+    }
+
+    async function cancelTreatyFromPanel() {
+      if (!diplomacySelectedBot) return alert('Select a bot first');
+      const uuid = document.getElementById('dipManageId').value.trim();
+      if (!uuid) return alert('Treaty ID is required');
+
+      try {
+        const res = await fetch('/api/faction/diplomacy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'cancel', username: diplomacySelectedBot, treaty_id: uuid })
+        });
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+        alert('Left treaty!');
+        refreshDiplomacyData();
+      } catch (e) {
+        alert('Failed to cancel: ' + e.message);
+      }
+    }
+
+    async function declareWarBackFromPanel() {
+      if (!diplomacySelectedBot) return alert('Select a bot first');
+      const warId = document.getElementById('dipWarBackId').value.trim();
+      const name = document.getElementById('dipWarBackName').value.trim();
+      if (!warId || !name) return alert('War ID and Name are required');
+
+      try {
+        const res = await fetch('/api/faction/diplomacy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'declare_war_back',
+            username: diplomacySelectedBot,
+            war_id: warId,
+            name: name,
+          })
+        });
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+        alert('War declared back!');
+        refreshDiplomacyData();
+      } catch (e) {
+        alert('Failed to declare war back: ' + e.message);
+      }
+    }
+
+    // Initialize diplomacy tab event listeners
+    document.addEventListener('DOMContentLoaded', () => {
+      // Tab buttons
+      document.querySelectorAll('.diplomacy-tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => switchDiplomacyTab(btn));
+      });
+
+      // Bot select
+      const botSelect = document.getElementById('diplomacyBotSelect');
+      if (botSelect) {
+        botSelect.addEventListener('change', onDiplomacyBotChange);
+      }
+
+      // Debug mode checkbox
+      const debugCheckbox = document.getElementById('diplomacyDebugMode');
+      if (debugCheckbox) {
+        debugCheckbox.addEventListener('change', toggleDiplomacyDebugMode);
+      }
+
+      // Enter key on UUID input
+      const uuidInput = document.getElementById('diplomacyUuidInput');
+      if (uuidInput) {
+        uuidInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') lookupTreatyByUuid();
+        });
+      }
+
+      // Listen for bot list from parent window
+      window.addEventListener('message', (e) => {
+        if (e.data.type === 'diplomacyBotList') {
+          const select = document.getElementById('diplomacyBotSelect');
+          if (select) {
+            select.innerHTML = '<option value="">Select a bot with faction...</option>' +
+              e.data.bots.map(b => '<option value="' + esc(b.username) + '">' + esc(b.username) + (b.faction_name ? ' (' + esc(b.faction_name) + ')' : '') + '</option>').join('');
+          }
+        }
+      });
+
+      // Request bot list from parent
+      if (window.parent !== window) {
+        window.parent.postMessage({ type: 'requestDiplomacyBotList' }, '*');
+      }
+    });
+  </script>
+</body>
+</html>

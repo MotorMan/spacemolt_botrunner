@@ -904,6 +904,7 @@ button.primary.held {
 
 .profile-topbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   padding: 12px 20px;
@@ -953,6 +954,7 @@ button.primary.held {
 .profile-topbar .profile-actions {
   margin-left: auto;
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   align-items: center;
 }

@@ -25166,7 +25166,7 @@ function renderConsolidatedMissions() {
           .join("");
       }
 
-      const CLAUSE_TYPES = ["non_aggression","free_text","defense_pact","war_pact","end_war","intel_sharing","trade_intel_sharing","docking","service_access","facility_building","facility_use","fuel","repair_price","market_fee","gate_access","shipping_contracts","signing_payment","tribute","claim","acknowledge_claim"];
+      const CLAUSE_TYPES = ["non_aggression","free_text","defense_pact","war_pact","end_war","intel_sharing","trade_intel_sharing","docking","service_access","facility_building","facility_use","fuel","repair_price","market_fee","gate_access","shipping_contracts","signing_payment","tribute","claim","acknowledge_claim","law_code","territorial_access","chart_sharing"];
       const CLAUSE_FIELD_MAP = {
         non_aggression: ["text"],
         free_text: ["text"],
@@ -25188,6 +25188,9 @@ function renderConsolidatedMissions() {
         tribute: ["credits","grantor"],
         claim: ["systems","system_names"],
         acknowledge_claim: ["systems","system_names","grantor","recipients"],
+        law_code: ["laws"],
+        territorial_access: ["grantor","recipients","right"],
+        chart_sharing: [],
       };
       const SERVICE_LIST = ["market","refuel","repair","shipyard","crafting","salvage_yard","missions"];
       const MODE_OPTIONS = {
@@ -25207,6 +25210,8 @@ function renderConsolidatedMissions() {
         systems: { placeholder: "system IDs (comma-separated, required, no trailing comma)", type: "text" },
         system_names: { placeholder: "system names (comma-separated, optional, no trailing comma)", type: "text" },
         recipients: { placeholder: "recipient faction IDs (comma-separated)", type: "text" },
+        laws: { placeholder: "laws (JSON array of {type,fine,effective_at})", type: "text" },
+        right: { placeholder: "right: entry, extraction, aggression, murder, piracy, mine_placement", type: "text" },
       };
 
       function renderFieldHtml(prefix, type, field) {
@@ -25219,6 +25224,13 @@ function renderConsolidatedMissions() {
         }
         if (field === "services") {
           return '<div style="display:flex;gap:6px;flex-wrap:wrap">' + SERVICE_LIST.map(s => '<label style="font-size:11px;color:var(--text-dim)"><input type="checkbox" id="' + prefix + '-' + type + '-svc-' + s + '"> ' + s + '</label>').join("") + '</div>';
+        }
+        if (field === "right") {
+          const opts = ["entry","extraction","aggression","murder","piracy","mine_placement"];
+          return '<select id="' + id + '" style="background:#000;color:#fff;border:1px solid var(--border);padding:4px 6px;border-radius:4px;font-size:12px">' + opts.map(m => '<option value="' + m + '">' + m + '</option>').join("") + '</select>';
+        }
+        if (field === "laws") {
+          return '<textarea id="' + id + '" placeholder="' + esc(hint.placeholder) + '" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:4px 6px;font-size:11px;font-family:monospace;width:100%;min-width:200px;min-height:80px" title="JSON array of law objects: [{type,fine,effective_at},...]"></textarea>';
         }
         if (field === "systems" || field === "system_names" || field === "recipients") {
           return '<input type="text" id="' + id + '" placeholder="' + esc(hint.placeholder) + '" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:4px 6px;font-size:12px;width:100%;min-width:200px" title="Comma-separated list">';
@@ -25270,6 +25282,22 @@ function renderConsolidatedMissions() {
               const raw = String(el.value || "").trim();
               if (!raw) continue;
               clause[f] = raw.split(",").map(s => s.trim()).filter(s => s);
+            } else if (f === "laws") {
+              const el = document.getElementById(prefix + "-" + type + "-" + f);
+              if (!el) continue;
+              const raw = String(el.value || "").trim();
+              if (!raw) continue;
+              try {
+                clause[f] = JSON.parse(raw);
+              } catch (e) {
+                throw new Error(type + ".laws must be valid JSON array");
+              }
+            } else if (f === "right") {
+              const el = document.getElementById(prefix + "-" + type + "-" + f);
+              if (!el) continue;
+              const raw = String(el.value || "").trim();
+              if (!raw) continue;
+              clause[f] = raw;
             } else {
               const el = document.getElementById(prefix + "-" + type + "-" + f);
               if (!el) continue;
@@ -25744,7 +25772,7 @@ function renderConsolidatedMissions() {
           params.public = !!document.getElementById("treaty-declare-public")?.checked;
           if (dtype === "grant" || dtype === "proclamation") {
             const clauses = collectClauses('treaty-declare');
-            if (!clauses || clauses.length === 0) { const msg = dtype === "grant" ? "Grant declaration requires at least one clause" : "Proclamation requires at least one clause (free_text or claim)"; appendLine("system", msg); alert(msg); return; }
+            if (!clauses || clauses.length === 0) { const msg = dtype === "grant" ? "Grant declaration requires at least one clause" : "Proclamation requires at least one clause (free_text, claim, or law_code)"; appendLine("system", msg); alert(msg); return; }
             params.clauses = clauses;
           }
           const logTarget = target || "(galaxy-wide proclamation)";

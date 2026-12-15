@@ -4232,8 +4232,9 @@ async function navigateToSystemOrPathfinder(
   maxJumpMinutesOverride?: number,
 ): Promise<boolean> {
   const { bot } = ctx;
-  await bot.refreshLocation();
-  await bot.refreshStatus();
+  // Use refreshStatus(true) to force an authoritative server query.
+  // For library-backed bots, refreshLocation() only reads stale account.state cache.
+  await bot.refreshStatus(true);
   const targetLower = targetSystem.toLowerCase();
   if ((bot.system || "").toLowerCase() === targetLower) return true;
 

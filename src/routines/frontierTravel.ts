@@ -463,9 +463,12 @@ export async function travelToSystemSmart(
 
   // If nothing is reachable within the configured limits, relax them so we can
   // always find a crossing home instead of getting stranded in the frontier.
-  // Only do this when returning to a main-network system (home) — an outbound
-  // frontier target should still respect the configured limits.
-  if (pfPlan.kind === "unreachable" && cfg.enabled && !mapStore.isFrontierSystem(target)) {
+  // Also relax when crossing TO a frontier system (e.g. POI ambush) if the
+  // initial plan failed due to limits — the map may not be fully loaded yet.
+  const fromFrontier = mapStore.isFrontierSystem(from);
+  const toFrontier = mapStore.isFrontierSystem(target);
+  const crossingFrontierGap = fromFrontier !== toFrontier;
+  if (pfPlan.kind === "unreachable" && cfg.enabled && (crossingFrontierGap || !toFrontier)) {
     const relaxed = planFrontierRoute(current, target, blacklist, {
       ...pfCfg,
       maxJumps: Number.MAX_SAFE_INTEGER,

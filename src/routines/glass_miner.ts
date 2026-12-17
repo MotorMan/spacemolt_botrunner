@@ -2212,6 +2212,137 @@ async function ensureCloaked(ctx: RoutineContext, cachedModules: unknown[]): Pro
   }
 }
 
+/**
+ * Calculate the desired quantities of consumable items the glass miner needs
+ * to keep in cargo for the next mining run. Returns a map of itemId -> desiredQty.
+ */
+function calculateDesiredConsumables(settings: GlassMinerSettings, weapons: any[]): Map<string, number> {
+  const desired = new Map<string, number>();
+
+  // Repair kits
+  desired.set("repair_kit", settings.desiredRepairKits ?? 12);
+  desired.set("advanced_repair_kit", settings.desiredAdvancedRepairKits ?? 10);
+
+  // Shield charges
+  desired.set("shield_charge", settings.desiredShieldCharges ?? 20);
+
+  // Emergency warp devices
+  desired.set("emergency_warp_device", settings.desiredEmergencyWarpDevices ?? 3);
+
+  // Ammo for each weapon type
+  const weaponAmmoTypes = new Set<string>();
+  for (const w of weapons) {
+    if (w.ammoType && w.ammoType !== "none") {
+      weaponAmmoTypes.add(w.ammoType);
+    }
+  }
+  const desiredAmmoBoxes = settings.desiredAmmoBoxes ?? -1;
+  for (const ammoType of weaponAmmoTypes) {
+    const ammoIndex = catalogStore.getAmmoTypeIndex();
+    const possibleAmmo = ammoIndex[ammoType] || [];
+    if (possibleAmmo.length === 0) continue;
+
+    const weaponsUsingThisAmmo = weapons.filter(w => w.ammoType === ammoType);
+    const maxAmmoForType = weaponsUsingThisAmmo.length > 0
+      ? Math.max(...weaponsUsingThisAmmo.map(w => w.maxAmmo || 0))
+      : 0;
+    let ammoToGet: number;
+    if (maxAmmoForType > 50) {
+      ammoToGet = 20;
+    } else if (maxAmmoForType > 0) {
+      ammoToGet = 40;
+    } else {
+      ammoToGet = 30;
+    }
+    if (desiredAmmoBoxes > 0) {
+      ammoToGet = Math.min(ammoToGet, desiredAmmoBoxes);
+    }
+    // Use the first possible ammo as the representative
+    desired.set(possibleAmmo[0], ammoToGet);
+  }
+
+  // Fuel cells (minimum to keep)
+  const minFuelCells = settings.minimumFuelCells ?? 0;
+  if (minFuelCells > 0) {
+    desired.set("military_fuel_cell", minFuelCells);
+    desired.set("premium_fuel_cell", minFuelCells);
+    desired.set("fuel_cell", minFuelCells * 2);
+  }
+
+  return desired;
+}
+
+/**
+ * Smart deposit: only deposit items that exceed our desired consumable quantities.
+ * Uses bulk deposit (faction_deposit_items) for efficiency.
+ */
+async function smartDepositCargo(ctx: RoutineContext, settings: GlassMinerSettings): Promise<boolean> {
+  const { bot } = ctx;
+  
+  // Get current cargo
+  const cargoResp = await bot.exec("get_cargo");
+  if (!cargoResp.result || typeof cargoResp.result !== "object") return false;
+
+  const cResult = cargoResp.result as Record<string, unknown>;
+  const cargoItems = (
+    Array.isArray(cResult) ? cResult :
+    Array.isArray(cResult.items) ? (cResult.items as Array<Record<string, unknown>>) :
+    Array.isArray(cResult.cargo) ? (cResult.cargo as Array<Record<string, unknown>>) :
+    []
+  );
+
+  // Get weapons to calculate ammo needs
+  const weapons = await getWeaponModules(ctx);
+  const desiredConsumables = calculateDesiredConsumables(settings, weapons);
+
+  let depositedAny = false;
+  let totalDeposited = 0;
+
+  for (const item of cargoItems) {
+    const itemId = (item.item_id as string) || "";
+    const quantity = (item.quantity as number) || 0;
+    if (!itemId || quantity <= 0) continue;
+
+    const lower = itemId.toLowerCase();
+    // Never deposit fuel/energy cells
+    if (lower.includes("fuel") || lower.includes("energy_cell")) continue;
+
+    // Check if this is a consumable we want to keep
+    const desiredQty = desiredConsumables.get(itemId) ?? 0;
+    const excess = quantity - desiredQty;
+    
+    if (excess <= 0) {
+      ctx.log("trade", `Keeping ${quantity}x ${itemId} (need ${desiredQty})`);
+      continue;
+    }
+
+    const displayName = (item.name as string) || itemId;
+    // Bulk deposit excess to faction storage
+    const fResp = await bot.exec("faction_deposit_items", { item_id: itemId, quantity: excess });
+    if (!fResp.error) {
+      ctx.log("trade", `Deposited ${excess}x ${displayName} to faction storage (kept ${desiredQty})`);
+      depositedAny = true;
+      totalDeposited += excess;
+    } else {
+      // Fallback to station storage
+      const sResp = await bot.exec("deposit_items", { item_id: itemId, quantity: excess });
+      if (!sResp.error) {
+        ctx.log("trade", `Deposited ${excess}x ${displayName} to station storage (kept ${desiredQty})`);
+        depositedAny = true;
+        totalDeposited += excess;
+      } else {
+        ctx.log("warn", `Failed to deposit ${excess}x ${displayName}: ${sResp.error?.message}`);
+      }
+    }
+  }
+
+  if (depositedAny) {
+    ctx.log("trade", `Smart deposit complete: ${totalDeposited} items deposited`);
+    await bot.refreshCargo();
+  }
+  return depositedAny;
+}
+
 async function doResupply(ctx: RoutineContext, settings: GlassMinerSettings, cachedModules: unknown[]): Promise<void> {
   const { bot } = ctx;
   await ensureDocked(ctx);
@@ -2530,7 +2661,8 @@ export const glassMinerRoutine: Routine = async function* (ctx: RoutineContext) 
 
       case "AT_HOME_DEPOSIT": {
         await ensureDocked(ctx);
-        await depositNonFuelCargo(ctx);
+        // Smart deposit: keep consumables needed for next run, bulk deposit the rest
+        await smartDepositCargo(ctx, settings);
         stateData.state = "RESUPPLY";
         break;
       }

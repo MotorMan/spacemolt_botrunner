@@ -1613,6 +1613,38 @@ async function checkAndHandleNearbyThreats(
   broadcastGlassMinerHelpRequest(ctx);
   broadcastRepeaterAnnouncement(ctx);
 
+  // BRACE MODE: If 12+ repeaters detected (warp scrambling swarm), go defensive
+  // instead of attacking — we can't escape and attacking is suicide. Brace and wait
+  // for POI ambush hunters to arrive.
+  const BRACE_MODE_THRESHOLD = 12;
+  if (repeaters.length >= BRACE_MODE_THRESHOLD) {
+    ctx.log("combat", `🛡️ BRACE MODE: ${repeaters.length} repeaters detected (>= ${BRACE_MODE_THRESHOLD}) — entering defensive stance, waiting for hunter backup`);
+    
+    // Defensive actions: recharge shields, repair hull, enable cloak if available
+    await bot.refreshShip();
+    const shieldPct = bot.maxShield > 0 ? bot.shield / bot.maxShield : 1;
+    const hullPct = bot.maxHull > 0 ? bot.hull / bot.maxHull : 1;
+    const shieldThreshold = settings.shieldMonitorThresholdPct / 100;
+    const repairThreshold = settings.repairKitThresholdPct / 100;
+    
+    if (bot.maxShield > 0 && shieldPct <= shieldThreshold) {
+      ctx.log("combat", `🛡️ Brace: Shields at ${Math.round(shieldPct * 100)}% — recharging`);
+      await topUpShields(ctx, settings.shieldRechargePct / 100);
+    }
+    if (hullPct <= repairThreshold) {
+      ctx.log("combat", `🛠️ Brace: Hull at ${Math.round(hullPct * 100)}% — using repair kits`);
+      await useRepairKits(ctx);
+    }
+    
+    // Try to enable cloaking for extra survivability
+    if (settings.enableCloak && !bot.isCloaked) {
+      await enableCloakingIfPossible(ctx);
+    }
+    
+    // Don't engage — just survive and wait for help
+    return true;
+  }
+
   for (const repeater of repeaters) {
     const info = detectRepeater(repeater);
     ctx.log("combat", `  Repeater: ${info.name} (variant: ${info.variant}, tier: ${info.tier})`);

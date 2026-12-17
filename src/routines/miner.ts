@@ -3989,9 +3989,13 @@ if (shouldAbandon) {
     // If the miner has deep core capability, restrict mining to deep core ores only
     // This prevents deep core miners from being assigned to mundane regular ores
     // During field_test mission, only extractor is required
+    // EXCEPTION: If user explicitly specified a target ore (targetOre or targetDeepCore in settings),
+    // respect that choice and search for it in deep-core-accessible POIs (hidden POIs).
+    // This allows mining regular ores that only exist in hidden POIs.
     if (deepCoreCap.canMineVisibleDeepCore) {
-      // If current target is not a deep core ore, search for one
-      if (effectiveTarget && !isDeepCoreOre(effectiveTarget)) {
+      const isExplicitUserTarget = hasGlobalTarget && (settings.targetOre === effectiveTarget || settings.targetDeepCore === effectiveTarget);
+      // If current target is not a deep core ore, search for one (unless explicitly set by user)
+      if (effectiveTarget && !isDeepCoreOre(effectiveTarget) && !isExplicitUserTarget) {
         ctx.log("mining", `Deep core miner detected — restricting to deep core ores only`);
         ctx.log("mining", `Target ${effectiveTarget} is NOT a deep core ore — searching for deep core target`);
         effectiveTarget = "";
@@ -4000,6 +4004,8 @@ if (shouldAbandon) {
           await failMiningSession(bot.username, "Not a deep core ore");
           recoveredSession = null;
         }
+      } else if (effectiveTarget && !isDeepCoreOre(effectiveTarget) && isExplicitUserTarget) {
+        ctx.log("mining", `Deep core miner: respecting explicit user target "${effectiveTarget}" — will search in deep-core POIs`);
       } else if (effectiveTarget && isDeepCoreOre(effectiveTarget)) {
         // Check if deep core quota is met
         const settings = await getMinerSettings(bot.username);
@@ -6627,14 +6633,18 @@ if (miningType === "gas") return isGasCloudPoi(poi?.type || "");
         lastPoiCheck = now;
 
         // DEEP CORE GUARD: Verify we're still mining a deep core ore if we have deep core equipment
-        const deepCoreCap = await getDeepCoreCapability(ctx, fieldTestActive);
-        if (deepCoreCap.canMineVisibleDeepCore && isDeepCoreOre(effectiveTarget)) {
+        // EXCEPTION: Allow explicit user targets (targetOre/targetDeepCore) even if not deep core ores
+        const deepCoreCapGuard = await getDeepCoreCapability(ctx, fieldTestActive);
+        const isExplicitUserTargetGuard = hasGlobalTarget && (settings.targetOre === effectiveTarget || settings.targetDeepCore === effectiveTarget);
+        if (deepCoreCapGuard.canMineVisibleDeepCore && isDeepCoreOre(effectiveTarget)) {
           ctx.log("mining", `Deep core guard check: confirming still on deep core task (${effectiveTarget})`);
-        } else if (deepCoreCap.canMineVisibleDeepCore && !isDeepCoreOre(effectiveTarget)) {
+        } else if (deepCoreCapGuard.canMineVisibleDeepCore && !isDeepCoreOre(effectiveTarget) && !isExplicitUserTargetGuard) {
           ctx.log("warn", `Deep core miner is NOT on a deep core target! Current target: ${effectiveTarget} — this should not happen, will re-select target`);
           // Force re-selection of target on next cycle
           targetResource = "";
           continue;
+        } else if (deepCoreCapGuard.canMineVisibleDeepCore && !isDeepCoreOre(effectiveTarget) && isExplicitUserTargetGuard) {
+          ctx.log("mining", `Deep core guard check: respecting explicit user target "${effectiveTarget}" in deep-core POI`);
         }
 
         // ── RICHNESS UPGRADE CHECK ──

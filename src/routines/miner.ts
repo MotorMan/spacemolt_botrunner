@@ -3614,7 +3614,13 @@ export const minerRoutine: Routine = async function* (ctx: RoutineContext) {
       targetResource = isAutoDetected ? settings.targetIce : (settings.targetIce || settings.targetOre || settings.targetGas);
       resourceLabel = (targetResource === settings.targetGas && targetResource !== "") ? "gas" : (targetResource === settings.targetOre && targetResource !== "" ? "ore" : "ice");
     } else if (miningType === "ore") {
-      targetResource = isAutoDetected ? (useDeepCore ? settings.targetDeepCore : settings.targetOre) : ( (useDeepCore ? settings.targetDeepCore : settings.targetOre) || settings.targetGas || settings.targetIce);
+      // If user explicitly set targetOre (even on deep core miner), respect it as global override.
+      // This allows mining regular ores in deep-core POIs when targetOre is set.
+      // Only fall back to targetDeepCore/quota if targetOre is not set.
+      const explicitTargetOre = settings.targetOre && settings.targetOre !== "";
+      targetResource = isAutoDetected
+        ? (explicitTargetOre ? settings.targetOre : (useDeepCore ? settings.targetDeepCore : settings.targetOre))
+        : (explicitTargetOre ? settings.targetOre : ((useDeepCore ? settings.targetDeepCore : settings.targetOre) || settings.targetGas || settings.targetIce));
       resourceLabel = (targetResource === settings.targetGas && targetResource !== "") ? "gas" : (targetResource === settings.targetIce && targetResource !== "" ? "ice" : (targetResource === settings.targetDeepCore && targetResource !== "" ? "deep core" : "ore"));
     } else if (miningType === "radioactive") {
       // Radioactive miners MUST mine radioactive ores only - no fallback to regular ores!

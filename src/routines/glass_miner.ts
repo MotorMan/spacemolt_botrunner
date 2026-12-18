@@ -1651,8 +1651,8 @@ async function checkAndHandleNearbyThreats(
 
     if (settings.fleeFromSpireMonolith && shouldFleeFromRepeater(info.variant, settings)) {
       ctx.log("combat", `🚨 ${info.variant.toUpperCase()} Repeater detected — FLEEING SYSTEM IMMEDIATELY!`);
-      await emergencyFleeSpam(ctx, `${info.variant} repeater detected`);
-      return true;
+      const fled = await emergencyFleeSpam(ctx, `${info.variant} repeater detected`);
+      return fled;
     }
 
     if (canHandleRepeater(info.variant) || !settings.fleeFromSpireMonolith) {
@@ -1766,8 +1766,8 @@ async function fullTimeShieldMonitor(
     const hullRounded = Math.round(hullPct * 100);
     if (bot.isInBattle()) {
       ctx.log("combat", `🚨 Hull at ${hullRounded}% ≤ flee threshold (${settings.fleeSystemThresholdPct}%) — FLEEING BATTLE!`);
-      await emergencyFleeSpam(ctx, `hull critical ${hullRounded}%`);
-      return true;
+      const fled = await emergencyFleeSpam(ctx, `hull critical ${hullRounded}%`);
+      return fled;
     }
     // No battle (environmental / hazard / radiation damage): get out of the
     // damaging POI first, then return home and repair instead of no-op fleeing.

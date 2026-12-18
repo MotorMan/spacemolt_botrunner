@@ -35,6 +35,7 @@ const LOGIN_WEDGE_TIMEOUT_MS = 60_000;
 import type { PrizeRecoveryInfo, CrewDisposition, PrizeWaitReason, PrizeTransitKind } from "./types/game.js";
 import { extractShipModules, moduleTypeId } from "./shipmodules.js";
 import { isPirateTarget, isCreatureTarget, isCreatureName } from "./routines/battle.js";
+import { fleetStatus, fleetLeave, isFleetLeader } from "./routines/fleet.js";
 
 export type BotState = "idle" | "running" | "stopping" | "error";
 
@@ -1098,7 +1099,7 @@ docked = false;
     return roundedTimeout * 1000; // Convert to milliseconds
   }
 
-  triggerEmergencyWarpStabilizer(): void {
+  async triggerEmergencyWarpStabilizer(): Promise<void> {
     if (this._ewsFallbackTriggered) return;
     this._ewsFallbackTriggered = true;
 
@@ -1124,6 +1125,23 @@ docked = false;
 
     saveStoppedState(this.username, "emergency");
     saveLastUsedRoutine(this.username, "return_home");
+
+    // Check if in a fleet and handle fleet leave before stopping routine
+    try {
+      const status = await fleetStatus({ bot: this } as any);
+      if (status?.in_fleet) {
+        const amILeader = isFleetLeader(status, this.username);
+        if (amILeader) {
+          this.log("system", `⚠️ EWS activated — ${this.username} is FLEET LEADER. Keeping fleet active but halting routine for return home.`);
+        } else {
+          this.log("system", `⚠️ EWS activated — ${this.username} is a fleet follower. Leaving fleet before return home...`);
+          await fleetLeave({ bot: this } as any);
+        }
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.log("debug", `Fleet status check failed during EWS (${msg}) — proceeding with return home`);
+    }
 
     if (this._state === "running") {
       this._state = "stopping";

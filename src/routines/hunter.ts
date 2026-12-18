@@ -141,7 +141,7 @@ import {
 } from "./common.js";
 
 import type { Bot } from "../bot.js";
-import { fleetStatus, fleetDock, fleetUndock } from "./fleet.js";
+import { fleetStatus, fleetDock, fleetUndock, fleetLeave, isFleetLeader } from "./fleet.js";
 import type { PirateTier, NearbyEntity } from "./battle.js";
 import type { PrizeInfo } from "../types/game.js";
 import { executePathfinderJumpToBearing } from "./pathfinder.js";
@@ -164,6 +164,50 @@ import {
   ensureCloakedIfNeeded,
 } from "./battle.js";
 
+
+
+async function checkFleeThresholdAndHandleFleet(ctx: RoutineContext, settings: ReturnType<typeof getHunterSettings>): Promise<boolean> {
+  const hullPct = ctx.bot.maxHull > 0 ? Math.round((ctx.bot.hull / ctx.bot.maxHull) * 100) : 100;
+  if (hullPct > settings.fleeThreshold) return false;
+
+  ctx.log("emergency", `🚨 Hull critical (${hullPct}% ≤ ${settings.fleeThreshold}%) — fleeing and returning home.`);
+
+  try {
+    const status = await fleetStatus(ctx);
+    if (status?.in_fleet) {
+      const amILeader = isFleetLeader(status, ctx.bot.username);
+      if (amILeader) {
+        await fleetDock(ctx);
+      } else {
+        await fleetLeave(ctx);
+      }
+    }
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    ctx.log("debug", `Fleet status check failed during flee (${msg}) — proceeding with return home`);
+  }
+
+  const bot = ctx.bot as unknown as { _state: string; _abortController: AbortController | null };
+  if (bot._state === "running") {
+    bot._state = "stopping";
+    bot._abortController?.abort();
+  }
+
+  const botName = ctx.bot.username;
+  setTimeout(() => {
+    void (async () => {
+      try {
+        const { handleStart, getBot } = await import("../botmanager.js");
+        const target = getBot(botName);
+        if (!target) return;
+        if (target.state === "running") return;
+        await handleStart({ type: "start", bot: botName, routine: "return_home" });
+      } catch {}
+    })();
+  }, 1000);
+
+  return true;
+}
 
 
 async function ensureObservationSubscribed(): Promise<void> {
@@ -1926,6 +1970,11 @@ async function* protectHereRoutine(ctx: RoutineContext): AsyncGenerator<string, 
       continue;
     }
 
+    // â”€â”€ Flee threshold check — emergency return home if hull critical â”€â”€
+    if (await checkFleeThresholdAndHandleFleet(ctx, settings)) {
+      return; // Exit routine, return_home will be scheduled
+    }
+
     // — Faction alert check — only respond if in current system —
     yield "faction_alert_check";
     const alertTarget = await checkFactionAlerts(ctx, settings.responseRange);
@@ -3109,6 +3158,11 @@ async function* creatureFarmRoutine(ctx: RoutineContext): AsyncGenerator<string,
       await returnToCreatureFarmHome(ctx, settings, homeSystem, homeStation);
       justResupplied = true;
       continue;
+    }
+
+    // â”€â”€ Flee threshold check — emergency return home if hull critical â”€â”€
+    if (await checkFleeThresholdAndHandleFleet(ctx, settings)) {
+      return; // Exit routine, return_home will be scheduled
     }
 
     // â”€â”€ Low fuel cells check â”€â”€
@@ -4446,6 +4500,11 @@ async function checkRepeaterSafety(
     return "resupply";
   }
 
+  // â”€â”€ Flee threshold check — emergency return home if hull critical â”€â”€
+  if (await checkFleeThresholdAndHandleFleet(ctx, settings)) {
+    return "stopped";
+  }
+
   // Low fuel cells.
   await bot.refreshCargo();
   const fuelCellCount = countFuelCellsInInventory(bot.inventory);
@@ -4944,9 +5003,14 @@ async function* huntBigCreaturesRoutine(ctx: RoutineContext): AsyncGenerator<str
     const hullPct = bot.maxHull > 0 ? Math.round((bot.hull / bot.maxHull) * 100) : 100;
     if (hullPct <= settings.repairThreshold) {
       bigCreatureHuntInFlight.delete(targetKey);
-      ctx.log("system", `Hull at ${hullPct}% â€” returning home to repair`);
+      ctx.log("system", `Hull at ${hullPct}% — returning home to repair`);
       await returnToCreatureFarmHome(ctx, settings, settings.homeSystem, settings.homeStation);
       continue;
+    }
+
+    // â”€â”€ Flee threshold check — emergency return home if hull critical â”€â”€
+    if (await checkFleeThresholdAndHandleFleet(ctx, settings)) {
+      return; // Exit routine, return_home will be scheduled
     }
 
     await bot.refreshCargo();
@@ -5561,7 +5625,12 @@ if (hullPct <= settings.repairThreshold) {
         continue;
       }
 
-    // â”€â”€ Low fuel cells check â”€â”€
+      // â”€â”€ Flee threshold check — emergency return home if hull critical â”€â”€
+      if (await checkFleeThresholdAndHandleFleet(ctx, settings)) {
+        return; // Exit routine, return_home will be scheduled
+      }
+
+      // â”€â”€ Low fuel cells check â”€â”€
     await bot.refreshCargo();
     const fuelCellCount = countFuelCellsInInventory(bot.inventory);
     if (settings.returnHomeOnFuelCellsRemaining > 0 && fuelCellCount <= settings.returnHomeOnFuelCellsRemaining) {
@@ -6191,8 +6260,13 @@ async function* roamSystemRoutine(ctx: RoutineContext): AsyncGenerator<string, v
         continue;
       }
 
+      // â”€â”€ Flee threshold check — emergency return home if hull critical â”€â”€
+      if (await checkFleeThresholdAndHandleFleet(ctx, settings)) {
+        return; // Exit routine, return_home will be scheduled
+      }
 
-    // â”€â”€ Low fuel cells check â”€â”€
+
+      // â”€â”€ Low fuel cells check â”€â”€
     await bot.refreshCargo();
     const fuelCellCount = countFuelCellsInInventory(bot.inventory);
     if (settings.returnHomeOnFuelCellsRemaining > 0 && fuelCellCount <= settings.returnHomeOnFuelCellsRemaining) {
@@ -6698,10 +6772,15 @@ async function* stationaryRoutine(ctx: RoutineContext): AsyncGenerator<string, v
            }
          }
        }
-       continue;
-     }
+        continue;
+      }
 
-     // â”€â”€ Faction alert check â€” only respond if in current system â”€â”€
+      // â”€â”€ Flee threshold check — emergency return home if hull critical â”€â”€
+      if (await checkFleeThresholdAndHandleFleet(ctx, settings)) {
+        return; // Exit routine, return_home will be scheduled
+      }
+
+      // â”€â”€ Faction alert check â€” only respond if in current system â”€â”€
      yield "faction_alert_check";
      const alertTarget = await checkFactionAlerts(ctx, settings.responseRange);
      if (alertTarget && alertTarget !== bot.system) {
@@ -6934,6 +7013,11 @@ async function* pvpRoutine(ctx: RoutineContext): AsyncGenerator<string, void, vo
     await bot.refreshShip();
     logStatus(ctx);
 
+    // â”€â”€ Flee threshold check — emergency return home if hull critical â”€â”€
+    if (await checkFleeThresholdAndHandleFleet(ctx, settings)) {
+      return; // Exit routine, return_home will be scheduled
+    }
+
     // â”€â”€ Low fuel cells check â”€â”€
     await bot.refreshCargo();
     const fuelCellCount = countFuelCellsInInventory(bot.inventory);
@@ -7150,6 +7234,11 @@ async function* stationProtectionRoutine(ctx: RoutineContext): AsyncGenerator<st
       ctx.log("system", `Only ${fuelCellCount} fuel cell(s) remaining â€” returning home to deposit and resupply`);
       await returnToHomeAndResupply(ctx, s);
       continue;
+    }
+
+    // â”€â”€ Flee threshold check — emergency return home if hull critical â”€â”€
+    if (await checkFleeThresholdAndHandleFleet(ctx, s)) {
+      return; // Exit routine, return_home will be scheduled
     }
 
     // â”€â”€ Instant battle detection via lib push events â”€â”€
@@ -8034,9 +8123,14 @@ async function* fleetStandbyLoop(
         await returnToHomeAndResupply(ctx, settings);
         continue;
       }
-    }
+      }
 
-    // Detect: push flag first (free), slow API probe as missed-push insurance.
+      // â”€â”€ Flee threshold check — emergency return home if hull critical â”€â”€
+      if (await checkFleeThresholdAndHandleFleet(ctx, settings)) {
+        return "stopped"; // Exit routine, return_home will be scheduled
+      }
+
+      // Detect: push flag first (free), slow API probe as missed-push insurance.
     const pushDetected = bot.isInBattle();
     let status: FleetBattleSnapshot | null = null;
     if (pushDetected) {
@@ -8506,6 +8600,11 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
           continue;
         }
 
+        // â”€â”€ Flee threshold check — emergency return home if hull critical â”€â”€
+        if (await checkFleeThresholdAndHandleFleet(ctx, settings)) {
+          return; // Exit routine, return_home will be scheduled
+        }
+
         // Position validation: only reposition if no resupply is needed.
         // This ensures ammo/fuel/cargo checks run even when not at the safe POI.
         if (bot.docked || !inAmbushSystem() || bot.poi !== safePoi) {
@@ -8962,6 +9061,11 @@ async function* patrolSystemsRoutine(ctx: RoutineContext): AsyncGenerator<string
       ctx.log("system", `Hull at ${hullPct}% â€” returning home to repair`);
       await returnToHomeAndResupply(ctx, settings);
       continue;
+    }
+
+    // â”€â”€ Flee threshold check — emergency return home if hull critical â”€â”€
+    if (await checkFleeThresholdAndHandleFleet(ctx, settings)) {
+      return; // Exit routine, return_home will be scheduled
     }
 
     // â”€â”€ Low fuel cells check â”€â”€
@@ -9537,6 +9641,11 @@ async function* cyclePatrolsRoutine(ctx: RoutineContext): AsyncGenerator<string,
       ctx.log("system", `Only ${fuelCellCount} fuel cell(s) remaining and cannot reach home â€” proceeding anyway`);
     }
 
+    // â”€â”€ Flee threshold check — emergency return home if hull critical â”€â”€
+    if (await checkFleeThresholdAndHandleFleet(ctx, settings)) {
+      return; // Exit routine, return_home will be scheduled
+    }
+
     const cycleMode = settings.patrolCycleMode || "sequential";
     let targetIndex: number;
 
@@ -9747,6 +9856,11 @@ async function* patrolRadiusRoutine(ctx: RoutineContext): AsyncGenerator<string,
       ctx.log("system", `Hull at ${hullPctR}% â€” returning home to repair`);
       await returnToHomeAndResupply(ctx, currentSettings);
       continue;
+    }
+
+    // â”€â”€ Flee threshold check — emergency return home if hull critical â”€â”€
+    if (await checkFleeThresholdAndHandleFleet(ctx, currentSettings)) {
+      return; // Exit routine, return_home will be scheduled
     }
 
     // â”€â”€ Low fuel cells check â”€â”€
@@ -10385,11 +10499,12 @@ export async function boardingSubroutine(
      const damageThisTick = Math.max(0, lastHull - bot.hull);
      lastHull = bot.hull;
 
-     if (hullPct <= fleeThreshold) {
-       ctx.log("combat", `ðŸ’€ Boarding: hull critical (${hullPct}%) â€” FLEEING!`);
-       await emergencyFleeSpam(ctx, `hull at ${hullPct}% during boarding`);
-       return "retreat";
-     }
+      if (hullPct <= fleeThreshold) {
+        ctx.log("combat", `💀 Boarding: hull critical (${hullPct}%) — FLEEING!`);
+        const fled = await emergencyFleeSpam(ctx, `hull at ${hullPct}% during boarding`);
+        if (fled) return "retreat";
+        return "failed";
+      }
 
       // Check if our target is destroyed or no longer in the battle
       const targetParticipant = status.participants.find(
@@ -10692,9 +10807,10 @@ export async function boardingSubroutine(
       // In-combat repair / shield top-up if needed
       const shieldPct = bot.maxShield > 0 ? Math.round((bot.shield / bot.maxShield) * 100) : 100;
       if (hullPct <= fleeThreshold) {
-        ctx.log("combat", `ðŸ’€ Boarding: hull critical (${hullPct}%) â€” FLEEING!`);
-        await emergencyFleeSpam(ctx, `hull at ${hullPct}% during boarding`);
-        return "retreat";
+        ctx.log("combat", `💀 Boarding: hull critical (${hullPct}%) — FLEEING!`);
+        const fled = await emergencyFleeSpam(ctx, `hull at ${hullPct}% during boarding`);
+        if (fled) return "retreat";
+        return "failed";
       }
       const shieldTopUpPct = shieldRechargePct / 100;
       if (shieldPct < shieldTopUpPct * 100) {
@@ -11861,12 +11977,17 @@ async function* boardingRoutine(ctx: RoutineContext): AsyncGenerator<string, voi
          await ensureInsured(ctx);
          await bot.checkSkills();
          await ensureUndocked(ctx);
-         await resubscribeObservationAfterMove(bot);
-       }
-       continue;
-     }
+        await resubscribeObservationAfterMove(bot);
+        }
+        continue;
+      }
 
-     // â”€â”€ Marine health check â”€â”€
+      // â”€â”€ Flee threshold check — emergency return home if hull critical â”€â”€
+      if (await checkFleeThresholdAndHandleFleet(ctx, settings)) {
+        return; // Exit routine, return_home will be scheduled
+      }
+
+      // â”€â”€ Marine health check â”€â”€
      // If fit marines have dropped below half the ship's capacity (e.g. from
      // boarding losses), finish up here and head home so treat_personnel +
      // recruit_personnel can restore the crew. Without this check the bot

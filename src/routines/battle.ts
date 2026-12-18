@@ -8,6 +8,7 @@ import { getBattleStatus, topUpShields, useRepairKits } from "./common.js";
 import { combatDebugLog } from "../debug.js";
 import { isBoardingClaimedByOther, releaseExpiredBoardingClaims, boardingClaims } from "../boardingCooperation.js";
 import { getHunterSettings } from "./hunter.js";
+import { fleetStatus, fleetLeave, fleetDock, isFleetLeader } from "./fleet.js";
 
 async function waitForBattleUpdate(ctx: RoutineContext, beforeUpdate: number): Promise<void> {
   for (let i = 0; i < 15; i++) {
@@ -796,14 +797,32 @@ export async function ensureAmmoLoaded(
 
 // ── Emergency Flee ────────────────────────────────────────────
 
-export async function emergencyFleeSpam(ctx: RoutineContext, reason: string): Promise<void> {
+export async function emergencyFleeSpam(ctx: RoutineContext, reason: string): Promise<boolean> {
   const { bot } = ctx;
   ctx.log("combat", `🚨 EMERGENCY FLEE — ${reason}`);
 
   let status = await getBattleStatus(ctx);
   if (!status) {
     ctx.log("combat", `✅ Not in battle - no need to flee`);
-    return;
+    return true;
+  }
+
+  // Check if in a fleet and handle fleet leave before fleeing
+  try {
+    const fleet = await fleetStatus(ctx);
+    if (fleet?.in_fleet) {
+      const amILeader = isFleetLeader(fleet, bot.username);
+      if (amILeader) {
+        ctx.log("system", `⚠️ ${bot.username} is FLEET LEADER during emergency flee. Docking fleet...`);
+        await fleetDock(ctx);
+      } else {
+        ctx.log("system", `⚠️ ${bot.username} is a fleet follower during emergency flee. Leaving fleet...`);
+        await fleetLeave(ctx);
+      }
+    }
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    ctx.log("warn", `Fleet status check failed during emergency flee (${msg}) — proceeding with flee`);
   }
 
   // Send flee stance - wait for tick completion
@@ -821,7 +840,7 @@ export async function emergencyFleeSpam(ctx: RoutineContext, reason: string): Pr
       status = await getBattleStatus(ctx);
       if (!status) {
         ctx.log("combat", `✅ Battle ended during flee attempt`);
-        return;
+        return true;
       }
 
       ctx.log("combat", `Retrying flee stance...`);
@@ -832,58 +851,59 @@ export async function emergencyFleeSpam(ctx: RoutineContext, reason: string): Pr
     }
   }
 
-  // Wait for disengagement - poll using non-locking getBattleStatus
-  ctx.log("combat", `Flee stance set - waiting for disengagement...`);
-  const MAX_FLEE_WAIT_TICKS = 10;
+  // Wait for disengagement - poll using bot.isInBattle() which is updated by
+  // push notifications (battle_ended / battle_left). This is the authoritative
+  // source of truth for whether we're still in battle.
+  // Keep re-issuing flee stance periodically to ensure it sticks (server can
+  // silently drop a stance on a tick).
+  ctx.log("combat", `Flee stance set - waiting for battle to end (push notification confirmation)...`);
   
-  for (let waitTicks = 0; waitTicks < MAX_FLEE_WAIT_TICKS; waitTicks++) {
-    // Use non-locking getBattleStatus to check (immediate, no wait)
+  const startTime = Date.now();
+  const MAX_FLEE_WAIT_MS = 180000; // 3 minutes max (18 ticks at 10s each, enough for slow ships)
+  let reissues = 0;
+  const MAX_REISSUES = 20;
+
+  while (bot.isInBattle() && Date.now() - startTime < MAX_FLEE_WAIT_MS) {
+    // Check battle status via API as backup
     status = await getBattleStatus(ctx);
     if (!status) {
-      ctx.log("combat", `✅ Successfully disengaged from battle`);
-      return;
+      ctx.log("combat", `✅ Battle status cleared via API - successfully disengaged!`);
+      return true;
     }
-    
+
+    // Check if we're still in the same battle by ID
+    if (status.battle_id !== bot.currentBattle.battleId) {
+      ctx.log("combat", `✅ Battle ID changed - successfully disengaged!`);
+      return true;
+    }
+
     const ourZone = status.your_zone;
     if (ourZone && ourZone !== "engaged") {
       ctx.log("combat", `Retreating from ${ourZone} zone...`);
     }
-    
-    // Brief pause before re-check (bot.exec() already waited for server tick)
-    await ctx.sleep(2000);
-  }
 
-  // If still in battle, try retreat commands
-  status = await getBattleStatus(ctx);
-  if (status) {
-    ctx.log("combat", `⚠️ Still in battle after flee wait - trying retreat commands...`); //human note, retreat is not the FLEE command it only moves you from engaged/inner/mid to a maximum of outer. it will NOT leave the battle!
-    for (let i = 0; i < 3; i++) {
-      ctx.log("combat", `Attempting retreat (${i + 1}/3)...`);
-      const retreatResp = await bot.exec("battle", { action: "retreat" }); //human side note, you may need to be in the outer zone to enable flee though.
-      await waitForNextBattleTick(ctx, ctx.bot.currentBattle.lastTick);
-
-      if (retreatResp.error) {
-        const errMsg = retreatResp.error.message.toLowerCase();
-        if (errMsg.includes("in_battle") || errMsg.includes("in combat")) {
-          ctx.log("combat", `⚠️ Retreat blocked - will retry next cycle`);
-        } else {
-          ctx.log("error", `Retreat failed: ${retreatResp.error.message}`);
-        }
-      }
-
-      // Brief pause before next check
-      await ctx.sleep(2000);
-
-      status = await getBattleStatus(ctx);
-      if (!status) {
-        ctx.log("combat", `✅ Successfully disengaged after retreat`);
-        return;
+    // Re-issue flee stance periodically to keep it active
+    if (reissues < MAX_REISSUES) {
+      reissues++;
+      const elapsed = Math.floor((Date.now() - startTime) / 1000);
+      ctx.log("combat", `Still in battle after ${elapsed}s — re-issuing flee stance (${reissues}/${MAX_REISSUES})`);
+      const re = await bot.exec("battle", { action: "stance", stance: "flee" });
+      if (re.error) {
+        ctx.log("error", `Flee re-issue failed: ${re.error.message}`);
       }
     }
-    ctx.log("warn", `⚠️ Still in battle after flee attempts - will continue checking on next tick`);
-  } else {
-    ctx.log("combat", `✅ Successfully disengaged from battle`);
+
+    // Wait for next server tick (10 seconds) before checking again
+    await waitForNextBattleTick(ctx, ctx.bot.currentBattle.lastTick);
   }
+
+  if (!bot.isInBattle()) {
+    ctx.log("combat", `✅ Successfully disengaged from battle (push notification confirmed)`);
+    return true;
+  }
+
+  ctx.log("warn", `⚠️ Flee timeout after ${MAX_FLEE_WAIT_MS / 1000}s - battle may still be active`);
+  return false;
 }
 
 // ── Battle Analysis ────────────────────────────────────────────
@@ -1739,8 +1759,8 @@ const originalTarget = target;
 
     if (hullPct <= fleeThreshold) {
       ctx.log("combat", `💀 Hull critical (${hullPct}%) — FLEEING!`);
-      await emergencyFleeSpam(ctx, "hull critical during combat");
-      return false;
+      const fled = await emergencyFleeSpam(ctx, "hull critical during combat");
+      return fled;
     }
 
     // Stay within 1 zone of enemy to maintain firing range
@@ -2179,8 +2199,8 @@ export async function fightJoinedBattle(
   const startShieldPct = bot.maxShield > 0 ? Math.round((bot.shield / bot.maxShield) * 100) : 100;
   if (startHullPct <= fleeThreshold && canFlee) {
     ctx.log("combat", `🚨 Hull ${startHullPct}% ≤ fleeThreshold (${fleeThreshold}%) on battle start — emergency flee!`);
-    await emergencyFleeSpam(ctx, `critical hull ${startHullPct}% on battle start`);
-    return false;
+    const fled = await emergencyFleeSpam(ctx, `critical hull ${startHullPct}% on battle start`);
+    return fled;
   }
   if (repairThreshold > 0 && startShieldPct <= repairThreshold && shieldRechargePct > 0) {
     ctx.log("combat", `🛡️ Shields ${startShieldPct}% ≤ repairThreshold (${repairThreshold}%) — recharging before advancing`);
@@ -2254,8 +2274,8 @@ export async function fightJoinedBattle(
       const advShieldPct = bot.maxShield > 0 ? Math.round((bot.shield / bot.maxShield) * 100) : 100;
       if (advHullPct <= fleeThreshold && canFlee) {
         ctx.log("combat", `🚨 Hull ${advHullPct}% ≤ fleeThreshold (${fleeThreshold}%) during advance — emergency flee!`);
-        await emergencyFleeSpam(ctx, `critical hull ${advHullPct}% during advance`);
-        return false;
+        const fled = await emergencyFleeSpam(ctx, `critical hull ${advHullPct}% during advance`);
+        return fled;
       }
       if (repairThreshold > 0 && advShieldPct <= repairThreshold && shieldRechargePct > 0) {
         ctx.log("combat", `🛡️ Shields ${advShieldPct}% ≤ repairThreshold (${repairThreshold}%) — recharging during advance`);
@@ -2355,8 +2375,10 @@ let lastBattleTickTime = 0;
     const tickShieldPct = bot.maxShield > 0 ? Math.round((bot.shield / bot.maxShield) * 100) : 100;
     if (tickHullPct <= fleeThreshold && canFlee) {
       ctx.log("combat", `🚨 Hull ${tickHullPct}% ≤ fleeThreshold (${fleeThreshold}%) — emergency flee!`);
-      await emergencyFleeSpam(ctx, `critical hull ${tickHullPct}%`);
-      return false;
+      const fled = await emergencyFleeSpam(ctx, `critical hull ${tickHullPct}%`);
+      // If flee succeeded, battle is over - return true (victory/successful disengage)
+      // If flee failed, return false (battle may still be active)
+      return fled;
     }
     if (repairThreshold > 0 && tickShieldPct <= repairThreshold && shieldRechargePct > 0) {
       ctx.log("combat", `🛡️ Shields ${tickShieldPct}% ≤ repairThreshold (${repairThreshold}%) — recharging in combat`);
@@ -2481,8 +2503,8 @@ let lastBattleTickTime = 0;
           const participantRaw = targetParticipant as unknown as Record<string, unknown>;
           if (!participantRaw.is_npc && await isGenuinePlayer(ctx, targetParticipant.username)) {
             ctx.log("combat", `🚨 ${currentTarget?.name ?? "Enemy"} is a PLAYER — fleeing (onlyNPCs=true)!`);
-            await emergencyFleeSpam(ctx, `target switched to player`);
-            return false;
+            const fled = await emergencyFleeSpam(ctx, `target switched to player`);
+            return fled;
           }
         }
       } else if (!better) {
@@ -2558,8 +2580,8 @@ let lastBattleTickTime = 0;
       const participantRaw = targetParticipant as unknown as Record<string, unknown>;
       if (!participantRaw.is_npc && await isGenuinePlayer(ctx, targetParticipant.username)) {
         ctx.log("combat", `🚨 ${currentTarget?.name ?? "Enemy"} is a PLAYER — fleeing (onlyNPCs=true)!`);
-        await emergencyFleeSpam(ctx, `target is a player`);
-        return false;
+        const fled = await emergencyFleeSpam(ctx, `target is a player`);
+        return fled;
       }
     }
 
@@ -2666,8 +2688,8 @@ const originalTarget = target;
 
     if (canFlee && hullPct <= fleeThreshold) {
       ctx.log("combat", `💀 Hull critical (${hullPct}%) — FLEEING!`);
-      await emergencyFleeSpam(ctx, `hull at ${hullPct}%`);
-      return false;
+      const fled = await emergencyFleeSpam(ctx, `hull at ${hullPct}%`);
+      return fled;
     }
 
     const enemyStance = targetParticipant?.stance || "unknown";

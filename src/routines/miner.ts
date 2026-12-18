@@ -8908,12 +8908,23 @@ const allPois = miningType === "ice" ? pois.filter(p => isIceFieldPoi(p.type)) :
 
       const arrived = await travelToSystemSmart(ctx, homeSystem, safetyOpts, frontierCfg);
       if (!arrived) {
-        ctx.log("error", "Failed to return to home system — docking at nearest station");
+        ctx.log("error", "Failed to return to home system — keeping cargo, will retry next cycle");
+        // CRITICAL FIX: Do NOT fall back to nearest station when returning home
+        // This prevents depositing cargo at random stations
+        await ensureUndocked(ctx);
+        stopReason = "";
+        continue;
       }
 
       const { pois: homePois } = await getSystemInfo(ctx);
       const homeStation = findStation(homePois);
       stationPoi = homeStation ? { id: homeStation.id, name: homeStation.name } : null;
+      if (!stationPoi) {
+        ctx.log("error", "No station found in home system — keeping cargo, will retry next cycle");
+        await ensureUndocked(ctx);
+        stopReason = "";
+        continue;
+      }
     }
 
     // ── Ensure we have a valid station to dock at ──

@@ -338,15 +338,15 @@
 
   function renderSystemSelect(selectedValue) {
     const sel = document.getElementById("targetSystemSelect");
+    const systems = Array.isArray(mapSystems) ? mapSystems : [];
     const options = ['<option value="">-- select system --</option>'];
-    for (const sys of mapSystems) {
+    for (const sys of systems) {
       const sysId = sys.id || sys.system_id || "";
       const sysName = sys.name || sysId;
       if (!sysId) continue;
       options.push(`<option value="${esc(sysId)}"${sysId === selectedValue ? " selected" : ""}>${esc(sysName)} (${esc(sysId)})</option>`);
     }
-    // Add any saved value that might not be in map
-    if (selectedValue && !mapSystems.some(s => (s.id || s.system_id) === selectedValue)) {
+    if (selectedValue && !systems.some(s => (s.id || s.system_id) === selectedValue)) {
       options.push(`<option value="${esc(selectedValue)}" selected>${esc(selectedValue)} (saved)</option>`);
     }
     sel.innerHTML = options.join("");
@@ -355,9 +355,10 @@
 
   function renderStationSelect(selectedValue) {
     const sel = document.getElementById("homeStationSelect");
+    const systems = Array.isArray(mapSystems) ? mapSystems : [];
     const options = ['<option value="">-- select station --</option>'];
     const stations = [];
-    for (const sys of mapSystems) {
+    for (const sys of systems) {
       const sysId = sys.id || sys.system_id || "";
       const sysName = sys.name || sysId;
       for (const poi of (sys.pois || [])) {
@@ -423,7 +424,8 @@
     } catch (e) { console.error("[MineSweeperSettings] Failed to load bots:", e); }
     try {
       const map = await api("/api/map");
-      mapSystems = (map && map.systems) || [];
+      console.log("[MineSweeperSettings] Raw map response:", map);
+      mapSystems = Array.isArray(map?.systems) ? map.systems : [];
       console.log("[MineSweeperSettings] Loaded map systems:", mapSystems.length);
     } catch (e) { console.error("[MineSweeperSettings] Failed to load map:", e); mapSystems = []; }
     try {

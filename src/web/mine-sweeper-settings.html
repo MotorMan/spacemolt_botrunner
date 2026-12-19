@@ -315,22 +315,25 @@
 
   function renderEditor() {
     const c = cfg();
+    console.log("[MineSweeperSettings] Rendering editor with config:", c);
     renderSystemSelect(c.targetSystem);
     renderStationSelect(c.homeStation);
-    document.getElementById("refuelThreshold").value = c.refuelThreshold;
-    document.getElementById("repairThreshold").value = c.repairThreshold;
-    document.getElementById("cargoFullThreshold").value = c.cargoFullThreshold;
-    document.getElementById("shieldRechargePct").value = c.shieldRechargePct;
-    document.getElementById("desiredShieldCharges").value = c.desiredShieldCharges;
-    document.getElementById("desiredRepairKits").value = c.desiredRepairKits;
-    document.getElementById("desiredFuelCells").value = c.desiredFuelCells;
-    document.getElementById("desiredAmmoBoxes").value = c.desiredAmmoBoxes;
-    document.getElementById("desiredMFCs").value = c.desiredMFCs;
-    document.getElementById("autoCloak").checked = c.autoCloak;
-    document.getElementById("cloakOnStart").checked = c.cloakOnStart;
-    document.getElementById("stopOnDeath").checked = c.stopOnDeath;
-    document.getElementById("scanIntervalMs").value = c.scanIntervalMs;
-    document.getElementById("maxDamageBeforeRepair").value = c.maxDamageBeforeRepair;
+    const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; else console.warn("[MineSweeperSettings] Element not found:", id); };
+    const setChecked = (id, val) => { const el = document.getElementById(id); if (el) el.checked = val; else console.warn("[MineSweeperSettings] Element not found:", id); };
+    setVal("refuelThreshold", c.refuelThreshold);
+    setVal("repairThreshold", c.repairThreshold);
+    setVal("cargoFullThreshold", c.cargoFullThreshold);
+    setVal("shieldRechargePct", c.shieldRechargePct);
+    setVal("desiredShieldCharges", c.desiredShieldCharges);
+    setVal("desiredRepairKits", c.desiredRepairKits);
+    setVal("desiredFuelCells", c.desiredFuelCells);
+    setVal("desiredAmmoBoxes", c.desiredAmmoBoxes);
+    setVal("desiredMFCs", c.desiredMFCs);
+    setChecked("autoCloak", c.autoCloak);
+    setChecked("cloakOnStart", c.cloakOnStart);
+    setChecked("stopOnDeath", c.stopOnDeath);
+    setVal("scanIntervalMs", c.scanIntervalMs);
+    setVal("maxDamageBeforeRepair", c.maxDamageBeforeRepair);
   }
 
   function renderSystemSelect(selectedValue) {
@@ -416,15 +419,23 @@
     try {
       const bots = await api("/api/bots");
       allBots = Array.isArray(bots) ? bots : [];
-    } catch (e) { console.error(e); }
+      console.log("[MineSweeperSettings] Loaded bots:", allBots.map(b => b.username));
+    } catch (e) { console.error("[MineSweeperSettings] Failed to load bots:", e); }
     try {
       const map = await api("/api/map");
       mapSystems = (map && map.systems) || [];
-    } catch (e) { console.error(e); mapSystems = []; }
-    await loadSettings();
+      console.log("[MineSweeperSettings] Loaded map systems:", mapSystems.length);
+    } catch (e) { console.error("[MineSweeperSettings] Failed to load map:", e); mapSystems = []; }
+    try {
+      await loadSettings();
+    } catch (e) { console.error("[MineSweeperSettings] Failed to load settings:", e); }
   }
 
-  init();
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
 })();
 </script>
 </body>

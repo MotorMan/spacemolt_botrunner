@@ -4429,16 +4429,16 @@ return {
             this.log("chat", `Received [${channel}] ${sender}: ${content}`);
 
             // Try to decode encoded NPC chat messages (from "Unknown source")
-            const decodedContent = tryDecodeNpcMessage(sender, content);
+            const decodeResult = tryDecodeNpcMessage(sender, content);
             let finalContent = content;
             let finalSender = sender;
-            if (decodedContent) {
-              this.log("chat", `🔓 Decoded NPC message: ${decodedContent}`);
-              finalContent = decodedContent;
+            if (decodeResult) {
+              this.log("chat", `🔓 Decoded NPC message: ${decodeResult.text}`);
+              finalContent = decodeResult.text;
               finalSender = `${sender} (decoded)`;
               
-              // Save decoded repeater message to disk
-              saveRepeaterMessage(this.system, this.poi, sender, channel, content, decodedContent);
+              // Save decoded repeater message to disk with full pipeline
+              saveRepeaterMessage(this.system, this.poi, sender, channel, content, decodeResult.text, decodeResult.layers);
             }
 
             chatBuffer.addMessage({

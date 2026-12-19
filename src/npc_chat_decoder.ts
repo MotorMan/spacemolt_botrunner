@@ -122,7 +122,7 @@ function extractHex(content: string): string {
  * Returns the decoded text if successful, null otherwise
  * Pipeline: Raw hex -> Layer 1 (Fibonacci) -> Layer 2 -> Layer 3 (status lines)
  */
-export function tryDecodeNpcMessage(sender: string, content: string): string | null {
+export function tryDecodeNpcMessage(sender: string, content: string): { text: string; layers: DecodedLayer[] } | null {
   const senderLower = sender.toLowerCase();
   if (!(senderLower === 'unknown source' || senderLower === 'unknown')) {
     return null;
@@ -139,6 +139,10 @@ export function tryDecodeNpcMessage(sender: string, content: string): string | n
     const layer2 = decodeNpcChatHex(hexStr);
     if (!layer2) continue;
     
+    const layers: DecodedLayer[] = [
+      { type: 'L1_fibonacci', hex: hexStr, text: layer2 }
+    ];
+    
     // Check if Layer 2 output contains a status line header
     const statusMatch = layer2.match(/\[\[CARRIER\s+35\s+35\]\]\s*([0-9a-fA-F]{70})/i);
     if (statusMatch) {
@@ -146,18 +150,25 @@ export function tryDecodeNpcMessage(sender: string, content: string): string | n
       const statusHex = statusMatch[1];
       const statusResult = decodeStatusLine(statusHex);
       if (statusResult) {
-        return `[STATUS x=${statusResult.x} y=${statusResult.y}] ${statusResult.plaintext.trim()}`;
+        const finalText = `[STATUS x=${statusResult.x} y=${statusResult.y}] ${statusResult.plaintext.trim()}`;
+        layers.push(
+          { type: 'L2_status_header', hex: statusHex, text: `[[CARRIER 35 35]] ${statusHex}` },
+          { type: 'L3_status', hex: statusHex, text: statusResult.plaintext.trim(), x: statusResult.x, y: statusResult.y, score: statusResult.score }
+        );
+        return { text: finalText, layers };
       }
     }
     
     // Check for position-tagged fragments (Layer 2 only, no Layer 3)
     if (layer2.includes('[[CARRIER')) {
-      return layer2;
+      layers.push({ type: 'L2_fragment', text: layer2 });
+      return { text: layer2, layers };
     }
     
     // Plain Layer 2 fragment
     if (layer2.length >= 20) {
-      return layer2;
+      layers.push({ type: 'L2_fragment', text: layer2 });
+      return { text: layer2, layers };
     }
   }
   
@@ -166,7 +177,11 @@ export function tryDecodeNpcMessage(sender: string, content: string): string | n
     if (isStatusLineHex(hexStr)) {
       const statusResult = decodeStatusLine(hexStr);
       if (statusResult) {
-        return `[STATUS x=${statusResult.x} y=${statusResult.y}] ${statusResult.plaintext.trim()}`;
+        const finalText = `[STATUS x=${statusResult.x} y=${statusResult.y}] ${statusResult.plaintext.trim()}`;
+        const layers: DecodedLayer[] = [
+          { type: 'L3_status', hex: hexStr, text: statusResult.plaintext.trim(), x: statusResult.x, y: statusResult.y, score: statusResult.score }
+        ];
+        return { text: finalText, layers };
       }
     }
   }
@@ -175,7 +190,19 @@ export function tryDecodeNpcMessage(sender: string, content: string): string | n
 }
 
 /**
- * Saved repeater message entry
+ * Decoded layer info for storage
+ */
+export interface DecodedLayer {
+  type: 'L1_fibonacci' | 'L2_fragment' | 'L2_status_header' | 'L3_status';
+  hex?: string;
+  text?: string;
+  x?: number;
+  y?: number;
+  score?: number;
+}
+
+/**
+ * Saved repeater message entry with full decode pipeline
  */
 export interface RepeaterMessage {
   timestamp: string;        // ISO timestamp
@@ -183,8 +210,9 @@ export interface RepeaterMessage {
   poi: string;              // POI where received
   sender: string;           // Original sender (e.g., "Unknown source")
   channel: string;          // Chat channel
-  hex: string;              // Original hex string
-  decoded: string;          // Decoded text
+  hex: string;              // Original raw hex (Layer 1 input)
+  decoded: string;          // Final decoded text (Layer 3 or Layer 2)
+  layers: DecodedLayer[];   // Full decode pipeline
 }
 
 /**
@@ -216,7 +244,8 @@ export function saveRepeaterMessage(
   sender: string,
   channel: string,
   hex: string,
-  decoded: string
+  decoded: string,
+  layers: DecodedLayer[] = []
 ): void {
   try {
     const dir = join(process.cwd(), "data");
@@ -235,6 +264,7 @@ export function saveRepeaterMessage(
       channel,
       hex: cleanHex,
       decoded,
+      layers,
     };
 
     messages.push(entry);

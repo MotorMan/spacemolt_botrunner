@@ -4949,53 +4949,6 @@ export async function* fixedRouteRoutine(ctx: RoutineContext): AsyncGenerator<st
 
 const homeSystem = fixed.homeSystem || getGlobalHomeBase().system || "sol";
 
-    // ── New-system detection: regenerate if get_map reveals systems not in route ──
-    // Only regenerate every 30 seconds to avoid spam
-    const nowTs = Date.now();
-    if (!fixed.lastRouteRegen || (nowTs - fixed.lastRouteRegen) > 30000) {
-      const mapResp = await bot.exec("get_map");
-      if (mapResp.result && typeof mapResp.result === "object") {
-        const mapData = mapResp.result as Record<string, unknown>;
-        const systems = (mapData.systems as Array<Record<string, unknown>>) || [];
-        const routeIds = new Set(fixed.route.map((e) => e.systemId.toLowerCase()));
-        const newSystems: Array<Record<string, unknown>> = [];
-        for (const s of systems) {
-          const id = ((s.system_id as string) || (s.id as string) || "").toLowerCase();
-          if (id && !routeIds.has(id)) newSystems.push(s);
-        }
-        if (newSystems.length > 0) {
-          const names = newSystems.map((s) => (s.name as string) || (s.system_id as string) || (s.id as string)).join(", ");
-          ctx.log("system", `NEW SYSTEM DISCOVERED: ${names} — regenerating fixed route...`);
-          if (sendBotChat && getAllBotNames) {
-            const others = getAllBotNames().filter((n) => n.toLowerCase() !== bot.username.toLowerCase());
-            if (others.length) {
-              sendBotChat(`🗺️ ${bot.username} discovered new system(s): ${names} — regenerating fixed route`, "coordination", others);
-            }
-          }
-          const cloakAvailable = fixed.cloakAvailable ?? (await hasCloakModule(ctx));
-          const graph = buildFixedRouteGraph(bot, cloakAvailable);
-          const route = generateFixedRoute(graph, homeSystem);
-          if (route.length > 0) {
-            const entry: ExplorerFixedPath = {
-              ...fixed,
-              route,
-              currentIndex: Math.min(fixed.currentIndex, Math.max(0, route.length - 1)),
-              updatedAt: now(),
-              status: "active",
-              cloakAvailable,
-              lastRouteRegen: nowTs,
-            };
-            explorerFixedPathStore.upsertFixedPath(entry);
-            explorerFixedPathStore.flushSync();
-            fixed = entry;
-            ctx.log("system", `Fixed route regenerated — ${route.length} systems`);
-            logFixedRouteOverlap(bot.username, route, ctx);
-          }
-        }
-      }
-      fixed.lastRouteRegen = nowTs;
-    }
-
     // ── Route complete → navigate home, restock fuel cells, restart ──
     if (fixed.currentIndex >= fixed.route.length) {
       const lastEntry = fixed.route.length > 0 ? fixed.route[fixed.route.length - 1] : null;

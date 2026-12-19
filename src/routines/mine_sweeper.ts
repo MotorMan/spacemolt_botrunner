@@ -250,6 +250,12 @@ async function recoverMinesAtPOI(ctx: RoutineContext, poiId: string, settings: M
       return false;
     }
     
+    const fuelPct = bot.maxFuel > 0 ? Math.round((bot.fuel / bot.maxFuel) * 100) : 100;
+    if (fuelPct <= settings.refuelThreshold) {
+      ctx.log("mine_sweeper", `Fuel low (${fuelPct}% ≤ ${settings.refuelThreshold}%) — returning home to refuel`);
+      return false;
+    }
+    
     if (firstRecovery) {
       ctx.log("mine_sweeper", `🔧 Starting mine recovery at ${poiId} using ${module.name}`);
       firstRecovery = false;

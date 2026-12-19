@@ -136,6 +136,13 @@
       </div>
       <div>
         <div class="row">
+          <label style="font-size:13px;min-width:180px">Min Fuel Cells in Cargo</label>
+          <input type="number" id="minFuelCells" min="0" step="1" />
+        </div>
+        <div class="hint">Return home to restock when cargo fuel cells drop below this (0 = disable).</div>
+      </div>
+      <div>
+        <div class="row">
           <label style="font-size:13px;min-width:180px">Scan Interval (ms)</label>
           <input type="number" id="scanIntervalMs" min="1000" step="1000" />
         </div>
@@ -199,6 +206,7 @@
     stopOnDeath: false,
     scanIntervalMs: 5000,
     maxDamageBeforeRepair: 100,
+    minFuelCells: 2,
   });
 
   function normalizeConfig(raw) {
@@ -220,6 +228,7 @@
       stopOnDeath: !!c.stopOnDeath,
       scanIntervalMs: typeof c.scanIntervalMs === "number" ? c.scanIntervalMs : 5000,
       maxDamageBeforeRepair: typeof c.maxDamageBeforeRepair === "number" ? c.maxDamageBeforeRepair : 100,
+      minFuelCells: typeof c.minFuelCells === "number" ? c.minFuelCells : 2,
     };
   }
 
@@ -334,6 +343,7 @@
     setChecked("stopOnDeath", c.stopOnDeath);
     setVal("scanIntervalMs", c.scanIntervalMs);
     setVal("maxDamageBeforeRepair", c.maxDamageBeforeRepair);
+    setVal("minFuelCells", c.minFuelCells);
   }
 
   function renderSystemSelect(selectedValue) {
@@ -392,7 +402,7 @@
     "refuelThreshold", "repairThreshold", "cargoFullThreshold",
     "shieldRechargePct", "desiredShieldCharges", "desiredRepairKits",
     "desiredFuelCells", "desiredAmmoBoxes", "desiredMFCs",
-    "scanIntervalMs", "maxDamageBeforeRepair"
+    "scanIntervalMs", "maxDamageBeforeRepair", "minFuelCells"
   ];
   for (const id of simpleInputs) {
     const el = document.getElementById(id);

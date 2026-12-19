@@ -58,6 +58,7 @@ export interface MineSweeperSettings {
   stopOnDeath: boolean;
   scanIntervalMs: number;
   maxDamageBeforeRepair: number;
+  minFuelCells: number;
 }
 
 function getMineSweeperSettings(username?: string): MineSweeperSettings {
@@ -86,6 +87,7 @@ function getMineSweeperSettings(username?: string): MineSweeperSettings {
     stopOnDeath: (chosen.stopOnDeath as boolean) ?? false,
     scanIntervalMs: (chosen.scanIntervalMs as number) || 5000,
     maxDamageBeforeRepair: (chosen.maxDamageBeforeRepair as number) || 100,
+    minFuelCells: (chosen.minFuelCells as number) || 2,
   };
 }
 
@@ -269,6 +271,19 @@ async function recoverMinesAtPOI(ctx: RoutineContext, poiId: string, settings: M
         }
       }
       ctx.log("mine_sweeper", `Fuel low (${fuelPct}% ≤ ${settings.refuelThreshold}%) — returning home to refuel`);
+      return false;
+    }
+    
+    // Check fuel cell quantity in cargo
+    await bot.refreshCargo();
+    let fuelCellCount = 0;
+    for (const item of bot.inventory || []) {
+      if (getFuelCellFuelValue(item.itemId) > 0) {
+        fuelCellCount += item.quantity || 0;
+      }
+    }
+    if (fuelCellCount > 0 && fuelCellCount < settings.minFuelCells) {
+      ctx.log("mine_sweeper", `Fuel cells in cargo (${fuelCellCount}) below minimum (${settings.minFuelCells}) — returning home to restock`);
       return false;
     }
     

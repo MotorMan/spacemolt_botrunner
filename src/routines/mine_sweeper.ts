@@ -204,7 +204,7 @@ async function scanAndGetPOI(ctx: RoutineContext, poiId: string): Promise<any> {
   const { bot } = ctx;
   
   ctx.log("mine_sweeper", `Scanning POI: ${poiId}`);
-  const scanResp = await bot.exec("scan", { poi_id: poiId });
+  const scanResp = await bot.exec("scan", {});
   if (scanResp.error) {
     ctx.log("error", `Scan failed at ${poiId}: ${scanResp.error.message}`);
     return null;
@@ -586,7 +586,7 @@ export const mineSweeperRoutine: Routine = async function* (ctx: RoutineContext)
     if (bot.poi !== currentPoi) {
       ctx.log("mine_sweeper", `Moving to POI: ${currentPoi}`);
       yield "move_poi";
-      const moveResp = await bot.exec("move", { poi_id: currentPoi });
+      const moveResp = await bot.exec("travel", { target_poi: currentPoi });
       if (moveResp.error) {
         ctx.log("error", `Failed to move to ${currentPoi}: ${moveResp.error.message}`);
         poiIndex++;

@@ -9245,6 +9245,11 @@ export async function ensureHunterResupply(ctx: RoutineContext): Promise<void> {
   // Treat injured crew/marines before doing anything else
   await treatPersonnel(ctx);
 
+  // Wait for treat_personnel to fully complete on the server before issuing
+  // recruit_personnel — these are mutation commands that don't queue and can
+  // take up to 10 seconds depending on server tick timing.
+  await ctx.sleep(10000);
+
   // Recruit fresh crew and marines up to ship capacity every time we are
   // docked/restocking. Passing full capacity (or the 1500/450 fallback when
   // capacity is unknown) is safe: the server only recruits what the ship can

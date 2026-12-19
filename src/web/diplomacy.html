@@ -1970,17 +1970,35 @@
         .then((bots) => {
           const list = Array.isArray(bots) ? bots : (bots.bots || []);
           const withFaction = list.filter((b) => b && b.faction);
-          select.innerHTML = '<option value="">Select a bot with faction...</option>' +
-            withFaction.map((b) => {
-              const name = esc(b.username || '');
-              const fac = b.faction ? ' (' + esc(String(b.faction)) + ')' : '';
-              return '<option value="' + name + '">' + name + fac + '</option>';
-            }).join('');
+          if (withFaction.length > 0) {
+            renderDiplomacyBotOptions(withFaction, true);
+            return;
+          }
+          // No connected bots with faction: fall back to discovered bots so the
+          // standalone page still shows a usable list (chat.html pattern).
+          return fetch('/api/chat-bots')
+            .then((r) => r.json())
+            .then((data) => {
+              const discovered = Array.isArray(data.bots) ? data.bots : [];
+              renderDiplomacyBotOptions(discovered.map((u) => ({ username: u, faction: null })), false);
+            });
         })
         .catch((e) => {
           console.error('Failed to load bots for diplomacy:', e);
           select.innerHTML = '<option value="">Failed to load bots</option>';
         });
+    }
+
+    function renderDiplomacyBotOptions(bots, withFaction) {
+      const select = document.getElementById('diplomacyBotSelect');
+      if (!select) return;
+      const label = withFaction ? 'Select a bot with faction...' : 'Select a bot (discovered)...';
+      select.innerHTML = '<option value="">' + esc(label) + '</option>' +
+        bots.map((b) => {
+          const name = esc(b.username || b || '');
+          const fac = withFaction && b.faction ? ' (' + esc(String(b.faction)) + ')' : '';
+          return '<option value="' + name + '">' + name + fac + '</option>';
+        }).join('');
     }
 
     function onDiplomacyBotChange() {

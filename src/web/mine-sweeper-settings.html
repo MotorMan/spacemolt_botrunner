@@ -587,10 +587,10 @@
       name: name.trim(),
       patrolSystems: [],
     });
-    await savePatrolProfiles(all.mine_sweeper.patrolProfiles);
+    savePatrolProfiles(all.mine_sweeper.patrolProfiles);
   }
 
-  function deleteMineSweeperPatrolProfile(index) {
+  async function deleteMineSweeperPatrolProfile(index) {
     const profile = patrolProfiles[index];
     if (!profile) return;
 
@@ -683,7 +683,7 @@
     }
   }
 
-  function addSystemToCurrentMineSweeperProfileFromSelect() {
+  async function addSystemToCurrentMineSweeperProfileFromSelect() {
     const idx = currentPatrolProfileIndex;
     if (idx === -1) return;
 
@@ -694,10 +694,10 @@
     const profile = patrolProfiles[idx];
     if (!profile.patrolSystems) profile.patrolSystems = [];
     profile.patrolSystems.push(systemId);
-    savePatrolProfiles(patrolProfiles);
+    await savePatrolProfiles(patrolProfiles);
   }
 
-  function addSystemToCurrentMineSweeperProfileFromText() {
+  async function addSystemToCurrentMineSweeperProfileFromText() {
     const idx = currentPatrolProfileIndex;
     if (idx === -1) return;
 
@@ -713,16 +713,16 @@
       profile.patrolSystems.push(sysId);
     }
     input.value = "";
-    savePatrolProfiles(patrolProfiles);
+    await savePatrolProfiles(patrolProfiles);
   }
 
-  function removeSystemFromCurrentMineSweeperProfile(systemId) {
+  async function removeSystemFromCurrentMineSweeperProfile(systemId) {
     const idx = currentPatrolProfileIndex;
     if (idx === -1) return;
 
     const profile = patrolProfiles[idx];
     profile.patrolSystems = profile.patrolSystems.filter(s => s.toLowerCase() !== systemId.toLowerCase());
-    savePatrolProfiles(patrolProfiles);
+    await savePatrolProfiles(patrolProfiles);
   }
 
   async function init() {

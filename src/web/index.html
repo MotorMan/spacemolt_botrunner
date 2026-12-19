@@ -43311,8 +43311,24 @@ ignoreBlacklist: document.getElementById(
         if (modules.length === 0) {
           html += '<div class="faction-no-data">No modules installed</div>';
         } else {
+          // Sort modules: weapon > defense > utility, then alphabetically
+          const sortedModules = [...modules].sort((a, b) => {
+            const getTypeOrder = (m) => {
+              const t = (m.type || m.slot_type || m.category || "").toLowerCase();
+              if (t.includes("weapon")) return 0;
+              if (t.includes("defense")) return 1;
+              if (t.includes("utility")) return 2;
+              return 3;
+            };
+            const orderA = getTypeOrder(a);
+            const orderB = getTypeOrder(b);
+            if (orderA !== orderB) return orderA - orderB;
+            const nameA = (a.name || a.module_name || a.type_id || a.module_id || a.id || "").toLowerCase();
+            const nameB = (b.name || b.module_name || b.type_id || b.module_id || b.id || "").toLowerCase();
+            return nameA.localeCompare(nameB);
+          });
           html += '<div class="faction-card">';
-          for (const m of modules) {
+          for (const m of sortedModules) {
             const rawName =
               m.name ||
               m.module_name ||

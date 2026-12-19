@@ -12069,6 +12069,9 @@ async function* boardingRoutine(ctx: RoutineContext): AsyncGenerator<string, voi
         const arrived = await navigateToSystem(ctx, targetSystem, safetyOpts);
         if (arrived) {
           await resubscribeObservationAfterMove(bot);
+          // Refresh location to get the current POI (jump-in point) so we scan it first
+          await bot.refreshLocation();
+          ctx.log("debug", `Arrived at ${targetSystem}, current POI: ${bot.poi}`);
         }
         if (!arrived) {
           const battleAfterNav = await getBattleStatus(ctx);
@@ -12182,6 +12185,13 @@ async function* engageBoardingTargetsAtCurrentPoi(
   }
   bot.trackNearbyPlayers(nearbyData);
   bot.trackWildlife(nearbyData); bot.trackRepeaters(nearbyData);
+
+  // Debug log: show the pirates section of get_nearby for patrol verification
+  const debugResult = nearbyData as Record<string, unknown>;
+  const debugPirates = Array.isArray(debugResult.pirates) ? debugResult.pirates : [];
+  const debugPirateSummary = debugPirates.map(p => `${p.name || p.username || p.id} (tier: ${p.tier || "?"}, shields: ${p.shield || "?"}/${p.maxShield || "?"}, hull: ${p.hull || "?"}/${p.maxHull || "?"})`).join(" | ") || "none";
+  ctx.log("debug", `[BOARDING PATROL] POI: ${bot.poi} | Pirates: ${debugPirates.length} | ${debugPirateSummary}`);
+
   await serviceAnyStalledPrizes(ctx);
 
   const entities = parseNearby(nearbyData);
@@ -12529,6 +12539,12 @@ async function* boardingSystemPass(
     }
     bot.trackNearbyPlayers(nearbyData);
     bot.trackWildlife(nearbyData); bot.trackRepeaters(nearbyData);
+
+    // Debug log: show the pirates section of get_nearby for patrol verification
+    const debugResult = nearbyData as Record<string, unknown>;
+    const debugPirates = Array.isArray(debugResult.pirates) ? debugResult.pirates : [];
+    const debugPirateSummary = debugPirates.map(p => `${p.name || p.username || p.id} (tier: ${p.tier || "?"}, shields: ${p.shield || "?"}/${p.maxShield || "?"}, hull: ${p.hull || "?"}/${p.maxHull || "?"})`).join(" | ") || "none";
+    ctx.log("debug", `[BOARDING PATROL] POI: ${poi.name} (${poi.id}) | Pirates: ${debugPirates.length} | ${debugPirateSummary}`);
 
     // Service any stalled prizes at this POI (refuel, resume, etc.)
     await serviceAnyStalledPrizes(ctx);

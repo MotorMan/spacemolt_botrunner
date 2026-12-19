@@ -6818,28 +6818,15 @@
         settings[bot.username] = updated;
       }
 
-      async function saveProfileMineSweeperPatrol() {
+      function saveProfileMineSweeperPatrol() {
         const bot = getProfileBot();
         if (!bot) return;
         const sel = document.getElementById("profile-mineSweeperPatrol");
         if (!sel) return;
         const patrolProfileName = sel.value;
 
-        // Load current settings from API to preserve patrolProfiles (which may
-        // not be in the web UI's in-memory settings if the mine sweeper settings
-        // page was never visited).
-        try {
-          const resp = await fetch("/api/mine-sweeper-settings");
-          const data = await resp.json();
-          if (data && data.patrolProfiles) {
-            settings.mine_sweeper = settings.mine_sweeper || {};
-            settings.mine_sweeper.patrolProfiles = data.patrolProfiles;
-          }
-        } catch (e) {
-          console.error("Failed to load mine sweeper settings:", e);
-        }
-
         // Save assignment into the global mine_sweeper settings (like hunter does)
+        // Patrol profiles are preserved since settings.mine_sweeper already contains them
         if (!settings.mine_sweeper) settings.mine_sweeper = {};
         if (!settings.mine_sweeper.botMineSweeperPatrolAssignments)
           settings.mine_sweeper.botMineSweeperPatrolAssignments = {};

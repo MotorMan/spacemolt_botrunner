@@ -43277,12 +43277,21 @@ ignoreBlacklist: document.getElementById(
         const uSlots = ship.utility_slots ?? 0;
         const totalSlots = wSlots + dSlots + uSlots;
 
+        // Count modules by type
+        let wUsed = 0, dUsed = 0, uUsed = 0;
+        for (const m of modules) {
+          const mType = (m.type || m.slot_type || m.category || "").toLowerCase();
+          if (mType.includes("weapon")) wUsed++;
+          else if (mType.includes("defense")) dUsed++;
+          else if (mType.includes("utility")) uUsed++;
+        }
+
         let html = `<div class="faction-section">
     <div class="faction-section-title">Resource Budget</div>
     <div class="shipyard-stat-grid">
       <span class="ssl">CPU</span><span class="ssv">${cpu} / ${maxCpu} <div class="shipyard-bar"><div class="shipyard-bar-fill" style="width:${cpuPct}%;background:var(--magenta)"></div></div></span>
       <span class="ssl">Power</span><span class="ssv">${power} / ${maxPower} <div class="shipyard-bar"><div class="shipyard-bar-fill" style="width:${powerPct}%;background:var(--accent)"></div></div></span>
-      ${totalSlots > 0 ? `<span class="ssl">Slots</span><span class="ssv">${modules.length} / ${totalSlots} used${wSlots ? ` (W:${wSlots}` : ""}${dSlots ? ` D:${dSlots}` : ""}${uSlots ? ` U:${uSlots}` : ""}${totalSlots > 0 ? ")" : ""}</span>` : ""}
+      ${totalSlots > 0 ? `<span class="ssl">Slots</span><span class="ssv">${modules.length} / ${totalSlots} used${wSlots ? ` (W:${wUsed}/${wSlots}` : ""}${dSlots ? ` D:${dUsed}/${dSlots}` : ""}${uSlots ? ` U:${uUsed}/${uSlots}` : ""}${totalSlots > 0 ? ")" : ""}</span>` : ""}
     </div>
   </div>`;
 

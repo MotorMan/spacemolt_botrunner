@@ -702,6 +702,9 @@
             <div class="sidebar-item" onclick="switchSettingsTab('hunter')">
               Hunter
             </div>
+            <div class="sidebar-item" onclick="switchSettingsTab('mine_sweeper')">
+              Mine Sweeper
+            </div>
             <div class="sidebar-item" onclick="switchSettingsTab('escort')">
               Escort
             </div>
@@ -14662,6 +14665,7 @@
           ai: renderAiSettings,
           ai_chat: renderAiChatSettings,
           hunter: renderHunterSettings,
+          mine_sweeper: renderMineSweeperSettings,
           escort: renderEscortSettings,
           pathfinder: renderPathfinderSettings,
           fleet_hunter: renderFleetHunterSettings,
@@ -14705,6 +14709,13 @@
         if (panel.querySelector("iframe[data-station-keeping]")) return;
         panel.innerHTML =
           '<iframe data-station-keeping src="/station-keeping-settings.html" ' +
+          'style="width:100%;height:75vh;border:none;display:block"></iframe>';
+      }
+
+      function renderMineSweeperSettings(panel) {
+        if (panel.querySelector("iframe[data-mine-sweeper]")) return;
+        panel.innerHTML =
+          '<iframe data-mine-sweeper src="/mine-sweeper-settings.html" ' +
           'style="width:100%;height:75vh;border:none;display:block"></iframe>';
       }
 

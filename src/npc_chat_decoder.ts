@@ -86,13 +86,31 @@ export function isEncodedNpcMessage(sender: string, content: string): boolean {
 }
 
 /**
- * Extract clean hex string from content
+ * Extract all hex strings from content (handles multiple hex segments)
+ */
+function extractHexSegments(content: string): string[] {
+  const cleaned = content.trim()
+    .replace(/^source:\s*/i, '')
+    .replace(/\s+/g, ' ');
+  
+  // Find all hex sequences (20-200 chars, even length)
+  const hexRegex = /([0-9a-fA-F]{20,200})/g;
+  const segments: string[] = [];
+  let match;
+  while ((match = hexRegex.exec(cleaned)) !== null) {
+    const hex = match[1];
+    if (hex.length % 2 === 0) {
+      segments.push(hex);
+    }
+  }
+  return segments;
+}
+
+/**
+ * Extract clean hex string from content (legacy - combines all segments)
  */
 function extractHex(content: string): string {
-  return content.trim()
-    .replace(/^source:\s*/i, '')
-    .replace(/\[\[CARRIER[^\]]*\]\]\s*/g, '')
-    .replace(/\s+/g, '');
+  return extractHexSegments(content).join('');
 }
 
 /**
@@ -100,22 +118,45 @@ function extractHex(content: string): string {
  * Returns the decoded text if successful, null otherwise
  */
 export function tryDecodeNpcMessage(sender: string, content: string): string | null {
-  if (!isEncodedNpcMessage(sender, content)) {
+  const senderLower = sender.toLowerCase();
+  if (!(senderLower === 'unknown source' || senderLower === 'unknown')) {
     return null;
   }
-  const hexStr = extractHex(content);
   
-  // First try Fibonacci decoder (Layer 1)
-  const fibResult = decodeNpcChatHex(hexStr);
-  if (fibResult) {
-    return fibResult;
+  const hasStatusHeader = /\[\[CARRIER\s+35\s+35\]\]/i.test(content);
+  const hexSegments = extractHexSegments(content);
+  
+  if (hexSegments.length === 0) {
+    return null;
   }
   
-  // Then try Status Line decoder (Layer 3) - 35 bytes = 70 hex chars
-  if (isStatusLineHex(hexStr)) {
-    const statusResult = decodeStatusLine(hexStr);
-    if (statusResult) {
-      return `[STATUS x=${statusResult.x} y=${statusResult.y}] ${statusResult.plaintext.trim()}`;
+  // If status header present, try 70-char segments first (Layer 3)
+  if (hasStatusHeader) {
+    for (const hexStr of hexSegments) {
+      if (isStatusLineHex(hexStr)) {
+        const statusResult = decodeStatusLine(hexStr);
+        if (statusResult) {
+          return `[STATUS x=${statusResult.x} y=${statusResult.y}] ${statusResult.plaintext.trim()}`;
+        }
+      }
+    }
+  }
+  
+  // Try Fibonacci decoder (Layer 1) on all segments
+  for (const hexStr of hexSegments) {
+    const fibResult = decodeNpcChatHex(hexStr);
+    if (fibResult) {
+      return fibResult;
+    }
+  }
+  
+  // Fallback: try status line decoder on all 70-char segments
+  for (const hexStr of hexSegments) {
+    if (isStatusLineHex(hexStr)) {
+      const statusResult = decodeStatusLine(hexStr);
+      if (statusResult) {
+        return `[STATUS x=${statusResult.x} y=${statusResult.y}] ${statusResult.plaintext.trim()}`;
+      }
     }
   }
   

@@ -1663,16 +1663,19 @@ if (!this.settings.fuel_service) {
             const ms = (this.settings.mine_sweeper as Record<string, unknown>) || {};
             const def = (ms.default as Record<string, unknown>) || ms;
             const perBot = (ms.perBot as Record<string, Record<string, unknown>>) || {};
-            return Response.json({ default: def, perBot });
+            const patrolProfiles = Array.isArray(ms.patrolProfiles) ? ms.patrolProfiles : [];
+            return Response.json({ default: def, perBot, patrolProfiles });
           }
           if (req.method === "POST") {
             const body = await req.json() as {
               default?: Record<string, unknown>;
               perBot?: Record<string, Record<string, unknown>>;
+              patrolProfiles?: Array<{ name: string; patrolSystems: string[] }>;
             };
             const ms = (this.settings.mine_sweeper as Record<string, unknown>) || {};
             if (body.default) ms.default = body.default;
             if (body.perBot) ms.perBot = body.perBot;
+            if (body.patrolProfiles) ms.patrolProfiles = body.patrolProfiles;
             this.settings.mine_sweeper = ms;
             saveSettings(this.settings);
             return Response.json({ ok: true });

@@ -59,6 +59,13 @@ export interface MineSweeperSettings {
   scanIntervalMs: number;
   maxDamageBeforeRepair: number;
   minFuelCells: number;
+  usePatrolProfiles: boolean;
+  activePatrolProfile: string;
+}
+
+export interface MineSweeperPatrolProfile {
+  name: string;
+  patrolSystems: string[];
 }
 
 function getMineSweeperSettings(username?: string): MineSweeperSettings {
@@ -88,6 +95,8 @@ function getMineSweeperSettings(username?: string): MineSweeperSettings {
     scanIntervalMs: (chosen.scanIntervalMs as number) || 5000,
     maxDamageBeforeRepair: (chosen.maxDamageBeforeRepair as number) || 100,
     minFuelCells: (chosen.minFuelCells as number) || 2,
+    usePatrolProfiles: (chosen.usePatrolProfiles as boolean) ?? false,
+    activePatrolProfile: (chosen.activePatrolProfile as string) || "",
   };
 }
 
@@ -148,6 +157,19 @@ async function detectMineClearerModule(ctx: RoutineContext): Promise<MineClearer
   return bestModule;
 }
 
+function getMineSweeperPatrolProfiles(): MineSweeperPatrolProfile[] {
+  const all = readSettings();
+  const ms = all.mine_sweeper || {};
+  return Array.isArray(ms.patrolProfiles) ? ms.patrolProfiles : [];
+}
+
+function getActivePatrolProfile(): MineSweeperPatrolProfile | null {
+  const settings = getMineSweeperSettings();
+  if (!settings.usePatrolProfiles || !settings.activePatrolProfile) return null;
+  const profiles = getMineSweeperPatrolProfiles();
+  return profiles.find(p => p.name === settings.activePatrolProfile) || null;
+}
+
 async function checkAndHandleBattle(ctx: RoutineContext, settings: MineSweeperSettings): Promise<boolean> {
   const battleStatus = await getBattleStatus(ctx);
   if (!battleStatus) return false;
@@ -170,23 +192,27 @@ async function checkAndHandleBattle(ctx: RoutineContext, settings: MineSweeperSe
 }
 
 async function navigateToTargetSystem(ctx: RoutineContext, settings: MineSweeperSettings): Promise<boolean> {
+  return navigateToTargetSystemWithTarget(ctx, settings, settings.targetSystem);
+}
+
+async function navigateToTargetSystemWithTarget(ctx: RoutineContext, settings: MineSweeperSettings, targetSystem: string): Promise<boolean> {
   const { bot } = ctx;
-  if (!settings.targetSystem) {
+  if (!targetSystem) {
     ctx.log("error", "No target system configured for Mine Sweeper");
     return false;
   }
 
   await bot.refreshLocation();
   const currentSystem = (bot.system || "").toLowerCase();
-  const targetSystem = settings.targetSystem.toLowerCase();
+  const target = targetSystem.toLowerCase();
 
-  if (currentSystem === targetSystem) {
+  if (currentSystem === target) {
     return true;
   }
 
-  ctx.log("system", `Navigating to target system: ${settings.targetSystem}`);
+  ctx.log("system", `Navigating to target system: ${targetSystem}`);
   const blacklist = getEffectiveSystemBlacklist(bot);
-  const arrived = await navigateToSystem(ctx, settings.targetSystem, {
+  const arrived = await navigateToSystem(ctx, targetSystem, {
     fuelThresholdPct: settings.refuelThreshold,
     hullThresholdPct: settings.repairThreshold,
     autoCloak: settings.autoCloak,
@@ -196,7 +222,7 @@ async function navigateToTargetSystem(ctx: RoutineContext, settings: MineSweeper
   });
 
   await bot.refreshLocation();
-  return arrived && (bot.system || "").toLowerCase() === targetSystem;
+  return arrived && (bot.system || "").toLowerCase() === target;
 }
 
 async function scanAndGetPOI(ctx: RoutineContext, poiId: string): Promise<any> {
@@ -575,9 +601,33 @@ export const mineSweeperRoutine: Routine = async function* (ctx: RoutineContext)
   
   let poiIndex = 0;
   let pois: string[] = [];
+  let currentSystemIndex = 0;
+  let currentPatrolSystems: string[] = [];
+  
+  // Initialize patrol systems if using patrol profiles
+  const activeProfile = getActivePatrolProfile();
+  if (settings.usePatrolProfiles && activeProfile && activeProfile.patrolSystems.length > 0) {
+    currentPatrolSystems = activeProfile.patrolSystems;
+    ctx.log("mine_sweeper", `Using patrol profile "${activeProfile.name}" with ${currentPatrolSystems.length} systems`);
+  }
   
   while (bot.state === "running") {
     settings = getMineSweeperSettings(username);
+    
+    // Re-check patrol profile in case it changed
+    const profile = getActivePatrolProfile();
+    if (settings.usePatrolProfiles && profile && profile.patrolSystems.length > 0) {
+      if (currentPatrolSystems.length === 0 || currentPatrolSystems.join(",") !== profile.patrolSystems.join(",")) {
+        currentPatrolSystems = profile.patrolSystems;
+        currentSystemIndex = 0;
+        pois = [];
+        poiIndex = 0;
+        ctx.log("mine_sweeper", `Patrol profile updated: "${profile.name}" with ${currentPatrolSystems.length} systems`);
+      }
+    } else {
+      // Not using patrol profiles, fall back to single targetSystem
+      currentPatrolSystems = [];
+    }
     
     if (await checkAndHandleBattle(ctx, settings)) {
       yield "battle_handled";
@@ -606,10 +656,30 @@ export const mineSweeperRoutine: Routine = async function* (ctx: RoutineContext)
         continue;
     }
     
+    // Determine target system
+    let targetSystem: string;
+    if (currentPatrolSystems.length > 0) {
+      if (currentSystemIndex >= currentPatrolSystems.length) {
+        ctx.log("mine_sweeper", `Completed patrol profile — restarting from first system`);
+        currentSystemIndex = 0;
+        pois = [];
+        poiIndex = 0;
+      }
+      targetSystem = currentPatrolSystems[currentSystemIndex];
+    } else {
+      targetSystem = settings.targetSystem;
+    }
+    
+    if (!targetSystem) {
+      ctx.log("error", "No target system configured for Mine Sweeper");
+      await ctx.sleep(30000);
+      continue;
+    }
+    
     yield "navigate";
-    const atTargetSystem = await navigateToTargetSystem(ctx, settings);
+    const atTargetSystem = await navigateToTargetSystemWithTarget(ctx, settings, targetSystem);
     if (!atTargetSystem) {
-      ctx.log("error", "Failed to reach target system");
+      ctx.log("error", `Failed to reach target system: ${targetSystem}`);
       await ctx.sleep(30000);
       continue;
     }
@@ -621,22 +691,31 @@ export const mineSweeperRoutine: Routine = async function* (ctx: RoutineContext)
         .map(p => p.id);
       
       if (pois.length === 0) {
-        ctx.log("warn", "No POIs found in target system");
-        await ctx.sleep(60000);
-        continue;
+        ctx.log("warn", `No POIs found in ${targetSystem}`);
+        if (currentPatrolSystems.length > 0) {
+          currentSystemIndex++;
+          pois = [];
+          poiIndex = 0;
+          await ctx.sleep(5000);
+          continue;
+        } else {
+          await ctx.sleep(60000);
+          continue;
+        }
       }
       
-      ctx.log("mine_sweeper", `Found ${pois.length} POIs to scan`);
+      ctx.log("mine_sweeper", `Found ${pois.length} POIs to scan in ${targetSystem}`);
     }
     
     if (poiIndex >= pois.length) {
-      ctx.log("mine_sweeper", "Completed full POI sweep — restarting from first POI");
+      ctx.log("mine_sweeper", `Completed full POI sweep in ${targetSystem} — moving to next system`);
       poiIndex = 0;
-      
-      const { pois: systemPois } = await getSystemInfo(ctx);
-      pois = systemPois
-        .filter(p => !isStationPoi(p) && !p.hidden)
-        .map(p => p.id);
+      pois = [];
+      if (currentPatrolSystems.length > 0) {
+        currentSystemIndex++;
+      }
+      await ctx.sleep(settings.scanIntervalMs);
+      continue;
     }
     
     const currentPoi = pois[poiIndex];

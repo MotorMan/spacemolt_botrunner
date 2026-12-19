@@ -177,6 +177,57 @@
   </div>
 </div>
 
+<div class="section">
+  <h2>Patrol Profiles</h2>
+  <div class="hint">Create named patrol profiles with ordered lists of systems to sweep. The bot will cycle through each system, clearing all POIs before moving to the next. Enable "Use Patrol Profiles" and select an active profile below.</div>
+  
+  <div class="row">
+    <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer">
+      <input type="checkbox" id="usePatrolProfiles" />
+      Use Patrol Profiles
+    </label>
+    <span class="hint">When enabled, the bot follows the active patrol profile instead of the single Target System.</span>
+  </div>
+  <div class="row">
+    <label style="font-size:13px;min-width:160px">Active Patrol Profile</label>
+    <select id="activePatrolProfileSelect" style="flex:1;min-width:200px"><option value="">-- select profile --</option></select>
+  </div>
+
+  <div style="margin-top:16px">
+    <div class="setting-label">Patrol Profiles (<span id="patrolProfileCount">0</span>)</div>
+    <div class="blacklist-section" style="margin-top:8px">
+      <div class="blacklist-header">
+        <button class="sm primary" onclick="addMineSweeperPatrolProfile()">+ New Profile</button>
+      </div>
+      <div class="blacklist-list" id="patrolProfileList" style="max-height:200px">
+        <div class="blacklist-empty">No patrol profiles yet. Create one above.</div>
+      </div>
+    </div>
+
+    <div id="patrolProfileEditor" style="display:none;margin-top:12px;border-top:1px solid var(--border);padding-top:12px">
+      <div class="blacklist-header">
+        <span>Systems in "<span id="currentPatrolProfileName"></span>" (<span id="currentPatrolProfileSystemCount">0</span>)</span>
+      </div>
+      <div class="blacklist-list" id="patrolProfileSystemsList" style="max-height:160px">
+        <div class="blacklist-empty">No systems in this profile yet.</div>
+      </div>
+      <div class="blacklist-add">
+        <div class="blacklist-add-row">
+          <select id="patrolProfileSystemSelect" style="flex:1;min-width:200px">
+            <option value="">Select system...</option>
+          </select>
+          <button onclick="addSystemToCurrentMineSweeperProfileFromSelect()">Add</button>
+        </div>
+        <div class="blacklist-divider">or</div>
+        <div class="blacklist-add-row">
+          <input type="text" id="patrolProfileManualEntry" placeholder="sys_xxx, Another System, ..." style="flex:1">
+          <button onclick="addSystemToCurrentMineSweeperProfileFromText()">Add</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script>
 (function () {
   "use strict";
@@ -207,6 +258,8 @@
     scanIntervalMs: 5000,
     maxDamageBeforeRepair: 100,
     minFuelCells: 2,
+    usePatrolProfiles: false,
+    activePatrolProfile: "",
   });
 
   function normalizeConfig(raw) {
@@ -229,6 +282,8 @@
       scanIntervalMs: typeof c.scanIntervalMs === "number" ? c.scanIntervalMs : 5000,
       maxDamageBeforeRepair: typeof c.maxDamageBeforeRepair === "number" ? c.maxDamageBeforeRepair : 100,
       minFuelCells: typeof c.minFuelCells === "number" ? c.minFuelCells : 2,
+      usePatrolProfiles: !!c.usePatrolProfiles,
+      activePatrolProfile: c.activePatrolProfile || "",
     };
   }
 
@@ -327,6 +382,7 @@
     console.log("[MineSweeperSettings] Rendering editor with config:", c);
     renderSystemSelect(c.targetSystem);
     renderStationSelect(c.homeStation);
+    renderPatrolProfiles();
     const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; else console.warn("[MineSweeperSettings] Element not found:", id); };
     const setChecked = (id, val) => { const el = document.getElementById(id); if (el) el.checked = val; else console.warn("[MineSweeperSettings] Element not found:", id); };
     setVal("refuelThreshold", c.refuelThreshold);
@@ -341,9 +397,11 @@
     setChecked("autoCloak", c.autoCloak);
     setChecked("cloakOnStart", c.cloakOnStart);
     setChecked("stopOnDeath", c.stopOnDeath);
+    setChecked("usePatrolProfiles", c.usePatrolProfiles);
     setVal("scanIntervalMs", c.scanIntervalMs);
     setVal("maxDamageBeforeRepair", c.maxDamageBeforeRepair);
     setVal("minFuelCells", c.minFuelCells);
+    setVal("activePatrolProfileSelect", c.activePatrolProfile);
   }
 
   function renderSystemSelect(selectedValue) {
@@ -414,7 +472,7 @@
     }
   }
 
-  const boolInputs = ["autoCloak", "cloakOnStart", "stopOnDeath"];
+  const boolInputs = ["autoCloak", "cloakOnStart", "stopOnDeath", "usePatrolProfiles"];
   for (const id of boolInputs) {
     const el = document.getElementById(id);
     if (el) {
@@ -424,7 +482,248 @@
     }
   }
 
+  document.getElementById("activePatrolProfileSelect").addEventListener("change", (e) => {
+    cfg().activePatrolProfile = e.target.value;
+  });
+
   document.getElementById("saveBtn").addEventListener("click", saveSettings);
+
+  // Patrol Profile Management
+  let patrolProfiles = [];
+  let currentPatrolProfileIndex = -1;
+
+  function renderPatrolProfiles() {
+    // Load patrol profiles from settings
+    const all = getAllSettings();
+    patrolProfiles = (all.mine_sweeper?.patrolProfiles) || [];
+    
+    // Render profile list
+    const listEl = document.getElementById("patrolProfileList");
+    const countEl = document.getElementById("patrolProfileCount");
+    if (countEl) countEl.textContent = patrolProfiles.length;
+    
+    if (patrolProfiles.length === 0) {
+      listEl.innerHTML = '<div class="blacklist-empty">No patrol profiles yet. Create one above.</div>';
+    } else {
+      listEl.innerHTML = patrolProfiles
+        .map((profile, idx) => `
+          <div class="blacklist-item" style="flex-direction:column;align-items:stretch;gap:6px">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span class="blacklist-name">${esc(profile.name)}</span>
+              <div>
+                <button class="small" onclick="selectMineSweeperPatrolProfile(${idx})">Edit Systems</button>
+                <button class="small danger" onclick="deleteMineSweeperPatrolProfile(${idx})">Delete</button>
+              </div>
+            </div>
+            <div style="font-size:12px;color:var(--dim)">${(profile.patrolSystems || []).length} systems</div>
+          </div>
+        `).join("");
+    }
+    
+    // Render active profile select
+    const selectEl = document.getElementById("activePatrolProfileSelect");
+    if (selectEl) {
+      let html = '<option value="">-- select profile --</option>';
+      for (const profile of patrolProfiles) {
+        html += `<option value="${esc(profile.name)}">${esc(profile.name)}</option>`;
+      }
+      selectEl.innerHTML = html;
+    }
+    
+    // Render system editor if a profile is selected
+    renderCurrentPatrolProfileSystems();
+  }
+
+  function getAllSettings() {
+    const c = cfg();
+    // We need to get the full settings object including patrolProfiles
+    // Since we only have per-bot config in cfg(), we need to fetch from the saved settings
+    // For now, we'll use a global variable that's set in loadSettings
+    return window._mineSweeperAllSettings || { mine_sweeper: {} };
+  }
+
+  async function loadSettings() {
+    const data = await api("/api/mine-sweeper-settings");
+    defaultConfig = normalizeConfig(data.default);
+    perBot = {};
+    window._mineSweeperAllSettings = data; // Store full settings for patrol profiles
+    if (data.perBot && typeof data.perBot === "object") {
+      for (const [name, c] of Object.entries(data.perBot)) perBot[name] = normalizeConfig(c);
+    }
+    if (!currentBot) {
+      if (configHasContent(defaultConfig)) {
+        currentBot = "";
+      } else {
+        const withConfig = selectorBotNames().find(n => configHasContent(perBot[n]));
+        if (withConfig) currentBot = withConfig;
+        else if (allBots.length) currentBot = allBots[0].username;
+      }
+    }
+    renderBotSelect();
+    renderEditor();
+  }
+
+  function addMineSweeperPatrolProfile() {
+    const name = prompt("Enter a name for the new mine sweeper patrol profile:");
+    if (!name || !name.trim()) return;
+
+    const all = getAllSettings();
+    if (!all.mine_sweeper) all.mine_sweeper = {};
+    if (!Array.isArray(all.mine_sweeper.patrolProfiles)) {
+      all.mine_sweeper.patrolProfiles = [];
+    }
+
+    // Avoid duplicate names
+    if (
+      all.mine_sweeper.patrolProfiles.some(
+        (p) => p.name.toLowerCase() === name.trim().toLowerCase(),
+      )
+    ) {
+      alert("A profile with that name already exists.");
+      return;
+    }
+
+    all.mine_sweeper.patrolProfiles.push({
+      name: name.trim(),
+      patrolSystems: [],
+    });
+    await savePatrolProfiles(all.mine_sweeper.patrolProfiles);
+  }
+
+  function deleteMineSweeperPatrolProfile(index) {
+    const profile = patrolProfiles[index];
+    if (!profile) return;
+
+    if (!confirm(`Delete patrol profile "${profile.name}"?`)) return;
+
+    patrolProfiles.splice(index, 1);
+    currentPatrolProfileIndex = -1;
+    await savePatrolProfiles(patrolProfiles);
+  }
+
+  function selectMineSweeperPatrolProfile(index) {
+    currentPatrolProfileIndex = index;
+    renderCurrentPatrolProfileSystems();
+  }
+
+  async function savePatrolProfiles(profiles) {
+    const all = getAllSettings();
+    all.mine_sweeper = all.mine_sweeper || {};
+    all.mine_sweeper.patrolProfiles = profiles;
+    window._mineSweeperAllSettings = all;
+    
+    try {
+      const res = await fetch("/api/mine-sweeper-settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ default: all.mine_sweeper.default, perBot: all.mine_sweeper.perBot, patrolProfiles: all.mine_sweeper.patrolProfiles }),
+      });
+      if (!res.ok) {
+        const txt = await res.text().catch(() => "");
+        throw new Error(`HTTP ${res.status}${txt ? ": " + txt : ""}`);
+      }
+      renderPatrolProfiles();
+    } catch (e) {
+      console.error("Failed to save patrol profiles:", e);
+      alert("Failed to save patrol profiles: " + (e instanceof Error ? e.message : String(e)));
+    }
+  }
+
+  function renderCurrentPatrolProfileSystems() {
+    const editorEl = document.getElementById("patrolProfileEditor");
+    const nameEl = document.getElementById("currentPatrolProfileName");
+    const countEl = document.getElementById("currentPatrolProfileSystemCount");
+    const listEl = document.getElementById("patrolProfileSystemsList");
+    const selectEl = document.getElementById("patrolProfileSystemSelect");
+    
+    if (currentPatrolProfileIndex === -1 || !patrolProfiles[currentPatrolProfileIndex]) {
+      if (editorEl) editorEl.style.display = "none";
+      return;
+    }
+    
+    if (editorEl) editorEl.style.display = "block";
+    const profile = patrolProfiles[currentPatrolProfileIndex];
+    if (nameEl) nameEl.textContent = esc(profile.name);
+    if (countEl) countEl.textContent = (profile.patrolSystems || []).length;
+    
+    const systems = profile.patrolSystems || [];
+    if (listEl) {
+      if (systems.length === 0) {
+        listEl.innerHTML = '<div class="blacklist-empty">No systems in this profile yet.</div>';
+      } else {
+        listEl.innerHTML = systems
+          .map((sysId) => {
+            const sys = mapSystems.find((s) => s.id === sysId);
+            const label = sys
+              ? sys.name
+                ? `${sys.name} (${sys.id})`
+                : sys.id
+              : sysId;
+            return `
+              <div class="blacklist-item">
+                <span class="blacklist-name">${esc(label)}</span>
+                <button class="small danger" onclick="removeSystemFromCurrentMineSweeperProfile('${esc(sysId)}')">Remove</button>
+              </div>`;
+          })
+          .join("");
+      }
+    }
+    
+    // Populate system select dropdown
+    if (selectEl) {
+      let html = '<option value="">Select system...</option>';
+      for (const sys of mapSystems) {
+        const sysId = sys.id || sys.system_id || "";
+        const sysName = sys.name || sysId;
+        if (!sysId) continue;
+        const label = sysName ? `${sysName} (${sysId})` : sysId;
+        html += `<option value="${esc(sysId)}">${esc(label)}</option>`;
+      }
+      selectEl.innerHTML = html;
+    }
+  }
+
+  function addSystemToCurrentMineSweeperProfileFromSelect() {
+    const idx = currentPatrolProfileIndex;
+    if (idx === -1) return;
+
+    const select = document.getElementById("patrolProfileSystemSelect");
+    const systemId = select.value;
+    if (!systemId) return;
+
+    const profile = patrolProfiles[idx];
+    if (!profile.patrolSystems) profile.patrolSystems = [];
+    profile.patrolSystems.push(systemId);
+    savePatrolProfiles(patrolProfiles);
+  }
+
+  function addSystemToCurrentMineSweeperProfileFromText() {
+    const idx = currentPatrolProfileIndex;
+    if (idx === -1) return;
+
+    const input = document.getElementById("patrolProfileManualEntry");
+    const text = input.value.trim();
+    if (!text) return;
+
+    const profile = patrolProfiles[idx];
+    if (!profile.patrolSystems) profile.patrolSystems = [];
+
+    const systemIds = text.split(",").map(s => s.trim()).filter(s => s);
+    for (const sysId of systemIds) {
+      profile.patrolSystems.push(sysId);
+    }
+    input.value = "";
+    savePatrolProfiles(patrolProfiles);
+  }
+
+  function removeSystemFromCurrentMineSweeperProfile(systemId) {
+    const idx = currentPatrolProfileIndex;
+    if (idx === -1) return;
+
+    const profile = patrolProfiles[idx];
+    profile.patrolSystems = profile.patrolSystems.filter(s => s.toLowerCase() !== systemId.toLowerCase());
+    savePatrolProfiles(patrolProfiles);
+  }
 
   async function init() {
     try {

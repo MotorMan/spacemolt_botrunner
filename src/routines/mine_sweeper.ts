@@ -59,6 +59,10 @@ export interface MineSweeperSettings {
   scanIntervalMs: number;
   maxDamageBeforeRepair: number;
   minFuelCells: number;
+  ammoThreshold: number;
+  maxReloadAttempts: number;
+  ammoReloadAbsoluteThreshold: number;
+  ammoReloadPercentThreshold: number;
   // Patrol profile fields (derived from assignment)
   usePatrolProfiles: boolean;
   activePatrolProfile: string;
@@ -108,6 +112,10 @@ function getMineSweeperSettings(username?: string): MineSweeperSettings {
     scanIntervalMs: (chosen.scanIntervalMs as number) || 5000,
     maxDamageBeforeRepair: (chosen.maxDamageBeforeRepair as number) || 100,
     minFuelCells: (chosen.minFuelCells as number) || 2,
+    ammoThreshold: (chosen.ammoThreshold as number) || 5,
+    maxReloadAttempts: (chosen.maxReloadAttempts as number) || 3,
+    ammoReloadAbsoluteThreshold: (chosen.ammoReloadAbsoluteThreshold as number) ?? 1,
+    ammoReloadPercentThreshold: (chosen.ammoReloadPercentThreshold as number) || 25,
     // New patrol profile fields
     usePatrolProfiles: patrolSystems.length > 0,
     activePatrolProfile: assignedProfileName,
@@ -302,14 +310,27 @@ async function recoverMinesAtPOI(ctx: RoutineContext, poiId: string, settings: M
         ctx.log("mine_sweeper", `Fuel low (${fuelPct}%) — using cargo fuel cells`);
         const refuelResp = await bot.exec("refuel");
         if (!refuelResp.error) {
-          // Wait for server tick to process refuel action
-          await ctx.sleep(2000);
-          await bot.refreshShip();
-          await bot.refreshCargo();
-          const newFuelPct = bot.maxFuel > 0 ? Math.round((bot.fuel / bot.maxFuel) * 100) : 100;
-          ctx.log("mine_sweeper", `Refueled from cargo — fuel now ${newFuelPct}%`);
-          if (newFuelPct > settings.refuelThreshold) {
-            continue;
+          const result = refuelResp.result as { structuredContent?: { details?: { fuel_now?: number; fuel_max?: number } } } | undefined;
+          if (result?.structuredContent?.details?.fuel_now != null) {
+            // Use the fuel level from the refuel response directly
+            const details = result.structuredContent.details;
+            const newFuel = details.fuel_now ?? 0;
+            const maxFuel = details.fuel_max ?? bot.maxFuel;
+            const newFuelPct = maxFuel > 0 ? Math.round((newFuel / maxFuel) * 100) : 100;
+            ctx.log("mine_sweeper", `Refueled from cargo — fuel now ${newFuelPct}% (${newFuel}/${maxFuel})`);
+            if (newFuelPct > settings.refuelThreshold) {
+              continue;
+            }
+          } else {
+            // Fallback: wait for server tick and refresh
+            await ctx.sleep(2000);
+            await bot.refreshShip();
+            await bot.refreshCargo();
+            const newFuelPct = bot.maxFuel > 0 ? Math.round((bot.fuel / bot.maxFuel) * 100) : 100;
+            ctx.log("mine_sweeper", `Refueled from cargo — fuel now ${newFuelPct}%`);
+            if (newFuelPct > settings.refuelThreshold) {
+              continue;
+            }
           }
         }
       }
@@ -504,15 +525,6 @@ async function ensureConsumables(ctx: RoutineContext, settings: MineSweeperSetti
     }
   }
   
-  if (settings.desiredAmmoBoxes > 0) {
-    const ammoBoxes = countItem("ammo_box");
-    if (ammoBoxes < settings.desiredAmmoBoxes) {
-      const needed = settings.desiredAmmoBoxes - ammoBoxes;
-      ctx.log("mine_sweeper", `Withdrawing ${needed} ammo boxes from storage`);
-      await bot.exec("storage", { action: "withdraw", target: "faction", item_id: "ammo_box", quantity: needed });
-    }
-  }
-  
   if (settings.desiredMFCs > 0) {
     const mfcs = countItem("military_fuel_cell");
     if (mfcs < settings.desiredMFCs) {
@@ -571,9 +583,11 @@ async function returnHomeAndResupply(ctx: RoutineContext, settings: MineSweeperS
   await depositNonFuelCargo(ctx);
   await collectFromStorage(ctx);
   await ensureConsumables(ctx, settings);
-  await ensureAmmoLoaded(ctx, 5, 3, 1, 25);
+  await ensureAmmoLoaded(ctx, settings.ammoThreshold, settings.maxReloadAttempts, settings.ammoReloadAbsoluteThreshold, settings.ammoReloadPercentThreshold);
   await ensureInsured(ctx);
   await bot.checkSkills();
+  // Refuel at home station (free faction fuel)
+  await tryRefuel(ctx);
   await ensureUndocked(ctx);
   
   ctx.log("info", "Resupplied at home base — resuming mine sweeping");

@@ -407,8 +407,14 @@
   function renderSystemSelect(selectedValue) {
     const sel = document.getElementById("targetSystemSelect");
     const systems = Array.isArray(mapSystems) ? mapSystems : [];
+    // Sort alphabetically by system name
+    const sortedSystems = [...systems].sort((a, b) => {
+      const nameA = a.name || a.id || a.system_id || "";
+      const nameB = b.name || b.id || b.system_id || "";
+      return nameA.localeCompare(nameB);
+    });
     const options = ['<option value="">-- select system --</option>'];
-    for (const sys of systems) {
+    for (const sys of sortedSystems) {
       const sysId = sys.id || sys.system_id || "";
       const sysName = sys.name || sysId;
       if (!sysId) continue;
@@ -676,7 +682,13 @@
     // Populate system select dropdown
     if (selectEl) {
       let html = '<option value="">Select system...</option>';
-      for (const sys of mapSystems) {
+      // Sort alphabetically by system name
+      const sortedSystems = [...mapSystems].sort((a, b) => {
+        const nameA = a.name || a.id || a.system_id || "";
+        const nameB = b.name || b.id || b.system_id || "";
+        return nameA.localeCompare(nameB);
+      });
+      for (const sys of sortedSystems) {
         const sysId = sys.id || sys.system_id || "";
         const sysName = sys.name || sysId;
         if (!sysId) continue;

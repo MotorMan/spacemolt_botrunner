@@ -13,10 +13,11 @@
  *   - hunt_big_creatures: Hunt known large creatures (Cloudwhale, Molt Leviathan,
  *     Rainbow Leviathan) using explorer wildlife data. Targets the closest known
  *     big creature, falls back to random creature farm when none are known.
- *   - repeater_hunter: Hunt repeater NPCs across a Hunter Patrol Profile's systems
- *     (same ordered routing as the creature farm). When attacked without engaging
- *     a local repeater, roams the system's POIs looting the repeater wrecks before
- *     continuing the route.
+ *   - repeater_hunter: Hunt repeater NPCs using a custom route (entrance/loop/exit
+ *     with optional pathfinder jumps) or, when repeaterHunterUsePatrolProfile is
+ *     enabled, across a Hunter Patrol Profile's patrolSystems using normal jump-gate
+ *     routing only (no pathfinder). When attacked without engaging a local repeater,
+ *     roams the system's POIs looting the repeater wrecks before continuing.
  *   - fleet_arena: Stay in the current POI and do nothing until the fleet enters battle
  *   - pvp: Camp a single system POI (never move) and send an attack command every
  *          tick at a configured target player (hunter.targetPlayer / per-bot override)
@@ -64,9 +65,14 @@
  *   meatShield      â€” enter/continue battles even with no weapons/ammo instead of aborting to resupply (default: false)
  *   stopOnDeath     â€” stop the routine on death instead of respawning into a new hunt (default: false)
  *   combatDebug     â€” log all raw battle JSON to data/logs/combat_debug/{botName}_combat_debug.log (default: false)
- *   targetRandomly  â€” shuffle target order each scan (default: false)
- *
- * Fleet/Arena mode settings (mode = "fleet_arena"; legacy "fleet" is accepted):
+*   targetRandomly  â€” shuffle target order each scan (default: false)
+*   repeaterHunterUsePatrolProfile â€” when true, repeater_hunter uses the assigned
+*                     Hunter Patrol Profile's patrolSystems as a simple loop with
+*                     normal jump-gate routing only (no pathfinder jumps, no entrance/
+*                     exit segments). Requires hunter.hunterPatrols and
+*                     hunter.botHunterPatrolAssignments configured (default: false)
+*
+* Fleet/Arena mode settings (mode = "fleet_arena"; legacy "fleet" is accepted):
  *   fleetIdlePollSeconds      â€” standby tick length in seconds (default: 2)
  *   fleetBattleConfirmSeconds â€” get_battle_status fallback poll interval, in case a
  *                               battle push event is missed (default: 10, 0 = push only)
@@ -911,14 +917,15 @@ export function getHunterSettings(username?: string): {
   ambushLootPoi: string;
   ambushCargoFullPct: number;
   ambushProtectScan: boolean;
-   ambushPathfinderTargetSystem: string;
-   pathfinderFrontierJumpThreshold: number;
-   pathfinderFrontierMaxJumps: number;
-   pathfinderJumpTimeLimitMin: number;
-   repeaterHunterRoute: RepeaterHunterRoute;
-  repeaterDesiredAmmo: number;
-  repeaterDesiredShieldCharges: number;
-  repeaterDesiredFuelCells: number;
+ambushPathfinderTargetSystem: string;
+    pathfinderFrontierJumpThreshold: number;
+    pathfinderFrontierMaxJumps: number;
+    pathfinderJumpTimeLimitMin: number;
+    repeaterHunterRoute: RepeaterHunterRoute;
+    repeaterDesiredAmmo: number;
+    repeaterDesiredShieldCharges: number;
+    repeaterDesiredFuelCells: number;
+    repeaterHunterUsePatrolProfile: boolean;
 } {
   const all = readSettings();
   const h = all.hunter || {};
@@ -1038,6 +1045,7 @@ export function getHunterSettings(username?: string): {
     repeaterDesiredAmmo: (h.repeaterDesiredAmmo as number) ?? 0,
     repeaterDesiredShieldCharges: (h.repeaterDesiredShieldCharges as number) ?? 0,
     repeaterDesiredFuelCells: (h.repeaterDesiredFuelCells as number) ?? 0,
+    repeaterHunterUsePatrolProfile: (h.repeaterHunterUsePatrolProfile as boolean) ?? false,
   };
 }
 
@@ -4236,8 +4244,17 @@ function reverseRepeaterSteps(steps: RepeaterRouteStep[]): RepeaterRouteStep[] {
 function validateRepeaterRoute(
   route: RepeaterHunterRoute,
   settings: ReturnType<typeof getHunterSettings>,
+  username?: string,
 ): string[] {
   const errors: string[] = [];
+  // If using patrol profile, we don't need a custom route
+  if (settings.repeaterHunterUsePatrolProfile) {
+    const profile = getHunterPatrolProfile(username || "");
+    if (!profile || profile.patrolSystems.length === 0) {
+      errors.push("repeaterHunterUsePatrolProfile is enabled but no Hunter Patrol Profile with patrolSystems is assigned");
+    }
+    return errors;
+  }
   if (route.loopSystems.length === 0) {
     errors.push("route has no loop systems (configure at least one hunting system)");
   }
@@ -4815,6 +4832,9 @@ async function* repeaterExitAndResupply(
  * systems / exit) and explicit repeater consumable targets. Runs the entrance
  * segment, hunts the loop systems repeatedly, and on any resupply need runs the
  * exit segment, restocks at home, then re-runs the entrance to head back out.
+ * 
+ * When repeaterHunterUsePatrolProfile is enabled, uses the assigned Hunter Patrol
+ * Profile's patrolSystems as a simple loop (no entrance/exit, no pathfinder jumps).
  */
 async function* repeaterHunterRouteRoutine(ctx: RoutineContext): AsyncGenerator<string, void, void> {
   const { bot } = ctx;
@@ -4840,25 +4860,43 @@ async function* repeaterHunterRouteRoutine(ctx: RoutineContext): AsyncGenerator<
 
     const settings = getHunterSettings(bot.username);
     const route = settings.repeaterHunterRoute;
+    const usePatrolProfile = settings.repeaterHunterUsePatrolProfile;
 
-    // Route + consumables are REQUIRED for this mode.
-    const errors = validateRepeaterRoute(route, settings);
+    // Route + consumables are REQUIRED for this mode (unless using patrol profile).
+    const errors = validateRepeaterRoute(route, settings, bot.username);
     if (errors.length > 0) {
       for (const e of errors) ctx.log("error", `repeater_hunter: ${e}`);
-      ctx.log("error", "repeater_hunter mode requires a configured route (entrance/loop/exit) and explicit consumable targets. Waiting 60s...");
+      ctx.log("error", "repeater_hunter mode requires a configured route (entrance/loop/exit) and explicit consumable targets, or repeaterHunterUsePatrolProfile with an assigned patrol profile. Waiting 60s...");
       await ctx.sleep(60000);
       continue;
     }
 
     const homeSystem = settings.homeSystem || "";
     const homeStation = settings.homeStation || "";
-    const exitSteps = route.exit.length > 0 ? route.exit : reverseRepeaterSteps(route.entrance);
     const cargoFullPct = settings.creatureFarmCargoFullPct > 0 ? settings.creatureFarmCargoFullPct : 0.95;
     const maxPasses = settings.creatureFarmMaxPassesPerPoi > 0 ? settings.creatureFarmMaxPassesPerPoi : 6;
     const maxSweeps = settings.creatureFarmMaxSystemSweeps > 0 ? settings.creatureFarmMaxSystemSweeps : 40;
     const loopCap = Math.min(1, maxSweeps);
     const disableWreckSalvaging = settings.disableWreckSalvaging === true;
     const targetPois = getHunterPatrolProfile(bot.username)?.targetPois || [];
+
+    // Determine loop systems: from patrol profile or from custom route
+    let loopSystems: string[];
+    let exitSteps: RepeaterRouteStep[];
+    if (usePatrolProfile) {
+      const profile = getHunterPatrolProfile(bot.username);
+      if (!profile || profile.patrolSystems.length === 0) {
+        ctx.log("error", "repeaterHunterUsePatrolProfile enabled but no patrol profile assigned. Waiting 60s...");
+        await ctx.sleep(60000);
+        continue;
+      }
+      loopSystems = profile.patrolSystems;
+      exitSteps = []; // No exit segment when using patrol profile
+      ctx.log("info", `Repeater hunter using patrol profile "${profile.name}" with ${loopSystems.length} system(s)`);
+    } else {
+      loopSystems = route.loopSystems;
+      exitSteps = route.exit.length > 0 ? route.exit : reverseRepeaterSteps(route.entrance);
+    }
 
     // Death recovery.
     const death = await handleDeath(ctx, settings);
@@ -4874,20 +4912,26 @@ async function* repeaterHunterRouteRoutine(ctx: RoutineContext): AsyncGenerator<
     const safety = await checkRepeaterSafety(ctx, settings, justResupplied);
     if (safety === "stopped") return;
     if (safety === "resupply") {
-      yield* repeaterExitAndResupply(ctx, settings, exitSteps, homeSystem, homeStation);
+      if (usePatrolProfile) {
+        yield* repeaterExitAndResupply(ctx, settings, [], homeSystem, homeStation);
+      } else {
+        yield* repeaterExitAndResupply(ctx, settings, exitSteps, homeSystem, homeStation);
+      }
       justResupplied = true;
       continue;
     }
 
-    // Entrance segment: get from home out to the hunting loop.
-    const ent = yield* runRepeaterRouteSegment(ctx, settings, route.entrance, "entrance");
-    if (ent === "stopped") continue;
+    // Entrance segment: get from home out to the hunting loop (only for custom route).
+    if (!usePatrolProfile) {
+      const ent = yield* runRepeaterRouteSegment(ctx, settings, route.entrance, "entrance");
+      if (ent === "stopped") continue;
+    }
 
     // Hunting loop.
     let needResupply = false;
     let loopIdx = 0;
     while (bot.state === "running") {
-      const targetSystem = route.loopSystems[loopIdx];
+      const targetSystem = loopSystems[loopIdx];
 
       const sysSafety = await checkRepeaterSafety(ctx, settings, justResupplied);
       if (sysSafety === "stopped") return;
@@ -4895,7 +4939,16 @@ async function* repeaterHunterRouteRoutine(ctx: RoutineContext): AsyncGenerator<
 
       if ((bot.system || "").toLowerCase() !== targetSystem.toLowerCase()) {
         ctx.log("travel", `Repeater hunter: heading to loop system ${targetSystem}...`);
-        const arrived = await navigateToSystemOrPathfinder(ctx, targetSystem, settings);
+        const arrived = usePatrolProfile
+          ? await navigateToSystem(ctx, targetSystem, {
+              fuelThresholdPct: settings.refuelThreshold,
+              hullThresholdPct: settings.repairThreshold,
+              autoCloak: settings.autoCloak,
+              skipBlacklist: true,
+              isCombatBot: true,
+              joinBattles: true,
+            })
+          : await navigateToSystemOrPathfinder(ctx, targetSystem, settings);
         if (!arrived) {
           const battleAfterNav = await getBattleStatus(ctx);
           if (battleAfterNav) {
@@ -4919,14 +4972,18 @@ async function* repeaterHunterRouteRoutine(ctx: RoutineContext): AsyncGenerator<
       if (res.stopped) return;
       if (res.cargoFull) { needResupply = true; break; }
 
-      loopIdx = (loopIdx + 1) % route.loopSystems.length;
+      loopIdx = (loopIdx + 1) % loopSystems.length;
       if (loopIdx === 0) {
-        ctx.log("info", `Repeater hunter: completed a full loop of ${route.loopSystems.length} system(s) - ${totalKillsRef.value} total kill(s)`);
+        ctx.log("info", `Repeater hunter: completed a full loop of ${loopSystems.length} system(s) - ${totalKillsRef.value} total kill(s)`);
       }
     }
 
     if (needResupply) {
-      yield* repeaterExitAndResupply(ctx, settings, exitSteps, homeSystem, homeStation);
+      if (usePatrolProfile) {
+        yield* repeaterExitAndResupply(ctx, settings, [], homeSystem, homeStation);
+      } else {
+        yield* repeaterExitAndResupply(ctx, settings, exitSteps, homeSystem, homeStation);
+      }
       justResupplied = true;
       continue;
     }

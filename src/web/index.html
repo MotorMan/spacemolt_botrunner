@@ -36357,6 +36357,7 @@ ignoreBlacklist: document.getElementById(
         const repeaterDesiredAmmo = h.repeaterDesiredAmmo ?? 0;
         const repeaterDesiredShieldCharges = h.repeaterDesiredShieldCharges ?? 0;
          const repeaterDesiredFuelCells = h.repeaterDesiredFuelCells ?? 0;
+         const repeaterHunterUsePatrolProfile = h.repeaterHunterUsePatrolProfile ?? false;
          const pathfinderFrontierMaxJumps = h.pathfinderFrontierMaxJumps ?? 10;
         const repeaterRouteRaw = h.repeaterHunterRoute || {};
         const repeaterEntrance = Array.isArray(repeaterRouteRaw.entrance)
@@ -37272,6 +37273,10 @@ ignoreBlacklist: document.getElementById(
           <div class="setting-label" style="color:#ff9b9b">Repeater Consumable Requirements (required)</div>
           <div class="setting-desc" style="margin-bottom:8px">Repeater hunts are harder than creature or pirate hunts, so the mode refuses to run until all three targets are set above 0. The bot returns home to top up to these levels.</div>
           <div class="setting-row">
+            <div><div class="setting-label">Use Patrol Profile (no pathfinder jumps)</div><div class="setting-hint">When enabled, uses the assigned Hunter Patrol Profile's patrolSystems as a simple loop with normal jump-gate routing only (no pathfinder jumps, no entrance/exit segments). Requires hunter.hunterPatrols and hunter.botHunterPatrolAssignments configured.</div></div>
+            <input type="checkbox" id="set-hunter-repeaterHunterUsePatrolProfile" ${repeaterHunterUsePatrolProfile ? "checked" : ""}>
+          </div>
+          <div class="setting-row">
             <div><div class="setting-label">Desired Ammo (count)</div><div class="setting-hint">Total ammo rounds to keep stocked for repeater hunts.</div></div>
             <input type="number" id="set-hunter-repeaterDesiredAmmo" min="0" max="9999" value="${repeaterDesiredAmmo}">
           </div>
@@ -37478,12 +37483,14 @@ ignoreBlacklist: document.getElementById(
               document.getElementById("set-hunter-repeaterDesiredShieldCharges")?.value,
               10,
             ) || 0,
-           repeaterDesiredFuelCells:
-             parseInt(
-               document.getElementById("set-hunter-repeaterDesiredFuelCells")?.value,
-               10,
-             ) || 0,
-           pathfinderFrontierMaxJumps:
+repeaterDesiredFuelCells:
+              parseInt(
+                document.getElementById("set-hunter-repeaterDesiredFuelCells")?.value,
+                10,
+              ) || 0,
+            repeaterHunterUsePatrolProfile:
+              document.getElementById("set-hunter-repeaterHunterUsePatrolProfile")?.checked === true,
+            pathfinderFrontierMaxJumps:
              parseInt(
                document.getElementById("set-hunter-pathfinderFrontierMaxJumps")?.value,
                10,

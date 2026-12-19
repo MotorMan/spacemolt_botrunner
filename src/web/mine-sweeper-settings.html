@@ -425,7 +425,9 @@
     try {
       const map = await api("/api/map");
       console.log("[MineSweeperSettings] Raw map response:", map);
-      mapSystems = Array.isArray(map?.systems) ? map.systems : [];
+      // Handle both array and object formats
+      const systemsObj = map?.systems;
+      mapSystems = Array.isArray(systemsObj) ? systemsObj : (systemsObj && typeof systemsObj === 'object' ? Object.values(systemsObj) : []);
       console.log("[MineSweeperSettings] Loaded map systems:", mapSystems.length);
     } catch (e) { console.error("[MineSweeperSettings] Failed to load map:", e); mapSystems = []; }
     try {

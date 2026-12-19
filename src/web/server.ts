@@ -3944,6 +3944,17 @@ if (!this.settings.fuel_service) {
           });
         }
 
+        // Serve diplomacy.html for the standalone Diplomacy Chancellery page
+        if (url.pathname === "/diplomacy.html") {
+          const diplomacyPath = join(import.meta.dir, "diplomacy.html");
+          return new Response(readFileSync(diplomacyPath, "utf-8"), {
+            headers: {
+              "Content-Type": "text/html; charset=utf-8",
+              "Cache-Control": "no-store",
+            },
+          });
+        }
+
         // Serve creatures.html for creatures iframe
         if (url.pathname === "/creatures.html") {
           const creaturesPath = join(import.meta.dir, "creatures.html");

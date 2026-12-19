@@ -1961,8 +1961,26 @@
       return '';
     }
 
-    function updateDiplomacyBotSelect() {
-      // This will be populated by the parent window via postMessage
+    function loadDiplomacyBots() {
+      const select = document.getElementById('diplomacyBotSelect');
+      if (!select) return;
+      select.innerHTML = '<option value="">Loading bots…</option>';
+      fetch('/api/bots')
+        .then((r) => r.json())
+        .then((bots) => {
+          const list = Array.isArray(bots) ? bots : (bots.bots || []);
+          const withFaction = list.filter((b) => b && b.faction);
+          select.innerHTML = '<option value="">Select a bot with faction...</option>' +
+            withFaction.map((b) => {
+              const name = esc(b.username || '');
+              const fac = b.faction ? ' (' + esc(String(b.faction)) + ')' : '';
+              return '<option value="' + name + '">' + name + fac + '</option>';
+            }).join('');
+        })
+        .catch((e) => {
+          console.error('Failed to load bots for diplomacy:', e);
+          select.innerHTML = '<option value="">Failed to load bots</option>';
+        });
     }
 
     function onDiplomacyBotChange() {
@@ -2610,21 +2628,8 @@
         });
       }
 
-      // Listen for bot list from parent window
-      window.addEventListener('message', (e) => {
-        if (e.data.type === 'diplomacyBotList') {
-          const select = document.getElementById('diplomacyBotSelect');
-          if (select) {
-            select.innerHTML = '<option value="">Select a bot with faction...</option>' +
-              e.data.bots.map(b => '<option value="' + esc(b.username) + '">' + esc(b.username) + (b.faction_name ? ' (' + esc(b.faction_name) + ')' : '') + '</option>').join('');
-          }
-        }
-      });
-
-      // Request bot list from parent
-      if (window.parent !== window) {
-        window.parent.postMessage({ type: 'requestDiplomacyBotList' }, '*');
-      }
+      // Load bot list directly from the API (standalone page, no parent iframe)
+      loadDiplomacyBots();
     });
   </script>
 </body>

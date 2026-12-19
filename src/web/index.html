@@ -5942,6 +5942,34 @@
       <select id="profile-focusStation" onchange="saveProfileFocusStation()">${focusOpts.join("")}</select>`;
         }
 
+        // Per-bot mine sweeper patrol profile selector
+        const isMineSweeper =
+          (bot.state === "running" && bot.routine === "mine_sweeper") ||
+          (bot.state !== "running" &&
+            bot.state !== "stopping" &&
+            getProfileSelectedRoutine() === "mine_sweeper");
+        if (isMineSweeper) {
+          const msSettings = (settings.mine_sweeper || {});
+          const msPatrolProfiles = Array.isArray(msSettings.patrolProfiles) ? msSettings.patrolProfiles : [];
+          const msAssignments = (msSettings.botMineSweeperPatrolAssignments || {});
+          const currentMsPatrol = msAssignments[bot.username] || msPatrolProfiles[0]?.name || "";
+          
+          let msPatrolOpts = msPatrolProfiles
+            .map(
+              (p) =>
+                `<option value="${esc(p.name)}"${p.name === currentMsPatrol ? " selected" : ""}>${esc(p.name)}</option>`,
+            )
+            .join("");
+
+          if (msPatrolProfiles.length === 0) {
+            msPatrolOpts = '<option value="" disabled selected>No patrol profiles created yet</option>';
+          }
+
+          actions += `
+      <span class="profile-ore-label" style="margin-left:8px">Patrol Profile:</span>
+      <select id="profile-mineSweeperPatrol" onchange="saveProfileMineSweeperPatrol()">${msPatrolOpts}</select>`;
+        }
+
         // Per-bot home system for salvager, return_home
         const needsHomeSystem = ["salvager", "return_home"];
         const currentRoutine =
@@ -6788,6 +6816,27 @@
           settings: updated,
         });
         settings[bot.username] = updated;
+      }
+
+      function saveProfileMineSweeperPatrol() {
+        const bot = getProfileBot();
+        if (!bot) return;
+        const sel = document.getElementById("profile-mineSweeperPatrol");
+        if (!sel) return;
+        const patrolProfileName = sel.value;
+
+        // Save assignment into the global mine_sweeper settings (like hunter does)
+        if (!settings.mine_sweeper) settings.mine_sweeper = {};
+        if (!settings.mine_sweeper.botMineSweeperPatrolAssignments)
+          settings.mine_sweeper.botMineSweeperPatrolAssignments = {};
+        settings.mine_sweeper.botMineSweeperPatrolAssignments[bot.username] =
+          patrolProfileName;
+
+        send({
+          type: "saveSettings",
+          routine: "mine_sweeper",
+          settings: settings.mine_sweeper,
+        });
       }
 
       function saveProfileFuelServiceTargetEmpires() {

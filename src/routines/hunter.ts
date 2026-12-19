@@ -907,8 +907,9 @@ export function getHunterSettings(username?: string): {
   boardingMarines: number;
   boardingPrizeDestination: string;
   boardingShieldChargePct: number;
-  boardingBraceOnRetreat: boolean;
-   creatureFarmSystems: string[];
+boardingBraceOnRetreat: boolean;
+  boardingCargoFullPct: number;
+  creatureFarmSystems: string[];
   creatureFarmRoamJumps: number;
   creatureFarmRecordKills: boolean;
   creatureFarmUseHistoricalData: boolean;
@@ -1026,6 +1027,7 @@ ambushPathfinderTargetSystem: string;
       "",
     boardingShieldChargePct: (botOverrides.boardingShieldChargePct as number) ?? (h.boardingShieldChargePct as number) ?? 0,
     boardingBraceOnRetreat: (botOverrides.boardingBraceOnRetreat as boolean) ?? (h.boardingBraceOnRetreat as boolean) ?? false,
+    boardingCargoFullPct: ((botOverrides.boardingCargoFullPct as number) > 0 ? (botOverrides.boardingCargoFullPct as number) : (h.boardingCargoFullPct as number) > 0 ? (h.boardingCargoFullPct as number) : 90) / 100,
     creatureFarmSystems: Array.isArray(h.creatureFarmSystems) ? h.creatureFarmSystems : [],
     creatureFarmRoamJumps: (botOverrides.creatureFarmRoamJumps as number) ?? (h.creatureFarmRoamJumps as number) ?? 1,
     creatureFarmRecordKills: (h.creatureFarmRecordKills as boolean) ?? true,
@@ -12109,6 +12111,17 @@ async function* boardingRoutine(ctx: RoutineContext): AsyncGenerator<string, voi
       const result = yield* engageBoardingTargetsAtCurrentPoi(ctx, settings, totalKills, totalBoardings);
       totalKills = result[0];
       totalBoardings = result[1];
+
+      // Check cargo fullness in stay-in-POI mode
+      await bot.refreshCargo();
+      const cargoPct = bot.cargoMax > 0 ? bot.cargo / bot.cargoMax : 0;
+      if (cargoPct >= settings.boardingCargoFullPct) {
+        ctx.log("system", `Cargo ${Math.round(cargoPct * 100)}% (>= ${Math.round(settings.boardingCargoFullPct * 100)}%) — returning home to deposit loot`);
+        yield "cargo_full";
+        await returnToHomeAndResupply(ctx, settings);
+        continue;
+      }
+
       continue;
     }
 
@@ -12153,9 +12166,11 @@ async function* boardingRoutine(ctx: RoutineContext): AsyncGenerator<string, voi
       // â”€â”€ Single system patrol pass (POI-by-POI with boarding) â”€â”€
       const result = yield* boardingSystemPass(ctx, settings, safetyOpts, totalKills, totalBoardings);
       if (result) {
-        const [kills, boardings] = result;
-        totalKills = kills;
-        totalBoardings = boardings;
+        totalKills = result.kills;
+        totalBoardings = result.boardings;
+        if (result.cargoFull) {
+          continue;
+        }
       }
     }
 
@@ -12336,12 +12351,12 @@ async function* engageBoardingTargetsAtCurrentPoi(
           // If marines were wiped out during boarding (e.g. another hunter
           // killed the target while we were latched), we can no longer board.
           // End the sweep so the main loop sends us home to treat and recruit.
-          if (settings.boardingEnabled && await isMarineHealthCritical(ctx)) {
-            ctx.log("system", `Fit marines critically low after boarding attempt on ${target.name} â€” ending patrol to recruit`);
+if (settings.boardingEnabled && await isMarineHealthCritical(ctx)) {
+            ctx.log("system", `Fit marines critically low after boarding attempt on ${target.name} — ending patrol to recruit`);
             return [totalKills, totalBoardings];
           }
 
-           if (result === "captured") {
+          if (result === "captured") {
                totalKills++;
                totalBoardings++;
                  ctx.log("combat", `ðŸŽ‰ ${target.name} CAPTURED via boarding! (hull: ${target.hull || target.maxHull || "?"}%)`);
@@ -12491,16 +12506,22 @@ async function* engageBoardingTargetsAtCurrentPoi(
  * Perform a single patrol pass through all POIs in the current system,
  * engaging pirates with boarding stance when conditions are met.
  *
- * Returns [totalKills, totalBoardings] if completed, or null if the loop
- * was broken early (e.g. hull critical / out of ammo).
+ * Returns {kills, boardings, cargoFull} where cargoFull indicates the patrol
+ * should return home to deposit loot.
  */
+interface BoardingSystemPassResult {
+  kills: number;
+  boardings: number;
+  cargoFull: boolean;
+}
+
 async function* boardingSystemPass(
   ctx: RoutineContext,
   settings: ReturnType<typeof getHunterSettings>,
   safetyOpts: { fuelThresholdPct: number; hullThresholdPct: number; autoCloak: boolean; skipBlacklist: boolean; isCombatBot: boolean; joinBattles: boolean },
   startKills: number,
   startBoardings: number,
-): AsyncGenerator<string, [number, number] | null, void> {
+): AsyncGenerator<string, BoardingSystemPassResult | null, void> {
   const { bot } = ctx;
   let totalKills = startKills;
   let totalBoardings = startBoardings;
@@ -12530,10 +12551,10 @@ async function* boardingSystemPass(
     patrolPois.unshift(currentPoi);
   }
 
-  if (patrolPois.length === 0) {
-    ctx.log("info", "No POIs to patrol â€” waiting 30s");
+if (patrolPois.length === 0) {
+    ctx.log("info", "No POIs to patrol — waiting 30s");
     await ctx.sleep(30000);
-    return [totalKills, totalBoardings];
+    return { kills: totalKills, boardings: totalBoardings, cargoFull: false };
   }
 
   ctx.log("info", `Boarding mode: patrolling ${patrolPois.length} POI(s) in ${bot.system}...`);
@@ -12696,7 +12717,7 @@ async function* boardingSystemPass(
           // End the sweep so the main loop sends us home to treat and recruit.
           if (settings.boardingEnabled && await isMarineHealthCritical(ctx)) {
             ctx.log("system", `Fit marines critically low after boarding attempt on ${target.name} â€” ending patrol to recruit`);
-            return [totalKills, totalBoardings];
+return { kills: totalKills, boardings: totalBoardings, cargoFull: false };
           }
 
           if (result === "captured") {
@@ -12948,12 +12969,21 @@ if (needsFuel && settings.homeSystem) {
         }
         await ensureHunterResupply(ctx);
     }
-  } else {
-    ctx.log("system", `Patrol sweep done â€” ${totalKills} kill(s), ${totalBoardings} boarding(s). Hull: ${postHull}% | Fuel: ${postFuel}% â€” continuing hunt...`);
+} else {
+    // Check cargo fullness before continuing patrol
+    await bot.refreshCargo();
+    const cargoPct = bot.cargoMax > 0 ? bot.cargo / bot.cargoMax : 0;
+    if (cargoPct >= settings.boardingCargoFullPct) {
+      ctx.log("system", `Cargo ${Math.round(cargoPct * 100)}% (>= ${Math.round(settings.boardingCargoFullPct * 100)}%) — returning home to deposit loot`);
+      yield "cargo_full";
+      await returnToHomeAndResupply(ctx, settings);
+      return { kills: totalKills, boardings: totalBoardings, cargoFull: true };
+    }
+    ctx.log("system", `Patrol sweep done — ${totalKills} kill(s), ${totalBoardings} boarding(s). Hull: ${postHull}% | Fuel: ${postFuel}% | Cargo: ${Math.round(cargoPct * 100)}% — continuing hunt...`);
   }
 
-   return [totalKills, totalBoardings];
- }
+  return { kills: totalKills, boardings: totalBoardings, cargoFull: false };
+}
 
 // Flush creature kill store on exit so no data is lost.
 process.on("exit", () => {

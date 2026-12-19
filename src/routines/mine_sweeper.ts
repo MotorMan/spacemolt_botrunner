@@ -59,8 +59,10 @@ export interface MineSweeperSettings {
   scanIntervalMs: number;
   maxDamageBeforeRepair: number;
   minFuelCells: number;
+  // Patrol profile fields (derived from assignment)
   usePatrolProfiles: boolean;
   activePatrolProfile: string;
+  _patrolSystems: string[];
 }
 
 export interface MineSweeperPatrolProfile {
@@ -76,6 +78,17 @@ function getMineSweeperSettings(username?: string): MineSweeperSettings {
   const perBot = (ms.perBot as Record<string, Record<string, unknown>>) || {};
   const def = (ms.default as Record<string, unknown>) || ms;
   const chosen = (username && perBot[username]) || def;
+
+  // Get per-bot patrol profile assignment
+  const botPatrolAssignments = (ms.botMineSweeperPatrolAssignments as Record<string, string>) || {};
+  const assignedProfileName = username ? botPatrolAssignments[username] : "";
+
+  // Get the assigned patrol profile's systems
+  const patrolProfiles = Array.isArray(ms.patrolProfiles) ? ms.patrolProfiles : [];
+  const assignedProfile = assignedProfileName
+    ? patrolProfiles.find(p => p.name === assignedProfileName)
+    : null;
+  const patrolSystems = assignedProfile?.patrolSystems || [];
 
   return {
     targetSystem: (botOverrides.targetSystem as string) || (chosen.targetSystem as string) || "",
@@ -95,8 +108,10 @@ function getMineSweeperSettings(username?: string): MineSweeperSettings {
     scanIntervalMs: (chosen.scanIntervalMs as number) || 5000,
     maxDamageBeforeRepair: (chosen.maxDamageBeforeRepair as number) || 100,
     minFuelCells: (chosen.minFuelCells as number) || 2,
-    usePatrolProfiles: (chosen.usePatrolProfiles as boolean) ?? false,
-    activePatrolProfile: (chosen.activePatrolProfile as string) || "",
+    // New patrol profile fields
+    usePatrolProfiles: patrolSystems.length > 0,
+    activePatrolProfile: assignedProfileName,
+    _patrolSystems: patrolSystems, // Internal: the actual systems from the assigned profile
   };
 }
 
@@ -163,8 +178,8 @@ function getMineSweeperPatrolProfiles(): MineSweeperPatrolProfile[] {
   return Array.isArray(ms.patrolProfiles) ? ms.patrolProfiles : [];
 }
 
-function getActivePatrolProfile(): MineSweeperPatrolProfile | null {
-  const settings = getMineSweeperSettings();
+function getActivePatrolProfile(username?: string): MineSweeperPatrolProfile | null {
+  const settings = getMineSweeperSettings(username);
   if (!settings.usePatrolProfiles || !settings.activePatrolProfile) return null;
   const profiles = getMineSweeperPatrolProfiles();
   return profiles.find(p => p.name === settings.activePatrolProfile) || null;
@@ -606,28 +621,26 @@ export const mineSweeperRoutine: Routine = async function* (ctx: RoutineContext)
   let currentSystemIndex = 0;
   let currentPatrolSystems: string[] = [];
   
-  // Initialize patrol systems if using patrol profiles
-  const activeProfile = getActivePatrolProfile();
-  if (settings.usePatrolProfiles && activeProfile && activeProfile.patrolSystems.length > 0) {
-    currentPatrolSystems = activeProfile.patrolSystems;
-    ctx.log("mine_sweeper", `Using patrol profile "${activeProfile.name}" with ${currentPatrolSystems.length} systems`);
+  // Initialize patrol systems from settings (which already includes assigned profile's systems)
+  if (settings.usePatrolProfiles && settings._patrolSystems.length > 0) {
+    currentPatrolSystems = settings._patrolSystems;
+    ctx.log("mine_sweeper", `Using patrol profile "${settings.activePatrolProfile}" with ${currentPatrolSystems.length} systems`);
   }
   
   while (bot.state === "running") {
     settings = getMineSweeperSettings(username);
     
     // Re-check patrol profile in case it changed
-    const profile = getActivePatrolProfile();
-    if (settings.usePatrolProfiles && profile && profile.patrolSystems.length > 0) {
-      if (currentPatrolSystems.length === 0 || currentPatrolSystems.join(",") !== profile.patrolSystems.join(",")) {
-        currentPatrolSystems = profile.patrolSystems;
+    if (settings.usePatrolProfiles && settings._patrolSystems.length > 0) {
+      if (currentPatrolSystems.length === 0 || currentPatrolSystems.join(",") !== settings._patrolSystems.join(",")) {
+        currentPatrolSystems = settings._patrolSystems;
         currentSystemIndex = 0;
         pois = [];
         poiIndex = 0;
-        ctx.log("mine_sweeper", `Patrol profile updated: "${profile.name}" with ${currentPatrolSystems.length} systems`);
+        ctx.log("mine_sweeper", `Patrol profile updated: "${settings.activePatrolProfile}" with ${currentPatrolSystems.length} systems`);
       }
     } else {
-      // Not using patrol profiles, fall back to single targetSystem
+      // Not using patrol profiles
       currentPatrolSystems = [];
     }
     

@@ -49,12 +49,8 @@
   </div>
 
   <div class="section">
-    <h2>Target System & Home Base</h2>
-    <div class="hint">Select the system to sweep for mines, and the station to return to for repairs/deposit.</div>
-    <div class="row">
-      <label style="font-size:13px;min-width:160px">Target System</label>
-      <select id="targetSystemSelect" style="flex:1;min-width:200px"><option value="">-- select system --</option></select>
-    </div>
+    <h2>Home Base</h2>
+    <div class="hint">Select the station to return to for repairs/deposit. Target systems are configured via Patrol Profiles below.</div>
     <div class="row">
       <label style="font-size:13px;min-width:160px">Home Station</label>
       <select id="homeStationSelect" style="flex:1;min-width:200px"><option value="">-- select station --</option></select>
@@ -241,7 +237,6 @@
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const freshConfig = () => ({
-    targetSystem: "",
     homeStation: "",
     refuelThreshold: 40,
     repairThreshold: 30,
@@ -265,7 +260,6 @@
   function normalizeConfig(raw) {
     const c = raw && typeof raw === "object" ? raw : {};
     return {
-      targetSystem: c.targetSystem || "",
       homeStation: c.homeStation || "",
       refuelThreshold: typeof c.refuelThreshold === "number" ? c.refuelThreshold : 40,
       repairThreshold: typeof c.repairThreshold === "number" ? c.repairThreshold : 30,
@@ -323,7 +317,7 @@
   }
 
   function configHasContent(c) {
-    return !!c && (c.targetSystem || c.homeStation);
+    return !!c && (c.homeStation);
   }
 
   async function saveSettings() {
@@ -380,7 +374,6 @@
   function renderEditor() {
     const c = cfg();
     console.log("[MineSweeperSettings] Rendering editor with config:", c);
-    renderSystemSelect(c.targetSystem);
     renderStationSelect(c.homeStation);
     renderPatrolProfiles();
     const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; else console.warn("[MineSweeperSettings] Element not found:", id); };
@@ -402,29 +395,6 @@
     setVal("maxDamageBeforeRepair", c.maxDamageBeforeRepair);
     setVal("minFuelCells", c.minFuelCells);
     setVal("activePatrolProfileSelect", c.activePatrolProfile);
-  }
-
-  function renderSystemSelect(selectedValue) {
-    const sel = document.getElementById("targetSystemSelect");
-    const systems = Array.isArray(mapSystems) ? mapSystems : [];
-    // Sort alphabetically by system name
-    const sortedSystems = [...systems].sort((a, b) => {
-      const nameA = a.name || a.id || a.system_id || "";
-      const nameB = b.name || b.id || b.system_id || "";
-      return nameA.localeCompare(nameB);
-    });
-    const options = ['<option value="">-- select system --</option>'];
-    for (const sys of sortedSystems) {
-      const sysId = sys.id || sys.system_id || "";
-      const sysName = sys.name || sysId;
-      if (!sysId) continue;
-      options.push(`<option value="${esc(sysId)}"${sysId === selectedValue ? " selected" : ""}>${esc(sysName)} (${esc(sysId)})</option>`);
-    }
-    if (selectedValue && !systems.some(s => (s.id || s.system_id) === selectedValue)) {
-      options.push(`<option value="${esc(selectedValue)}" selected>${esc(selectedValue)} (saved)</option>`);
-    }
-    sel.innerHTML = options.join("");
-    sel.value = selectedValue;
   }
 
   function renderStationSelect(selectedValue) {
@@ -452,10 +422,6 @@
     sel.innerHTML = options.join("");
     sel.value = selectedValue;
   }
-
-  document.getElementById("targetSystemSelect").addEventListener("change", (e) => {
-    cfg().targetSystem = e.target.value;
-  });
 
   document.getElementById("homeStationSelect").addEventListener("change", (e) => {
     cfg().homeStation = e.target.value;

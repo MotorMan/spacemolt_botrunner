@@ -6818,25 +6818,45 @@
         settings[bot.username] = updated;
       }
 
-      function saveProfileMineSweeperPatrol() {
+      async function saveProfileMineSweeperPatrol() {
         const bot = getProfileBot();
         if (!bot) return;
         const sel = document.getElementById("profile-mineSweeperPatrol");
         if (!sel) return;
         const patrolProfileName = sel.value;
 
-        // Save assignment into the global mine_sweeper settings (like hunter does)
-        // Patrol profiles are preserved since settings.mine_sweeper already contains them
-        if (!settings.mine_sweeper) settings.mine_sweeper = {};
-        if (!settings.mine_sweeper.botMineSweeperPatrolAssignments)
-          settings.mine_sweeper.botMineSweeperPatrolAssignments = {};
-        settings.mine_sweeper.botMineSweeperPatrolAssignments[bot.username] =
-          patrolProfileName;
+        // Preserve existing bot assignments before potentially replacing settings.mine_sweeper
+        const existingAssignments =
+          settings.mine_sweeper?.botMineSweeperPatrolAssignments || {};
+
+        let ms = settings.mine_sweeper;
+        if (!ms || !Array.isArray(ms.patrolProfiles)) {
+          try {
+            const resp = await fetch("/api/settings");
+            const all = await resp.json();
+            ms = all.mine_sweeper || {};
+            settings.mine_sweeper = ms;
+          } catch (e) {
+            console.error("Failed to load mine sweeper settings:", e);
+            ms = settings.mine_sweeper || {};
+            if (!Array.isArray(ms.patrolProfiles)) ms.patrolProfiles = [];
+          }
+        }
+
+        if (!ms.botMineSweeperPatrolAssignments)
+          ms.botMineSweeperPatrolAssignments = {};
+        // Restore any existing assignments that might have been lost
+        for (const [k, v] of Object.entries(existingAssignments)) {
+          if (!(k in ms.botMineSweeperPatrolAssignments)) {
+            ms.botMineSweeperPatrolAssignments[k] = v;
+          }
+        }
+        ms.botMineSweeperPatrolAssignments[bot.username] = patrolProfileName;
 
         send({
           type: "saveSettings",
           routine: "mine_sweeper",
-          settings: settings.mine_sweeper,
+          settings: ms,
         });
       }
 

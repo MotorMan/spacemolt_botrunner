@@ -42127,11 +42127,28 @@ ignoreBlacklist: document.getElementById(
 
         // Module slots — check top-level enriched modules first, then ship object
         const modules = findModules(ship, data);
+        // Sort modules: weapon > defense > utility, then alphabetically
+        const sortedModules = [...modules].sort((a, b) => {
+          const getTypeOrder = (m) => {
+            const t = (m.type || m.slot_type || m.category || m.slot || "").toLowerCase();
+            if (t.includes("weapon")) return 0;
+            if (t.includes("defense")) return 1;
+            if (t.includes("utility")) return 2;
+            return 3;
+          };
+          const orderA = getTypeOrder(a);
+          const orderB = getTypeOrder(b);
+          if (orderA !== orderB) return orderA - orderB;
+          const nameA = (a.name || a.module_name || a.type_id || a.module_id || a.id || "").toLowerCase();
+          const nameB = (b.name || b.module_name || b.type_id || b.module_id || b.id || "").toLowerCase();
+          return nameA.localeCompare(nameB);
+        });
         const slots = ship.slots || ship.module_slots || {};
         let slotsHtml = "";
-        if (modules.length > 0) {
+        if (sortedModules.length > 0) {
           slotsHtml = '<div class="shipyard-slots">';
-          for (const m of modules) {
+          let prevType = null;
+          for (const m of sortedModules) {
             const mName =
               m.name ||
               m.module_name ||
@@ -42150,6 +42167,20 @@ ignoreBlacklist: document.getElementById(
               (mName === m.module_id || mName === m.id) && !m.name
                 ? catalogName(mName)
                 : mName;
+            // Add separator when type changes
+            if (prevType !== null) {
+              const getTypeGroup = (t) => {
+                const tl = t.toLowerCase();
+                if (tl.includes("weapon")) return "weapon";
+                if (tl.includes("defense")) return "defense";
+                if (tl.includes("utility")) return "utility";
+                return "other";
+              };
+              if (getTypeGroup(mType) !== getTypeGroup(prevType)) {
+                slotsHtml += `<div class="shipyard-mod-separator" style="height:1px;background:var(--border);margin:6px 0;"></div>`;
+              }
+            }
+            prevType = mType;
             slotsHtml += `<div class="shipyard-slot">
         <div class="slot-type">${esc(mType)}</div>
         <div class="slot-name">${esc(displayName)}</div>

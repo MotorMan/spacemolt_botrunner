@@ -252,6 +252,22 @@ async function recoverMinesAtPOI(ctx: RoutineContext, poiId: string, settings: M
     
     const fuelPct = bot.maxFuel > 0 ? Math.round((bot.fuel / bot.maxFuel) * 100) : 100;
     if (fuelPct <= settings.refuelThreshold) {
+      // Check for fuel cells in cargo to use before returning home
+      await bot.refreshCargo();
+      const hasFuelCells = bot.inventory.some((i) => getFuelCellFuelValue(i.itemId) > 0 && (i.quantity || 0) > 0);
+      if (hasFuelCells) {
+        ctx.log("mine_sweeper", `Fuel low (${fuelPct}%) — using cargo fuel cells`);
+        const refuelResp = await bot.exec("refuel");
+        if (!refuelResp.error) {
+          await bot.refreshShip();
+          await bot.refreshCargo();
+          const newFuelPct = bot.maxFuel > 0 ? Math.round((bot.fuel / bot.maxFuel) * 100) : 100;
+          ctx.log("mine_sweeper", `Refueled from cargo — fuel now ${newFuelPct}%`);
+          if (newFuelPct > settings.refuelThreshold) {
+            continue;
+          }
+        }
+      }
       ctx.log("mine_sweeper", `Fuel low (${fuelPct}% ≤ ${settings.refuelThreshold}%) — returning home to refuel`);
       return false;
     }

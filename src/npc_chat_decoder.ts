@@ -7,6 +7,7 @@
 
 import { join } from "path";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { decodeStatusLine, isStatusLineHex, StatusDecodeResult } from "./repeater_status_decoder.js";
 
 export function decodeNpcChatHex(hexStr: string): string | null {
   // Validate input: hex string with reasonable length (even number of chars)
@@ -100,7 +101,22 @@ export function tryDecodeNpcMessage(sender: string, content: string): string | n
     return null;
   }
   const hexStr = extractHex(content);
-  return decodeNpcChatHex(hexStr);
+  
+  // First try Fibonacci decoder (Layer 1)
+  const fibResult = decodeNpcChatHex(hexStr);
+  if (fibResult) {
+    return fibResult;
+  }
+  
+  // Then try Status Line decoder (Layer 3) - 35 bytes = 70 hex chars
+  if (isStatusLineHex(hexStr)) {
+    const statusResult = decodeStatusLine(hexStr);
+    if (statusResult) {
+      return `[STATUS x=${statusResult.x} y=${statusResult.y}] ${statusResult.plaintext.trim()}`;
+    }
+  }
+  
+  return null;
 }
 
 /**

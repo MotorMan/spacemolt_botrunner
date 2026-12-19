@@ -495,7 +495,7 @@
   function renderPatrolProfiles() {
     // Load patrol profiles from settings
     const all = getAllSettings();
-    patrolProfiles = (all.mine_sweeper?.patrolProfiles) || [];
+    patrolProfiles = Array.isArray(all.patrolProfiles) ? all.patrolProfiles : [];
     
     // Render profile list
     const listEl = document.getElementById("patrolProfileList");
@@ -568,14 +568,13 @@
     if (!name || !name.trim()) return;
 
     const all = getAllSettings();
-    if (!all.mine_sweeper) all.mine_sweeper = {};
-    if (!Array.isArray(all.mine_sweeper.patrolProfiles)) {
-      all.mine_sweeper.patrolProfiles = [];
+    if (!Array.isArray(all.patrolProfiles)) {
+      all.patrolProfiles = [];
     }
 
     // Avoid duplicate names
     if (
-      all.mine_sweeper.patrolProfiles.some(
+      all.patrolProfiles.some(
         (p) => p.name.toLowerCase() === name.trim().toLowerCase(),
       )
     ) {
@@ -583,11 +582,11 @@
       return;
     }
 
-    all.mine_sweeper.patrolProfiles.push({
+    all.patrolProfiles.push({
       name: name.trim(),
       patrolSystems: [],
     });
-    await savePatrolProfiles(all.mine_sweeper.patrolProfiles);
+    await savePatrolProfiles(all.patrolProfiles);
   }
 
   async function deleteMineSweeperPatrolProfile(index) {

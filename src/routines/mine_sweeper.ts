@@ -43,7 +43,7 @@ import type { Bot } from "../bot.js";
 
 export interface MineSweeperSettings {
   targetSystem: string;
-  homeStation: string; // system|poi format
+  homeStation: string;
   refuelThreshold: number;
   repairThreshold: number;
   cargoFullThreshold: number;
@@ -65,7 +65,6 @@ function getMineSweeperSettings(username?: string): MineSweeperSettings {
   const ms = all.mine_sweeper || {};
   const botOverrides = username ? (all[username] || {}) : {};
 
-  // Settings are stored under mine_sweeper.default and mine_sweeper.perBot
   const perBot = (ms.perBot as Record<string, Record<string, unknown>>) || {};
   const def = (ms.default as Record<string, unknown>) || ms;
   const chosen = (username && perBot[username]) || def;
@@ -92,7 +91,7 @@ function getMineSweeperSettings(username?: string): MineSweeperSettings {
 
 interface MineClearerModule {
   uuid: string;
-  tier: number; // 1, 2, 3 for I, II, III
+  tier: number;
   name: string;
 }
 
@@ -120,8 +119,6 @@ async function detectMineClearerModule(ctx: RoutineContext): Promise<MineClearer
     const modSpecial = ((modObj?.special as string) || "").toLowerCase();
     const uuid = (modObj?.uuid as string) || (modObj?.module_id as string) || (modObj?.id as string) || "";
     
-    // Check for mine clearer I, II, III (Roman numerals)
-    // Module IDs/names typically contain "mine_clearer_i", "mine_clearer_ii", "mine_clearer_iii"
     let tier = 0;
     if (modId.includes("mine_clearer_iii") || modName.includes("mine clearer iii") || modSpecial.includes("mine clearer iii")) {
       tier = 3;
@@ -225,6 +222,7 @@ async function recoverMinesAtPOI(ctx: RoutineContext, poiId: string, settings: M
   const { bot } = ctx;
   let consecutiveFailures = 0;
   const maxConsecutiveFailures = 5;
+  let firstRecovery = true;
   
   while (bot.state === "running") {
     if (await checkAndHandleBattle(ctx, settings)) {
@@ -252,15 +250,18 @@ async function recoverMinesAtPOI(ctx: RoutineContext, poiId: string, settings: M
       return false;
     }
     
-    ctx.log("mine_sweeper", `Using mine clearer ${module.name} (${module.uuid}) to recover mine at ${poiId}`);
+    if (firstRecovery) {
+      ctx.log("mine_sweeper", `🔧 Starting mine recovery at ${poiId} using ${module.name}`);
+      firstRecovery = false;
+    }
+    
     const resp = await bot.exec("use_item", { id: module.uuid });
     
     if (resp.error) {
       const errorMsg = resp.error.message;
-      ctx.log("mine_sweeper", `Mine recovery error: ${errorMsg}`);
       
       if (errorMsg.includes("no_visible_mines")) {
-        ctx.log("mine_sweeper", "No visible mines at this POI — moving to next POI");
+        ctx.log("mine_sweeper", `No visible mines at ${poiId} — moving to next POI`);
         return true;
       }
       
@@ -310,8 +311,8 @@ async function recoverMinesAtPOI(ctx: RoutineContext, poiId: string, settings: M
         continue;
       }
       
-      if (errorMsg.includes("Recovered")) {
-        ctx.log("mine_sweeper", `✅ ${errorMsg}`);
+      if (errorMsg.includes("Recovered") || errorMsg.includes("mine_type") || errorMsg.includes("placer")) {
+        logMineRecovery(ctx, errorMsg);
         consecutiveFailures = 0;
         await ctx.sleep(2000);
         continue;
@@ -323,11 +324,10 @@ async function recoverMinesAtPOI(ctx: RoutineContext, poiId: string, settings: M
     }
     
     const resultMsg = resp.result ? JSON.stringify(resp.result) : "success";
-    ctx.log("mine_sweeper", `Mine recovery result: ${resultMsg}`);
     
     if (typeof resultMsg === "string") {
       if (resultMsg.includes("no_visible_mines")) {
-        ctx.log("mine_sweeper", "No visible mines at this POI — moving to next POI");
+        ctx.log("mine_sweeper", `No visible mines at ${poiId} — moving to next POI`);
         return true;
       }
       if (resultMsg.includes("cargo") && resultMsg.includes("full")) {
@@ -340,16 +340,19 @@ async function recoverMinesAtPOI(ctx: RoutineContext, poiId: string, settings: M
           return true;
         }
       } else if (resultMsg.includes("detonated harmlessly")) {
+        ctx.log("mine_sweeper", "Mine detonated harmlessly");
         consecutiveFailures = 0;
       } else if (resultMsg.includes("detonated on your ship")) {
         const dmgMatch = resultMsg.match(/(\d+)\s*damage/i);
         const dmg = dmgMatch ? parseInt(dmgMatch[1], 10) : 0;
+        ctx.log("warn", `Mine detonated on ship for ${dmg} damage`);
         if (dmg > settings.maxDamageBeforeRepair) {
           await useRepairKits(ctx);
           await topUpShields(ctx, settings.shieldRechargePct);
         }
         consecutiveFailures = 0;
-      } else if (resultMsg.includes("Recovered")) {
+      } else if (resultMsg.includes("Recovered") || resultMsg.includes("mine_type") || resultMsg.includes("placer")) {
+        logMineRecovery(ctx, resultMsg);
         consecutiveFailures = 0;
       }
     }
@@ -358,6 +361,24 @@ async function recoverMinesAtPOI(ctx: RoutineContext, poiId: string, settings: M
   }
   
   return true;
+}
+
+function logMineRecovery(ctx: RoutineContext, msg: string): void {
+  try {
+    const data = JSON.parse(msg);
+    const placer = data.placer || "Unknown";
+    const mineType = data.mine_type || data.item_name || "Unknown";
+    const qty = data.quantity_used || data.quantity || 1;
+    const outcome = data.clear_outcome || "recovered";
+    
+    const placerColor = `\x1b[31m${placer}\x1b[0m`;
+    const mineColor = `\x1b[33m${mineType}\x1b[0m`;
+    const outcomeColor = outcome === "recovered" ? `\x1b[32m${outcome}\x1b[0m` : `\x1b[33m${outcome}\x1b[0m`;
+    
+    ctx.log("mine_sweeper", `⛏ ${outcomeColor} ${qty}x ${mineColor} placed by ${placerColor}`);
+  } catch {
+    ctx.log("mine_sweeper", `✅ ${msg}`);
+  }
 }
 
 async function ensureConsumables(ctx: RoutineContext, settings: MineSweeperSettings): Promise<void> {
@@ -500,7 +521,6 @@ export const mineSweeperRoutine: Routine = async function* (ctx: RoutineContext)
     await bot.exec("cloak", { enable: true });
   }
   
-  // Detect mine clearer module on startup
   yield "detect_module";
   const module = await detectMineClearerModule(ctx);
   if (!module) {
@@ -544,7 +564,7 @@ export const mineSweeperRoutine: Routine = async function* (ctx: RoutineContext)
       yield "return_home";
       await returnHomeAndResupply(ctx, settings);
       poiIndex = 0;
-      continue;
+        continue;
     }
     
     yield "navigate";
@@ -601,7 +621,7 @@ export const mineSweeperRoutine: Routine = async function* (ctx: RoutineContext)
     if (!poiData) {
       poiIndex++;
       await ctx.sleep(settings.scanIntervalMs);
-      continue;
+        continue;
     }
     
     const mines = poiData.mines || [];
@@ -611,7 +631,7 @@ export const mineSweeperRoutine: Routine = async function* (ctx: RoutineContext)
       ctx.log("mine_sweeper", `No visible mines at ${currentPoi} — moving to next POI`);
       poiIndex++;
       await ctx.sleep(settings.scanIntervalMs);
-      continue;
+        continue;
     }
     
     ctx.log("mine_sweeper", `Found ${visibleMines.length} mine(s) at ${currentPoi} — starting recovery`);
@@ -623,7 +643,7 @@ export const mineSweeperRoutine: Routine = async function* (ctx: RoutineContext)
       yield "return_home";
       await returnHomeAndResupply(ctx, settings);
       poiIndex = 0;
-      continue;
+        continue;
     }
     
     poiIndex++;

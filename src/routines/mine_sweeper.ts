@@ -287,6 +287,8 @@ async function recoverMinesAtPOI(ctx: RoutineContext, poiId: string, settings: M
         ctx.log("mine_sweeper", `Fuel low (${fuelPct}%) — using cargo fuel cells`);
         const refuelResp = await bot.exec("refuel");
         if (!refuelResp.error) {
+          // Wait for server tick to process refuel action
+          await ctx.sleep(2000);
           await bot.refreshShip();
           await bot.refreshCargo();
           const newFuelPct = bot.maxFuel > 0 ? Math.round((bot.fuel / bot.maxFuel) * 100) : 100;

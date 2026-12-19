@@ -12,6 +12,7 @@ import { traderRoutine } from "./routines/trader.js";
 import { liveTraderRoutine } from "./routines/liveTrader.js";
 import { salvagerRoutine } from "./routines/salvager.js";
 import { hunterRoutine } from "./routines/hunter.js";
+import { mineSweeperRoutine } from "./routines/mine_sweeper.js";
 import { factionTraderRoutine } from "./routines/faction_trader.js";
 import { craftTradeRoutine } from "./routines/craft_trade.js";
 import { tradeBuyerRoutine } from "./routines/trade_buyer.js";
@@ -533,6 +534,7 @@ const ROUTINES: Record<string, { name: string; fn: Routine }> = {
   live_trader: { name: "Live Trader", fn: liveTraderRoutine },
   salvager: { name: "Salvager", fn: salvagerRoutine },
   hunter: { name: "Hunter", fn: hunterRoutine },
+  mine_sweeper: { name: "Mine Sweeper", fn: mineSweeperRoutine },
   fleet_hunter_commander: { name: "FleetHunterCmd", fn: fleetHunterCommanderRoutine },
   fleet_hunter_subordinate: { name: "FleetHunterWing", fn: fleetHunterSubordinateRoutine },
   faction_trader: { name: "FactionTrader", fn: factionTraderRoutine },

@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Mine Sweeper Settings</title>
+<link rel="stylesheet" href="/index.css" />
+<style>
+  body { background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+  .page-wrap { max-width: 1100px; margin: 0 auto; padding: 24px; }
+  .page-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; gap: 12px; flex-wrap: wrap; }
+  .page-header h1 { margin: 0; font-size: 22px; }
+  .section { background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+  .section h2 { margin: 0 0 12px 0; font-size: 16px; color: var(--text-bright); }
+  .section h3 { margin: 0 0 8px 0; font-size: 14px; color: var(--text-bright); }
+  .row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+  select, input { padding: 6px 8px; border-radius: 4px; border: 1px solid var(--border); background: var(--bg-input); color: var(--text); font-size: 13px; }
+  input[type="number"] { width: 110px; }
+  input[type="checkbox"] { width: 16px; height: 16px; }
+  .btn { padding: 6px 12px; border-radius: 4px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text); cursor: pointer; font-size: 13px; }
+  .btn:hover { background: var(--bg-row-hover); }
+  .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn.danger { background: var(--red); color: #fff; border-color: var(--red); }
+  .btn.sm { padding: 4px 8px; font-size: 12px; }
+  .hint { font-size: 12px; color: var(--text-dim); margin-top: 4px; }
+  .empty { color: var(--text-dim); font-size: 13px; padding: 8px 0; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); font-size: 13px; vertical-align: middle; }
+  th { color: var(--text-dim); font-weight: 500; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+  .bot-select-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+  .bot-select-bar label { font-size: 13px; }
+  #botSelect { min-width: 220px; font-weight: 600; }
+  .item-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+  .item-row input[type="text"] { flex: 1; min-width: 180px; }
+</style>
+</head>
+<body>
+<div class="page-wrap">
+  <div class="page-header">
+    <h1>Mine Sweeper Settings</h1>
+    <button class="btn primary" id="saveBtn">Save Settings</button>
+  </div>
+
+  <div class="bot-select-bar">
+    <label>Configure settings for:</label>
+    <select id="botSelect"><option value="">(Default template)</option></select>
+    <span class="hint">Each bot has its own config. Bots without their own config use the Default template.</span>
+  </div>
+
+  <div class="section">
+    <h2>Target & Home Base</h2>
+    <div class="hint">The system to sweep for mines, and where to return for repairs/deposit.</div>
+    <div class="row">
+      <label style="font-size:13px;min-width:160px">Target System</label>
+      <input type="text" id="targetSystem" placeholder="System ID or name" style="flex:1;min-width:200px" />
+    </div>
+    <div class="row">
+      <label style="font-size:13px;min-width:160px">Home System</label>
+      <input type="text" id="homeSystem" placeholder="Home system ID" style="flex:1;min-width:200px" />
+    </div>
+    <div class="row">
+      <label style="font-size:13px;min-width:160px">Home Station</label>
+      <input type="text" id="homeStation" placeholder="Station POI ID or system|poi" style="flex:1;min-width:200px" />
+    </div>
+  </div>
+
+  <div class="section">
+    <h2>Thresholds & Consumables</h2>
+    <div class="grid2">
+      <div>
+        <div class="row">
+          <label style="font-size:13px;min-width:180px">Refuel Threshold %</label>
+          <input type="number" id="refuelThreshold" min="0" max="100" step="1" />
+        </div>
+        <div class="hint">Return home when tank fuel drops below this %. Fuel cells from cargo are used en route.</div>
+      </div>
+      <div>
+        <div class="row">
+          <label style="font-size:13px;min-width:180px">Repair Threshold %</label>
+          <input type="number" id="repairThreshold" min="0" max="100" step="1" />
+        </div>
+        <div class="hint">Return home when hull drops below this %.</div>
+      </div>
+      <div>
+        <div class="row">
+          <label style="font-size:13px;min-width:180px">Cargo Full Threshold %</label>
+          <input type="number" id="cargoFullThreshold" min="0" max="100" step="1" />
+        </div>
+        <div class="hint">Return home to deposit when cargo reaches this %.</div>
+      </div>
+      <div>
+        <div class="row">
+          <label style="font-size:13px;min-width:180px">Shield Recharge %</label>
+          <input type="number" id="shieldRechargePct" min="0" max="100" step="1" />
+        </div>
+        <div class="hint">Top up shields to this % after battles using shield_charge items.</div>
+      </div>
+      <div>
+        <div class="row">
+          <label style="font-size:13px;min-width:180px">Desired Shield Charges</label>
+          <input type="number" id="desiredShieldCharges" min="0" step="1" />
+        </div>
+        <div class="hint">How many shield_charge to keep stocked (withdrawn from faction storage at home).</div>
+      </div>
+      <div>
+        <div class="row">
+          <label style="font-size:13px;min-width:180px">Desired Repair Kits</label>
+          <input type="number" id="desiredRepairKits" min="0" step="1" />
+        </div>
+        <div class="hint">Total repair_kit + advanced_repair_kit to keep stocked.</div>
+      </div>
+      <div>
+        <div class="row">
+          <label style="font-size:13px;min-width:180px">Desired Fuel Cells</label>
+          <input type="number" id="desiredFuelCells" min="-1" step="1" />
+        </div>
+        <div class="hint">Fuel cells to keep in cargo (-1 = fill available space). Includes military/premium/standard.</div>
+      </div>
+      <div>
+        <div class="row">
+          <label style="font-size:13px;min-width:180px">Desired Ammo Boxes</label>
+          <input type="number" id="desiredAmmoBoxes" min="-1" step="1" />
+        </div>
+        <div class="hint">Ammo boxes to keep for weapon reloads (-1 = don't manage).</div>
+      </div>
+      <div>
+        <div class="row">
+          <label style="font-size:13px;min-width:180px">Desired MFCs</label>
+          <input type="number" id="desiredMFCs" min="0" step="1" />
+        </div>
+        <div class="hint">Military fuel cells to keep in reserve for cloaked returns.</div>
+      </div>
+      <div>
+        <div class="row">
+          <label style="font-size:13px;min-width:180px">Max Damage Before Repair</label>
+          <input type="number" id="maxDamageBeforeRepair" min="0" step="1" />
+        </div>
+        <div class="hint">If a mine detonates for more than this damage, use repair kit + recharge shields.</div>
+      </div>
+      <div>
+        <div class="row">
+          <label style="font-size:13px;min-width:180px">Scan Interval (ms)</label>
+          <input type="number" id="scanIntervalMs" min="1000" step="1000" />
+        </div>
+        <div class="hint">Delay between mine recovery attempts at a POI.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2>Behavior</h2>
+    <div class="row">
+      <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer">
+        <input type="checkbox" id="autoCloak" />
+        Auto Cloak
+      </label>
+      <span class="hint">Cloak when traveling between POIs.</span>
+    </div>
+    <div class="row">
+      <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer">
+        <input type="checkbox" id="cloakOnStart" />
+        Cloak on Start
+      </label>
+      <span class="hint">Enable cloak immediately when routine starts.</span>
+    </div>
+    <div class="row">
+      <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer">
+        <input type="checkbox" id="stopOnDeath" />
+        Stop on Death
+      </label>
+      <span class="hint">Stop the routine instead of respawning and continuing.</span>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2>Mine Clearer Items</h2>
+    <div class="hint">Items to use for mine recovery (in priority order). The bot will use the first one it has in cargo.</div>
+    <div class="row" style="margin-top:8px">
+      <input type="text" id="useItemInput" placeholder="e.g. mine_clearer_1, mine_clearer_2, mine_clearer_3" style="flex:1;min-width:300px" />
+      <button class="btn" id="addUseItemBtn">Add</button>
+    </div>
+    <ul id="useItemsList" class="queue-list" style="margin-top:8px;list-style:none;padding:0"></ul>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  let perBot = {};
+  let defaultConfig = null;
+  let currentBot = "";
+  let allBots = [];
+
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  const freshConfig = () => ({
+    targetSystem: "",
+    homeSystem: "",
+    homeStation: "",
+    refuelThreshold: 40,
+    repairThreshold: 30,
+    cargoFullThreshold: 90,
+    shieldRechargePct: 80,
+    desiredShieldCharges: 20,
+    desiredRepairKits: 12,
+    desiredFuelCells: -1,
+    desiredAmmoBoxes: -1,
+    desiredMFCs: 10,
+    autoCloak: false,
+    cloakOnStart: false,
+    stopOnDeath: false,
+    useItems: ["mine_clearer_1", "mine_clearer_2", "mine_clearer_3"],
+    scanIntervalMs: 5000,
+    maxDamageBeforeRepair: 100,
+  });
+
+  function normalizeConfig(raw) {
+    const c = raw && typeof raw === "object" ? raw : {};
+    return {
+      targetSystem: c.targetSystem || "",
+      homeSystem: c.homeSystem || "",
+      homeStation: c.homeStation || "",
+      refuelThreshold: typeof c.refuelThreshold === "number" ? c.refuelThreshold : 40,
+      repairThreshold: typeof c.repairThreshold === "number" ? c.repairThreshold : 30,
+      cargoFullThreshold: typeof c.cargoFullThreshold === "number" ? c.cargoFullThreshold : 90,
+      shieldRechargePct: typeof c.shieldRechargePct === "number" ? c.shieldRechargePct : 80,
+      desiredShieldCharges: typeof c.desiredShieldCharges === "number" ? c.desiredShieldCharges : 20,
+      desiredRepairKits: typeof c.desiredRepairKits === "number" ? c.desiredRepairKits : 12,
+      desiredFuelCells: typeof c.desiredFuelCells === "number" ? c.desiredFuelCells : -1,
+      desiredAmmoBoxes: typeof c.desiredAmmoBoxes === "number" ? c.desiredAmmoBoxes : -1,
+      desiredMFCs: typeof c.desiredMFCs === "number" ? c.desiredMFCs : 10,
+      autoCloak: !!c.autoCloak,
+      cloakOnStart: !!c.cloakOnStart,
+      stopOnDeath: !!c.stopOnDeath,
+      useItems: Array.isArray(c.useItems) ? c.useItems.filter(s => typeof s === "string" && s) : ["mine_clearer_1", "mine_clearer_2", "mine_clearer_3"],
+      scanIntervalMs: typeof c.scanIntervalMs === "number" ? c.scanIntervalMs : 5000,
+      maxDamageBeforeRepair: typeof c.maxDamageBeforeRepair === "number" ? c.maxDamageBeforeRepair : 100,
+    };
+  }
+
+  function cfg() {
+    if (!currentBot) {
+      if (!defaultConfig) defaultConfig = freshConfig();
+      return defaultConfig;
+    }
+    if (!perBot[currentBot]) perBot[currentBot] = clone(defaultConfig || freshConfig());
+    return perBot[currentBot];
+  }
+
+  async function api(path, opts) {
+    const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  }
+
+  async function loadSettings() {
+    const data = await api("/api/mine-sweeper-settings");
+    defaultConfig = normalizeConfig(data.default);
+    perBot = {};
+    if (data.perBot && typeof data.perBot === "object") {
+      for (const [name, c] of Object.entries(data.perBot)) perBot[name] = normalizeConfig(c);
+    }
+    if (!currentBot) {
+      if (configHasContent(defaultConfig)) {
+        currentBot = "";
+      } else {
+        const withConfig = selectorBotNames().find(n => configHasContent(perBot[n]));
+        if (withConfig) currentBot = withConfig;
+        else if (allBots.length) currentBot = allBots[0].username;
+      }
+    }
+    renderBotSelect();
+    renderEditor();
+  }
+
+  function configHasContent(c) {
+    return !!c && (c.targetSystem || c.useItems.length > 3);
+  }
+
+  async function saveSettings() {
+    try {
+      const res = await fetch("/api/mine-sweeper-settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ default: defaultConfig, perBot }),
+      });
+      if (!res.ok) {
+        const txt = await res.text().catch(() => "");
+        throw new Error(`HTTP ${res.status}${txt ? ": " + txt : ""}`);
+      }
+      const btn = document.getElementById("saveBtn");
+      btn.textContent = "Saved!";
+      setTimeout(() => { btn.textContent = "Save Settings"; }, 1500);
+    } catch (e) {
+      console.error("Failed to save mine sweeper settings:", e);
+      alert("Failed to save settings: " + (e instanceof Error ? e.message : String(e)));
+      const btn = document.getElementById("saveBtn");
+      btn.textContent = "Save Failed";
+      setTimeout(() => { btn.textContent = "Save Settings"; }, 1500);
+    }
+  }
+
+  function selectorBotNames() {
+    const names = [];
+    const seen = new Set();
+    for (const b of allBots) {
+      if (b.username && !seen.has(b.username)) { seen.add(b.username); names.push(b.username); }
+    }
+    for (const name of Object.keys(perBot)) {
+      if (!seen.has(name)) { seen.add(name); names.push(name); }
+    }
+    return names;
+  }
+
+  function renderBotSelect() {
+    const sel = document.getElementById("botSelect");
+    let html = '<option value="">(Default template)</option>';
+    for (const name of selectorBotNames()) {
+      const own = perBot[name] ? " (custom)" : "";
+      html += `<option value="${esc(name)}"${name === currentBot ? " selected" : ""}>${esc(name)}${own}</option>`;
+    }
+    sel.innerHTML = html;
+    sel.value = currentBot;
+  }
+
+  document.getElementById("botSelect").addEventListener("change", (e) => {
+    currentBot = e.target.value;
+    renderEditor();
+  });
+
+  function renderEditor() {
+    const c = cfg();
+    document.getElementById("targetSystem").value = c.targetSystem;
+    document.getElementById("homeSystem").value = c.homeSystem;
+    document.getElementById("homeStation").value = c.homeStation;
+    document.getElementById("refuelThreshold").value = c.refuelThreshold;
+    document.getElementById("repairThreshold").value = c.repairThreshold;
+    document.getElementById("cargoFullThreshold").value = c.cargoFullThreshold;
+    document.getElementById("shieldRechargePct").value = c.shieldRechargePct;
+    document.getElementById("desiredShieldCharges").value = c.desiredShieldCharges;
+    document.getElementById("desiredRepairKits").value = c.desiredRepairKits;
+    document.getElementById("desiredFuelCells").value = c.desiredFuelCells;
+    document.getElementById("desiredAmmoBoxes").value = c.desiredAmmoBoxes;
+    document.getElementById("desiredMFCs").value = c.desiredMFCs;
+    document.getElementById("autoCloak").checked = c.autoCloak;
+    document.getElementById("cloakOnStart").checked = c.cloakOnStart;
+    document.getElementById("stopOnDeath").checked = c.stopOnDeath;
+    document.getElementById("scanIntervalMs").value = c.scanIntervalMs;
+    document.getElementById("maxDamageBeforeRepair").value = c.maxDamageBeforeRepair;
+    renderUseItems();
+  }
+
+  function renderUseItems() {
+    const list = document.getElementById("useItemsList");
+    const items = cfg().useItems;
+    if (!items.length) {
+      list.innerHTML = '<li class="empty">No items configured. Default: mine_clearer_1, mine_clearer_2, mine_clearer_3</li>';
+      return;
+    }
+    list.innerHTML = items.map((item, idx) => `
+      <li style="display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;margin-bottom:6px;background:var(--bg)">
+        <span class="q-index" style="color:var(--text-dim)">${idx + 1}.</span>
+        <span class="q-name" title="${esc(item)}" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(item)}</span>
+        <button class="btn sm" data-ui-up="${idx}" ${idx === 0 ? "disabled" : ""}>▲</button>
+        <button class="btn sm" data-ui-down="${idx}" ${idx === items.length - 1 ? "disabled" : ""}>▼</button>
+        <button class="btn danger sm" data-ui-remove="${idx}">Remove</button>
+      </li>`).join("");
+  }
+
+  document.getElementById("addUseItemBtn").addEventListener("click", () => {
+    const input = document.getElementById("useItemInput");
+    const name = input.value.trim();
+    if (!name) return;
+    const items = cfg().useItems;
+    if (!items.includes(name)) items.push(name);
+    input.value = "";
+    renderUseItems();
+  });
+
+  document.getElementById("useItemsList").addEventListener("click", (e) => {
+    const t = e.target;
+    const items = cfg().useItems;
+    if (t.matches("[data-ui-remove]")) {
+      const idx = parseInt(t.getAttribute("data-ui-remove"), 10);
+      if (!isNaN(idx)) { items.splice(idx, 1); renderUseItems(); }
+    } else if (t.matches("[data-ui-up]")) {
+      const idx = parseInt(t.getAttribute("data-ui-up"), 10);
+      if (!isNaN(idx) && idx > 0) { [items[idx - 1], items[idx]] = [items[idx], items[idx - 1]]; renderUseItems(); }
+    } else if (t.matches("[data-ui-down]")) {
+      const idx = parseInt(t.getAttribute("data-ui-down"), 10);
+      if (!isNaN(idx) && idx < items.length - 1) { [items[idx + 1], items[idx]] = [items[idx], items[idx + 1]]; renderUseItems(); }
+    }
+  });
+
+  // Simple inputs
+  const simpleInputs = [
+    "targetSystem", "homeSystem", "homeStation",
+    "refuelThreshold", "repairThreshold", "cargoFullThreshold",
+    "shieldRechargePct", "desiredShieldCharges", "desiredRepairKits",
+    "desiredFuelCells", "desiredAmmoBoxes", "desiredMFCs",
+    "scanIntervalMs", "maxDamageBeforeRepair"
+  ];
+  for (const id of simpleInputs) {
+    const el = document.getElementById(id);
+    if (el) {
+      el.addEventListener("input", (e) => {
+        const c = cfg();
+        const val = e.target.type === "number" ? parseInt(e.target.value, 10) : e.target.value;
+        c[id] = isNaN(val) ? 0 : val;
+      });
+    }
+  }
+
+  const boolInputs = ["autoCloak", "cloakOnStart", "stopOnDeath"];
+  for (const id of boolInputs) {
+    const el = document.getElementById(id);
+    if (el) {
+      el.addEventListener("change", (e) => {
+        cfg()[id] = e.target.checked;
+      });
+    }
+  }
+
+  document.getElementById("saveBtn").addEventListener("click", saveSettings);
+
+  async function init() {
+    try {
+      const bots = await api("/api/bots");
+      allBots = Array.isArray(bots) ? bots : [];
+    } catch (e) { console.error(e); }
+    await loadSettings();
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>

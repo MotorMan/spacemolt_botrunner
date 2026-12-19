@@ -1658,6 +1658,26 @@ if (!this.settings.fuel_service) {
             return Response.json({ ok: true });
           }
         }
+        if (url.pathname === "/api/mine-sweeper-settings") {
+          if (req.method === "GET") {
+            const ms = (this.settings.mine_sweeper as Record<string, unknown>) || {};
+            const def = (ms.default as Record<string, unknown>) || ms;
+            const perBot = (ms.perBot as Record<string, Record<string, unknown>>) || {};
+            return Response.json({ default: def, perBot });
+          }
+          if (req.method === "POST") {
+            const body = await req.json() as {
+              default?: Record<string, unknown>;
+              perBot?: Record<string, Record<string, unknown>>;
+            };
+            const ms = (this.settings.mine_sweeper as Record<string, unknown>) || {};
+            if (body.default) ms.default = body.default;
+            if (body.perBot) ms.perBot = body.perBot;
+            this.settings.mine_sweeper = ms;
+            saveSettings(this.settings);
+            return Response.json({ ok: true });
+          }
+        }
         if (url.pathname === "/api/stats") {
           return Response.json(this.statsData.daily);
         }
@@ -3768,6 +3788,17 @@ if (!this.settings.fuel_service) {
         if (url.pathname === "/station-keeping-settings.html") {
           const skPath = join(import.meta.dir, "station-keeping-settings.html");
           return new Response(readFileSync(skPath, "utf-8"), {
+            headers: {
+              "Content-Type": "text/html; charset=utf-8",
+              "Cache-Control": "no-store",
+            },
+          });
+        }
+
+        // Serve mine-sweeper-settings.html for the Mine Sweeper settings route
+        if (url.pathname === "/mine-sweeper-settings.html") {
+          const msPath = join(import.meta.dir, "mine-sweeper-settings.html");
+          return new Response(readFileSync(msPath, "utf-8"), {
             headers: {
               "Content-Type": "text/html; charset=utf-8",
               "Cache-Control": "no-store",

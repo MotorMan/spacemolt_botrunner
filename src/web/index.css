@@ -2921,6 +2921,7 @@ button.primary.held {
   --routine-trader: #eab308;
   --routine-explorer: #06b6d4;
   --routine-hunter: #ef4444;
+  --routine-mine-sweeper: #ec4899;
   --routine-hauler: #f97316;
   --routine-salvager: #8b5cf6;
   --routine-scout: #06b6d4;
@@ -3323,12 +3324,14 @@ button.primary.held {
 .routine-hauler .bot-card-name-icon::before { content: '📦'; }
 .routine-salvager .bot-card-name-icon::before { content: '♻️'; }
 .routine-scout .bot-card-name-icon::before { content: '📡'; }
+.routine-mine_sweeper .bot-card-name-icon::before { content: '🧹'; }
 
 .routine-group-miner .routine-group-name { color: var(--routine-miner); }
 .routine-group-crafter .routine-group-name { color: var(--routine-crafter); }
 .routine-group-trader .routine-group-name { color: var(--routine-trader); }
 .routine-group-explorer .routine-group-name { color: var(--routine-explorer); }
 .routine-group-hunter .routine-group-name { color: var(--routine-hunter); }
+.routine-group-mine_sweeper .routine-group-name { color: var(--routine-mine-sweeper); }
 .routine-group-hauler .routine-group-name { color: var(--routine-hauler); }
 .routine-group-salvager .routine-group-name { color: var(--routine-salvager); }
 .routine-group-scout .routine-group-name { color: var(--routine-scout); }

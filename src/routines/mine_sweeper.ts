@@ -371,9 +371,11 @@ function logMineRecovery(ctx: RoutineContext, msg: string): void {
     const qty = data.quantity_used || data.quantity || 1;
     const outcome = data.clear_outcome || "recovered";
     
-    const placerColor = `\x1b[31m${placer}\x1b[0m`;
-    const mineColor = `\x1b[33m${mineType}\x1b[0m`;
-    const outcomeColor = outcome === "recovered" ? `\x1b[32m${outcome}\x1b[0m` : `\x1b[33m${outcome}\x1b[0m`;
+    const placerColor = `<span class="ansi-red ansi-bright">${placer}</span>`;
+    const mineColor = `<span class="ansi-yellow">${mineType}</span>`;
+    const outcomeColor = outcome === "recovered" 
+      ? `<span class="ansi-green">${outcome}</span>` 
+      : `<span class="ansi-yellow">${outcome}</span>`;
     
     ctx.log("mine_sweeper", `⛏ ${outcomeColor} ${qty}x ${mineColor} placed by ${placerColor}`);
   } catch {

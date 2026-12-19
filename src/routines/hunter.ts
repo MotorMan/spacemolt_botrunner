@@ -12444,23 +12444,12 @@ async function* boardingSystemPass(
   let totalBoardings = startBoardings;
 
   // â”€â”€ Confirm we're in a huntable system â”€â”€
+  // In patrol mode we follow the configured route exactly â€” do NOT fall back
+  // to searching for huntable systems, as that overrides the patrol route.
   await fetchSecurityLevel(ctx, bot.system);
   const currentSec = mapStore.getSystem(bot.system)?.security_level;
   if (!isHuntableSystem(currentSec)) {
-    ctx.log("info", `${bot.system} is ${currentSec || "unknown"} security â€” searching for a huntable system...`);
-    const huntTarget = findNearestHuntableSystem(bot, bot.system);
-    if (huntTarget) {
-      const sys = mapStore.getSystem(huntTarget);
-      ctx.log("travel", `Found huntable system: ${sys?.name || huntTarget} (${sys?.security_level}) â€” navigating...`);
-      const huntArrived = await navigateToSystem(ctx, huntTarget, safetyOpts);
-      if (!huntArrived) {
-        const battleAfterNav = await getBattleStatus(ctx);
-        if (battleAfterNav) {
-          await handleNavigationBattleInterrupt(ctx, settings);
-        }
-      }
-      await resubscribeObservationAfterMove(bot);
-    }
+    ctx.log("info", `${bot.system} is ${currentSec || "unknown"} security â€” continuing patrol route anyway (configured systems may include non-huntable)`);
   }
 
   // â”€â”€ Get system layout â”€â”€

@@ -74,8 +74,8 @@ export function isEncodedNpcMessage(sender: string, content: string): boolean {
     return false;
   }
   
-  // Extract potential hex from content (might have "source: " prefix or whitespace)
-  const hexCandidate = content.trim().replace(/^source:\s*/i, '').replace(/\s+/g, '');
+  // Extract potential hex from content (might have "source: " prefix, CARRIER tags, or whitespace)
+  const hexCandidate = extractHex(content);
   
   return (
     hexCandidate.length >= 20 &&
@@ -89,7 +89,10 @@ export function isEncodedNpcMessage(sender: string, content: string): boolean {
  * Extract clean hex string from content
  */
 function extractHex(content: string): string {
-  return content.trim().replace(/^source:\s*/i, '').replace(/\s+/g, '');
+  return content.trim()
+    .replace(/^source:\s*/i, '')
+    .replace(/\[\[CARRIER[^\]]*\]\]\s*/g, '')
+    .replace(/\s+/g, '');
 }
 
 /**

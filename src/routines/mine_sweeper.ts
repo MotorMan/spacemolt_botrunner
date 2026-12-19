@@ -65,23 +65,28 @@ function getMineSweeperSettings(username?: string): MineSweeperSettings {
   const ms = all.mine_sweeper || {};
   const botOverrides = username ? (all[username] || {}) : {};
 
+  // Settings are stored under mine_sweeper.default and mine_sweeper.perBot
+  const perBot = (ms.perBot as Record<string, Record<string, unknown>>) || {};
+  const def = (ms.default as Record<string, unknown>) || ms;
+  const chosen = (username && perBot[username]) || def;
+
   return {
-    targetSystem: (botOverrides.targetSystem as string) || (ms.targetSystem as string) || "",
-    homeStation: (botOverrides.homeStation as string) || (botOverrides.mineSweeperHomeStation as string) || (ms.homeStation as string) || (all.return_home?.homeStation as string) || "",
-    refuelThreshold: (ms.refuelThreshold as number) || 40,
-    repairThreshold: (ms.repairThreshold as number) || 30,
-    cargoFullThreshold: (ms.cargoFullThreshold as number) || 90,
-    shieldRechargePct: (ms.shieldRechargePct as number) || 80,
-    desiredShieldCharges: (ms.desiredShieldCharges as number) || 20,
-    desiredRepairKits: (ms.desiredRepairKits as number) || 12,
-    desiredFuelCells: (ms.desiredFuelCells as number) || -1,
-    desiredAmmoBoxes: (ms.desiredAmmoBoxes as number) || -1,
-    desiredMFCs: (ms.desiredMFCs as number) || 10,
-    autoCloak: (ms.autoCloak as boolean) ?? false,
-    cloakOnStart: (ms.cloakOnStart as boolean) ?? false,
-    stopOnDeath: (ms.stopOnDeath as boolean) ?? false,
-    scanIntervalMs: (ms.scanIntervalMs as number) || 5000,
-    maxDamageBeforeRepair: (ms.maxDamageBeforeRepair as number) || 100,
+    targetSystem: (botOverrides.targetSystem as string) || (chosen.targetSystem as string) || "",
+    homeStation: (botOverrides.homeStation as string) || (botOverrides.mineSweeperHomeStation as string) || (chosen.homeStation as string) || (all.return_home?.homeStation as string) || "",
+    refuelThreshold: (chosen.refuelThreshold as number) || 40,
+    repairThreshold: (chosen.repairThreshold as number) || 30,
+    cargoFullThreshold: (chosen.cargoFullThreshold as number) || 90,
+    shieldRechargePct: (chosen.shieldRechargePct as number) || 80,
+    desiredShieldCharges: (chosen.desiredShieldCharges as number) || 20,
+    desiredRepairKits: (chosen.desiredRepairKits as number) || 12,
+    desiredFuelCells: (chosen.desiredFuelCells as number) || -1,
+    desiredAmmoBoxes: (chosen.desiredAmmoBoxes as number) || -1,
+    desiredMFCs: (chosen.desiredMFCs as number) || 10,
+    autoCloak: (chosen.autoCloak as boolean) ?? false,
+    cloakOnStart: (chosen.cloakOnStart as boolean) ?? false,
+    stopOnDeath: (chosen.stopOnDeath as boolean) ?? false,
+    scanIntervalMs: (chosen.scanIntervalMs as number) || 5000,
+    maxDamageBeforeRepair: (chosen.maxDamageBeforeRepair as number) || 100,
   };
 }
 

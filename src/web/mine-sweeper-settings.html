@@ -49,19 +49,15 @@
   </div>
 
   <div class="section">
-    <h2>Target & Home Base</h2>
-    <div class="hint">The system to sweep for mines, and where to return for repairs/deposit.</div>
+    <h2>Target System & Home Base</h2>
+    <div class="hint">Select the system to sweep for mines, and the station to return to for repairs/deposit.</div>
     <div class="row">
       <label style="font-size:13px;min-width:160px">Target System</label>
-      <input type="text" id="targetSystem" placeholder="System ID or name" style="flex:1;min-width:200px" />
-    </div>
-    <div class="row">
-      <label style="font-size:13px;min-width:160px">Home System</label>
-      <input type="text" id="homeSystem" placeholder="Home system ID" style="flex:1;min-width:200px" />
+      <select id="targetSystemSelect" style="flex:1;min-width:200px"><option value="">-- select system --</option></select>
     </div>
     <div class="row">
       <label style="font-size:13px;min-width:160px">Home Station</label>
-      <input type="text" id="homeStation" placeholder="Station POI ID or system|poi" style="flex:1;min-width:200px" />
+      <select id="homeStationSelect" style="flex:1;min-width:200px"><option value="">-- select station --</option></select>
     </div>
   </div>
 
@@ -172,16 +168,6 @@
       <span class="hint">Stop the routine instead of respawning and continuing.</span>
     </div>
   </div>
-
-  <div class="section">
-    <h2>Mine Clearer Items</h2>
-    <div class="hint">Items to use for mine recovery (in priority order). The bot will use the first one it has in cargo.</div>
-    <div class="row" style="margin-top:8px">
-      <input type="text" id="useItemInput" placeholder="e.g. mine_clearer_1, mine_clearer_2, mine_clearer_3" style="flex:1;min-width:300px" />
-      <button class="btn" id="addUseItemBtn">Add</button>
-    </div>
-    <ul id="useItemsList" class="queue-list" style="margin-top:8px;list-style:none;padding:0"></ul>
-  </div>
 </div>
 
 <script>
@@ -192,12 +178,12 @@
   let defaultConfig = null;
   let currentBot = "";
   let allBots = [];
+  let mapSystems = [];
 
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const freshConfig = () => ({
     targetSystem: "",
-    homeSystem: "",
     homeStation: "",
     refuelThreshold: 40,
     repairThreshold: 30,
@@ -211,7 +197,6 @@
     autoCloak: false,
     cloakOnStart: false,
     stopOnDeath: false,
-    useItems: ["mine_clearer_1", "mine_clearer_2", "mine_clearer_3"],
     scanIntervalMs: 5000,
     maxDamageBeforeRepair: 100,
   });
@@ -220,7 +205,6 @@
     const c = raw && typeof raw === "object" ? raw : {};
     return {
       targetSystem: c.targetSystem || "",
-      homeSystem: c.homeSystem || "",
       homeStation: c.homeStation || "",
       refuelThreshold: typeof c.refuelThreshold === "number" ? c.refuelThreshold : 40,
       repairThreshold: typeof c.repairThreshold === "number" ? c.repairThreshold : 30,
@@ -234,7 +218,6 @@
       autoCloak: !!c.autoCloak,
       cloakOnStart: !!c.cloakOnStart,
       stopOnDeath: !!c.stopOnDeath,
-      useItems: Array.isArray(c.useItems) ? c.useItems.filter(s => typeof s === "string" && s) : ["mine_clearer_1", "mine_clearer_2", "mine_clearer_3"],
       scanIntervalMs: typeof c.scanIntervalMs === "number" ? c.scanIntervalMs : 5000,
       maxDamageBeforeRepair: typeof c.maxDamageBeforeRepair === "number" ? c.maxDamageBeforeRepair : 100,
     };
@@ -276,7 +259,7 @@
   }
 
   function configHasContent(c) {
-    return !!c && (c.targetSystem || c.useItems.length > 3);
+    return !!c && (c.targetSystem || c.homeStation);
   }
 
   async function saveSettings() {
@@ -332,9 +315,8 @@
 
   function renderEditor() {
     const c = cfg();
-    document.getElementById("targetSystem").value = c.targetSystem;
-    document.getElementById("homeSystem").value = c.homeSystem;
-    document.getElementById("homeStation").value = c.homeStation;
+    renderSystemSelect(c.targetSystem);
+    renderStationSelect(c.homeStation);
     document.getElementById("refuelThreshold").value = c.refuelThreshold;
     document.getElementById("repairThreshold").value = c.repairThreshold;
     document.getElementById("cargoFullThreshold").value = c.cargoFullThreshold;
@@ -349,54 +331,60 @@
     document.getElementById("stopOnDeath").checked = c.stopOnDeath;
     document.getElementById("scanIntervalMs").value = c.scanIntervalMs;
     document.getElementById("maxDamageBeforeRepair").value = c.maxDamageBeforeRepair;
-    renderUseItems();
   }
 
-  function renderUseItems() {
-    const list = document.getElementById("useItemsList");
-    const items = cfg().useItems;
-    if (!items.length) {
-      list.innerHTML = '<li class="empty">No items configured. Default: mine_clearer_1, mine_clearer_2, mine_clearer_3</li>';
-      return;
+  function renderSystemSelect(selectedValue) {
+    const sel = document.getElementById("targetSystemSelect");
+    const options = ['<option value="">-- select system --</option>'];
+    for (const sys of mapSystems) {
+      const sysId = sys.id || sys.system_id || "";
+      const sysName = sys.name || sysId;
+      if (!sysId) continue;
+      options.push(`<option value="${esc(sysId)}"${sysId === selectedValue ? " selected" : ""}>${esc(sysName)} (${esc(sysId)})</option>`);
     }
-    list.innerHTML = items.map((item, idx) => `
-      <li style="display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;margin-bottom:6px;background:var(--bg)">
-        <span class="q-index" style="color:var(--text-dim)">${idx + 1}.</span>
-        <span class="q-name" title="${esc(item)}" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(item)}</span>
-        <button class="btn sm" data-ui-up="${idx}" ${idx === 0 ? "disabled" : ""}>▲</button>
-        <button class="btn sm" data-ui-down="${idx}" ${idx === items.length - 1 ? "disabled" : ""}>▼</button>
-        <button class="btn danger sm" data-ui-remove="${idx}">Remove</button>
-      </li>`).join("");
+    // Add any saved value that might not be in map
+    if (selectedValue && !mapSystems.some(s => (s.id || s.system_id) === selectedValue)) {
+      options.push(`<option value="${esc(selectedValue)}" selected>${esc(selectedValue)} (saved)</option>`);
+    }
+    sel.innerHTML = options.join("");
+    sel.value = selectedValue;
   }
 
-  document.getElementById("addUseItemBtn").addEventListener("click", () => {
-    const input = document.getElementById("useItemInput");
-    const name = input.value.trim();
-    if (!name) return;
-    const items = cfg().useItems;
-    if (!items.includes(name)) items.push(name);
-    input.value = "";
-    renderUseItems();
+  function renderStationSelect(selectedValue) {
+    const sel = document.getElementById("homeStationSelect");
+    const options = ['<option value="">-- select station --</option>'];
+    const stations = [];
+    for (const sys of mapSystems) {
+      const sysId = sys.id || sys.system_id || "";
+      const sysName = sys.name || sysId;
+      for (const poi of (sys.pois || [])) {
+        if (!(poi.has_base || poi.base_id)) continue;
+        const val = sysId + "|" + (poi.id || "");
+        const label = poi.base_name || poi.name || poi.id || "";
+        stations.push({ val, label, sysName });
+      }
+    }
+    stations.sort((a, b) => (a.label + " " + a.sysName).localeCompare(b.label + " " + b.sysName));
+    for (const s of stations) {
+      options.push(`<option value="${esc(s.val)}"${s.val === selectedValue ? " selected" : ""}>${esc(s.label)} (${esc(s.sysName)})</option>`);
+    }
+    if (selectedValue && !stations.some(s => s.val === selectedValue)) {
+      options.push(`<option value="${esc(selectedValue)}" selected>${esc(selectedValue)} (saved)</option>`);
+    }
+    sel.innerHTML = options.join("");
+    sel.value = selectedValue;
+  }
+
+  document.getElementById("targetSystemSelect").addEventListener("change", (e) => {
+    cfg().targetSystem = e.target.value;
   });
 
-  document.getElementById("useItemsList").addEventListener("click", (e) => {
-    const t = e.target;
-    const items = cfg().useItems;
-    if (t.matches("[data-ui-remove]")) {
-      const idx = parseInt(t.getAttribute("data-ui-remove"), 10);
-      if (!isNaN(idx)) { items.splice(idx, 1); renderUseItems(); }
-    } else if (t.matches("[data-ui-up]")) {
-      const idx = parseInt(t.getAttribute("data-ui-up"), 10);
-      if (!isNaN(idx) && idx > 0) { [items[idx - 1], items[idx]] = [items[idx], items[idx - 1]]; renderUseItems(); }
-    } else if (t.matches("[data-ui-down]")) {
-      const idx = parseInt(t.getAttribute("data-ui-down"), 10);
-      if (!isNaN(idx) && idx < items.length - 1) { [items[idx + 1], items[idx]] = [items[idx], items[idx + 1]]; renderUseItems(); }
-    }
+  document.getElementById("homeStationSelect").addEventListener("change", (e) => {
+    cfg().homeStation = e.target.value;
   });
 
   // Simple inputs
   const simpleInputs = [
-    "targetSystem", "homeSystem", "homeStation",
     "refuelThreshold", "repairThreshold", "cargoFullThreshold",
     "shieldRechargePct", "desiredShieldCharges", "desiredRepairKits",
     "desiredFuelCells", "desiredAmmoBoxes", "desiredMFCs",
@@ -407,8 +395,7 @@
     if (el) {
       el.addEventListener("input", (e) => {
         const c = cfg();
-        const val = e.target.type === "number" ? parseInt(e.target.value, 10) : e.target.value;
-        c[id] = isNaN(val) ? 0 : val;
+        c[id] = parseInt(e.target.value, 10) || 0;
       });
     }
   }
@@ -430,6 +417,10 @@
       const bots = await api("/api/bots");
       allBots = Array.isArray(bots) ? bots : [];
     } catch (e) { console.error(e); }
+    try {
+      const map = await api("/api/map");
+      mapSystems = (map && map.systems) || [];
+    } catch (e) { console.error(e); mapSystems = []; }
     await loadSettings();
   }
 

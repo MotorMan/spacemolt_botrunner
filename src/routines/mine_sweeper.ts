@@ -43,8 +43,7 @@ import type { Bot } from "../bot.js";
 
 export interface MineSweeperSettings {
   targetSystem: string;
-  homeSystem: string;
-  homeStation: string;
+  homeStation: string; // system|poi format
   refuelThreshold: number;
   repairThreshold: number;
   cargoFullThreshold: number;
@@ -57,7 +56,6 @@ export interface MineSweeperSettings {
   autoCloak: boolean;
   cloakOnStart: boolean;
   stopOnDeath: boolean;
-  useItems: string[];
   scanIntervalMs: number;
   maxDamageBeforeRepair: number;
 }
@@ -69,7 +67,6 @@ function getMineSweeperSettings(username?: string): MineSweeperSettings {
 
   return {
     targetSystem: (botOverrides.targetSystem as string) || (ms.targetSystem as string) || "",
-    homeSystem: (botOverrides.homeSystem as string) || (botOverrides.mineSweeperHomeSystem as string) || (ms.homeSystem as string) || (all.return_home?.homeSystem as string) || "",
     homeStation: (botOverrides.homeStation as string) || (botOverrides.mineSweeperHomeStation as string) || (ms.homeStation as string) || (all.return_home?.homeStation as string) || "",
     refuelThreshold: (ms.refuelThreshold as number) || 40,
     repairThreshold: (ms.repairThreshold as number) || 30,
@@ -83,10 +80,68 @@ function getMineSweeperSettings(username?: string): MineSweeperSettings {
     autoCloak: (ms.autoCloak as boolean) ?? false,
     cloakOnStart: (ms.cloakOnStart as boolean) ?? false,
     stopOnDeath: (ms.stopOnDeath as boolean) ?? false,
-    useItems: Array.isArray(ms.useItems) ? ms.useItems : ["mine_clearer_1", "mine_clearer_2", "mine_clearer_3"],
     scanIntervalMs: (ms.scanIntervalMs as number) || 5000,
     maxDamageBeforeRepair: (ms.maxDamageBeforeRepair as number) || 100,
   };
+}
+
+interface MineClearerModule {
+  uuid: string;
+  tier: number; // 1, 2, 3 for I, II, III
+  name: string;
+}
+
+let cachedMineClearerModule: MineClearerModule | null = null;
+
+async function detectMineClearerModule(ctx: RoutineContext): Promise<MineClearerModule | null> {
+  if (cachedMineClearerModule) return cachedMineClearerModule;
+  
+  const { bot } = ctx;
+  const shipResp = await bot.exec("get_ship");
+  if (shipResp.error || !shipResp.result) {
+    ctx.log("error", "Failed to get ship data for mine clearer detection");
+    return null;
+  }
+  
+  const shipData = shipResp.result as Record<string, unknown>;
+  const modules = Array.isArray(shipData.modules) ? shipData.modules : [];
+  
+  let bestModule: MineClearerModule | null = null;
+  
+  for (const mod of modules) {
+    const modObj = typeof mod === "object" && mod !== null ? mod as Record<string, unknown> : null;
+    const modId = ((modObj?.id as string) || (modObj?.type_id as string) || "").toLowerCase();
+    const modName = ((modObj?.name as string) || "").toLowerCase();
+    const modSpecial = ((modObj?.special as string) || "").toLowerCase();
+    const uuid = (modObj?.uuid as string) || (modObj?.id as string) || "";
+    
+    // Check for mine clearer I, II, III (Roman numerals)
+    // Module IDs/names typically contain "mine_clearer_i", "mine_clearer_ii", "mine_clearer_iii"
+    let tier = 0;
+    if (modId.includes("mine_clearer_iii") || modName.includes("mine clearer iii") || modSpecial.includes("mine clearer iii")) {
+      tier = 3;
+    } else if (modId.includes("mine_clearer_ii") || modName.includes("mine clearer ii") || modSpecial.includes("mine clearer ii")) {
+      tier = 2;
+    } else if (modId.includes("mine_clearer_i") || modName.includes("mine clearer i") || modSpecial.includes("mine clearer i")) {
+      tier = 1;
+    }
+    
+    if (tier > 0 && uuid) {
+      ctx.log("mine_sweeper", `Found mine clearer module: ${modName || modId} (Tier ${tier}, UUID: ${uuid})`);
+      if (!bestModule || tier > bestModule.tier) {
+        bestModule = { uuid, tier, name: modName || modId };
+      }
+    }
+  }
+  
+  if (bestModule) {
+    ctx.log("mine_sweeper", `Selected best mine clearer: Tier ${bestModule.tier} (${bestModule.name})`);
+    cachedMineClearerModule = bestModule;
+  } else {
+    ctx.log("error", "No mine clearer module (I, II, or III) found on ship!");
+  }
+  
+  return bestModule;
 }
 
 async function checkAndHandleBattle(ctx: RoutineContext, settings: MineSweeperSettings): Promise<boolean> {
@@ -161,21 +216,7 @@ async function scanAndGetPOI(ctx: RoutineContext, poiId: string): Promise<any> {
   return poiResp.result;
 }
 
-function findMineClearer(ctx: RoutineContext): { itemId: string; name: string } | null {
-  const { bot } = ctx;
-  const settings = getMineSweeperSettings(bot.username);
-  
-  for (const itemName of settings.useItems) {
-    const item = bot.inventory?.find(i => i.itemId.toLowerCase() === itemName.toLowerCase());
-    if (item && item.quantity > 0) {
-      return { itemId: item.itemId, name: item.itemId };
-    }
-  }
-  
-  return null;
-}
-
-async function recoverMinesAtPOI(ctx: RoutineContext, poiId: string, settings: MineSweeperSettings): Promise<boolean> {
+async function recoverMinesAtPOI(ctx: RoutineContext, poiId: string, settings: MineSweeperSettings, module: MineClearerModule): Promise<boolean> {
   const { bot } = ctx;
   let consecutiveFailures = 0;
   const maxConsecutiveFailures = 5;
@@ -206,14 +247,8 @@ async function recoverMinesAtPOI(ctx: RoutineContext, poiId: string, settings: M
       return false;
     }
     
-    const clearer = findMineClearer(ctx);
-    if (!clearer) {
-      ctx.log("error", "No mine clearer items available — returning home to restock");
-      return false;
-    }
-    
-    ctx.log("mine_sweeper", `Using ${clearer.name} (${clearer.itemId}) to recover mine at ${poiId}`);
-    const resp = await bot.exec("use_item", { id: clearer.itemId });
+    ctx.log("mine_sweeper", `Using mine clearer ${module.name} (${module.uuid}) to recover mine at ${poiId}`);
+    const resp = await bot.exec("use_item", { id: module.uuid });
     
     if (resp.error) {
       const errorMsg = resp.error.message;
@@ -378,29 +413,20 @@ async function ensureConsumables(ctx: RoutineContext, settings: MineSweeperSetti
       await bot.exec("storage", { action: "withdraw", target: "faction", item_id: "military_fuel_cell", quantity: needed });
     }
   }
-  
-  for (const itemName of settings.useItems) {
-    const count = countItem(itemName);
-    if (count === 0) {
-      ctx.log("warn", `No ${itemName} in cargo — withdrawing from storage`);
-      await bot.exec("storage", { action: "withdraw", target: "faction", item_id: itemName, quantity: 5 });
-    }
-  }
 }
 
 async function returnHomeAndResupply(ctx: RoutineContext, settings: MineSweeperSettings): Promise<void> {
   const { bot } = ctx;
   
-  const homeSystem = settings.homeSystem || "";
   const homeStation = settings.homeStation || "";
   
-  if (!homeSystem && !homeStation) {
+  if (!homeStation) {
     ctx.log("error", "No home base configured — cannot return to resupply");
     await ctx.sleep(30000);
     return;
   }
   
-  ctx.log("system", `Returning to home base ${homeStation || homeSystem} — depositing loot + restocking...`);
+  ctx.log("system", `Returning to home base ${homeStation} — depositing loot + restocking...`);
   
   const safetyOpts = {
     fuelThresholdPct: 10,
@@ -412,7 +438,7 @@ async function returnHomeAndResupply(ctx: RoutineContext, settings: MineSweeperS
   };
   
   const parts = splitHomeStation(homeStation);
-  const effHomeSystem = parts.system || homeSystem;
+  const effHomeSystem = parts.system;
   
   if (effHomeSystem) {
     const arrived = await navigateToSystem(ctx, effHomeSystem, safetyOpts);
@@ -469,6 +495,14 @@ export const mineSweeperRoutine: Routine = async function* (ctx: RoutineContext)
     await bot.exec("cloak", { enable: true });
   }
   
+  // Detect mine clearer module on startup
+  yield "detect_module";
+  const module = await detectMineClearerModule(ctx);
+  if (!module) {
+    ctx.log("error", "No mine clearer module (I, II, or III) found on ship — cannot sweep mines");
+    return;
+  }
+  
   yield "fit_mods";
   await ensureModsFitted(ctx, getModProfile("mine_sweeper"));
   
@@ -502,15 +536,6 @@ export const mineSweeperRoutine: Routine = async function* (ctx: RoutineContext)
     const cargoPct = bot.cargoMax > 0 ? Math.round((bot.cargo / bot.cargoMax) * 100) : 0;
     if (cargoPct >= settings.cargoFullThreshold) {
       ctx.log("mine_sweeper", `Cargo at ${cargoPct}% — returning home to deposit`);
-      yield "return_home";
-      await returnHomeAndResupply(ctx, settings);
-      poiIndex = 0;
-      continue;
-    }
-    
-    const clearer = findMineClearer(ctx);
-    if (!clearer) {
-      ctx.log("warn", "No mine clearer items — returning home to restock");
       yield "return_home";
       await returnHomeAndResupply(ctx, settings);
       poiIndex = 0;
@@ -587,7 +612,7 @@ export const mineSweeperRoutine: Routine = async function* (ctx: RoutineContext)
     ctx.log("mine_sweeper", `Found ${visibleMines.length} mine(s) at ${currentPoi} — starting recovery`);
     yield "recover_mines";
     
-    const shouldContinue = await recoverMinesAtPOI(ctx, currentPoi, settings);
+    const shouldContinue = await recoverMinesAtPOI(ctx, currentPoi, settings, module);
     
     if (!shouldContinue) {
       yield "return_home";
@@ -608,10 +633,6 @@ export function setMineSweeperTargetSystem(username: string, system: string): vo
   writeSettings({ [username]: { targetSystem: system } });
 }
 
-export function setMineSweeperHomeBase(username: string, homeSystem: string, homeStation: string): void {
-  writeSettings({ [username]: { mineSweeperHomeSystem: homeSystem, mineSweeperHomeStation: homeStation } });
-}
-
-export function setMineSweeperUseItems(username: string, items: string[]): void {
-  writeSettings({ mine_sweeper: { useItems: items } });
+export function setMineSweeperHomeStation(username: string, homeStation: string): void {
+  writeSettings({ [username]: { mineSweeperHomeStation: homeStation } });
 }

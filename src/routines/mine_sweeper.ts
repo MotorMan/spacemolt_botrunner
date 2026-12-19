@@ -113,7 +113,7 @@ async function detectMineClearerModule(ctx: RoutineContext): Promise<MineClearer
     const modId = ((modObj?.id as string) || (modObj?.type_id as string) || "").toLowerCase();
     const modName = ((modObj?.name as string) || "").toLowerCase();
     const modSpecial = ((modObj?.special as string) || "").toLowerCase();
-    const uuid = (modObj?.uuid as string) || (modObj?.id as string) || "";
+    const uuid = (modObj?.uuid as string) || (modObj?.module_id as string) || (modObj?.id as string) || "";
     
     // Check for mine clearer I, II, III (Roman numerals)
     // Module IDs/names typically contain "mine_clearer_i", "mine_clearer_ii", "mine_clearer_iii"

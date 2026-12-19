@@ -563,7 +563,7 @@
     renderEditor();
   }
 
-  function addMineSweeperPatrolProfile() {
+  async function addMineSweeperPatrolProfile() {
     const name = prompt("Enter a name for the new mine sweeper patrol profile:");
     if (!name || !name.trim()) return;
 
@@ -587,7 +587,7 @@
       name: name.trim(),
       patrolSystems: [],
     });
-    savePatrolProfiles(all.mine_sweeper.patrolProfiles);
+    await savePatrolProfiles(all.mine_sweeper.patrolProfiles);
   }
 
   async function deleteMineSweeperPatrolProfile(index) {
@@ -608,15 +608,20 @@
 
   async function savePatrolProfiles(profiles) {
     const all = getAllSettings();
-    all.mine_sweeper = all.mine_sweeper || {};
-    all.mine_sweeper.patrolProfiles = profiles;
-    window._mineSweeperAllSettings = all;
+    // all is { default: {...}, perBot: {...}, patrolProfiles: [...] } from server
+    // We need to send the full settings object back
+    const payload = {
+      default: all.default || {},
+      perBot: all.perBot || {},
+      patrolProfiles: profiles,
+    };
+    window._mineSweeperAllSettings = { ...all, patrolProfiles: profiles };
     
     try {
       const res = await fetch("/api/mine-sweeper-settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ default: all.mine_sweeper.default, perBot: all.mine_sweeper.perBot, patrolProfiles: all.mine_sweeper.patrolProfiles }),
+        body: JSON.stringify(payload),
       });
       if (!res.ok) {
         const txt = await res.text().catch(() => "");

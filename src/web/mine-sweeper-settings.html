@@ -744,6 +744,14 @@
     } catch (e) { console.error("[MineSweeperSettings] Failed to load settings:", e); }
   }
 
+  // Expose functions to global scope for inline onclick handlers
+  window.addMineSweeperPatrolProfile = addMineSweeperPatrolProfile;
+  window.deleteMineSweeperPatrolProfile = deleteMineSweeperPatrolProfile;
+  window.selectMineSweeperPatrolProfile = selectMineSweeperPatrolProfile;
+  window.addSystemToCurrentMineSweeperProfileFromSelect = addSystemToCurrentMineSweeperProfileFromSelect;
+  window.addSystemToCurrentMineSweeperProfileFromText = addSystemToCurrentMineSweeperProfileFromText;
+  window.removeSystemFromCurrentMineSweeperProfile = removeSystemFromCurrentMineSweeperProfile;
+
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);
   } else {

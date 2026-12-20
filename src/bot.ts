@@ -4246,6 +4246,18 @@ return {
       this.log("observation", `${span("Departed:", "ansi-yellow")} ${names.join(", ")}`);
     }
 
+    // Process repeater departures (bare repeater_id strings)
+    const repeaterDepartures: string[] = [];
+    if (Array.isArray(data.repeaters_departed)) {
+      for (const id of data.repeaters_departed as string[]) {
+        repeaterDepartures.push(id);
+      }
+    }
+    if (repeaterDepartures.length > 0) {
+      const names = repeaterDepartures.map((id) => this.resolveEntityName(id));
+      this.log("observation", `${span("Repeaters departed:", "ansi-yellow")} ${names.join(", ")}`);
+    }
+
     // Process arrivals / state changes (full objects)
     const changeFields = ["nearby_changed", "pirates_changed", "empire_npcs_changed", "creatures_changed", "system_changed"] as const;
     for (const field of changeFields) {
@@ -4273,6 +4285,45 @@ return {
         return detail;
       });
       this.log("observation", `${span("Arrived:", "ansi-green")} ${parts.join(", ")}`);
+    }
+
+    // Process repeater changes and feed them into the repeater store
+    const repeaterChanges = Array.isArray(data.repeaters_changed)
+      ? (data.repeaters_changed as Array<Record<string, unknown>>)
+      : [];
+    if (repeaterChanges.length > 0) {
+      const parts = repeaterChanges.map((e) => {
+        const repeaterId = (e.repeater_id as string) || "";
+        const name = this.resolveEntityName(repeaterId || (e.name as string) || "");
+        const shipClass = (e.ship_class as string) || "";
+        const hull = (e.hull as number) ?? 0;
+        const maxHull = (e.max_hull as number) ?? 0;
+        const shield = (e.shield as number) ?? 0;
+        const maxShield = (e.max_shield as number) ?? 0;
+        const inBattle = (e.in_battle as boolean) ?? false;
+        let detail = span(name, "ansi-bright ansi-green");
+        if (shipClass) detail += ` [${shipClass}]`;
+        detail += ` ${hull}/${maxHull}`;
+        if (maxShield > 0) detail += ` | ${shield}/${maxShield}`;
+        if (inBattle) detail += ` ${span("⚔", "ansi-red")}`;
+        return detail;
+      });
+      this.log("observation", `${span("Repeaters changed:", "ansi-green")} ${parts.join(", ")}`);
+
+      for (const e of repeaterChanges) {
+        const name = (e.name as string) || "";
+        if (!name || !name.trim()) continue;
+        repeaterStore.add(
+          name.trim(),
+          systemId,
+          poiId,
+          (e.repeater_id as string) || "",
+          (e.ship_class as string) || "",
+          (e.hull as number) || 0,
+          (e.max_hull as number) || 0,
+          (e.in_battle as boolean) || false,
+        );
+      }
     }
 
     this.observationNearby = Array.from(nearbyMap.values());

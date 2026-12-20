@@ -159,6 +159,7 @@ import {
   isCreatureName,
   isRepeaterTarget,
   isRepeaterName,
+  isRepeaterSpoolName,
   ensureAmmoLoaded,
   engageTarget,
   analyzeExistingBattle,
@@ -446,9 +447,14 @@ function sortTargetsByPriority(targets: NearbyEntity[]): NearbyEntity[] {
 
   const stations: NearbyEntity[] = [];
   const pirates: NearbyEntity[] = [];
+  const spools: NearbyEntity[] = [];
 
   for (const e of targets) {
-    if (isStationEntity(e)) {
+    if (isRepeaterSpoolName(e.name)) {
+      // Repeater Spools are high-value NPCs that can flee — destroy them first,
+      // ahead of any pirate or station.
+      spools.push(e);
+    } else if (isStationEntity(e)) {
       stations.push(e);
     } else {
       pirates.push(e);
@@ -463,7 +469,7 @@ function sortTargetsByPriority(targets: NearbyEntity[]): NearbyEntity[] {
     return hullPct(b) - hullPct(a);
   });
 
-  return [...pirates, ...stations];
+  return [...spools, ...pirates, ...stations];
 }
 
 /**
@@ -545,7 +551,8 @@ async function handleUnexpectedBattle(
     info.involvesRepeater = battleStatus.participants.some(p => isRepeaterName(p.username || ""));
   }
 
-  const enemy = battleStatus.participants.find(p => p.side_id !== analysis.sideId && !p.is_destroyed && !isBrandedCreature(p.username || ""));
+  const spoolEnemy = battleStatus.participants.find(p => p.side_id !== analysis.sideId && !p.is_destroyed && !isBrandedCreature(p.username || "") && isRepeaterSpoolName(p.username || ""));
+  const enemy = spoolEnemy ?? battleStatus.participants.find(p => p.side_id !== analysis.sideId && !p.is_destroyed && !isBrandedCreature(p.username || ""));
   const fakeTarget = enemy ? { id: enemy.player_id || enemy.username || "", name: enemy.username || enemy.player_id || "enemy" } as any : null;
   const fakeTargetIsCreature = fakeTarget ? isCreatureName(fakeTarget.name) : false;
 
@@ -1444,7 +1451,8 @@ async function handleNavigationBattleInterrupt(ctx: RoutineContext, settings: Re
       }
     }
 
-const enemy = (battleStatus?.participants ?? []).find((p: any) => p.side_id !== analysis.sideId && !p.is_destroyed && !isBrandedCreature(p.username || ""));
+const spoolEnemy = (battleStatus?.participants ?? []).find((p: any) => p.side_id !== analysis.sideId && !p.is_destroyed && !isBrandedCreature(p.username || "") && isRepeaterSpoolName(p.username || ""));
+    const enemy = spoolEnemy ?? (battleStatus?.participants ?? []).find((p: any) => p.side_id !== analysis.sideId && !p.is_destroyed && !isBrandedCreature(p.username || ""));
     const fakeTarget = enemy ? { id: enemy.player_id || enemy.username || "", name: enemy.username || enemy.player_id || "enemy" } as any : null;
     await fightJoinedBattle(ctx, fakeTarget, settings.fleeThreshold, settings.fleeFromTier, settings.maxAttackTier, settings.repairThreshold, false, settings.shieldRechargePct / 100, settings.onlyNPCs, settings.cloakOnStart, true);
   }

@@ -497,6 +497,16 @@ export function isRepeaterName(name: string | undefined): boolean {
 }
 
 /**
+ * True when a display name belongs to a "Repeater Spool" — a high-value repealer
+ * NPC that can join repeater fights and flee. Hunters must switch to it
+ * immediately when it appears in a battle, before it can escape.
+ */
+export function isRepeaterSpoolName(name: string | undefined): boolean {
+  if (!name) return false;
+  return /spool/i.test(name);
+}
+
+/**
  * True when an entity is a repeater NPC. Repeaters are parsed from their own
  * `repeaters` section in get_nearby, but the name check keeps older/partial
  * payloads (and battle rosters) working.
@@ -1396,6 +1406,17 @@ const originalTarget = target;
       continue;
     }
 
+    // Repeater Spool is a high-value NPC that can flee — switch to it immediately
+    // if it shows up in this battle and we're not already targeting it.
+    const spoolTarget = await switchTargetToRepeaterSpoolIfPresent(ctx, status, target);
+    if (spoolTarget && spoolTarget !== target) {
+      target = spoolTarget;
+      currentTargetId = target.id;
+      bracedTargets.delete(target.id);
+      damageBaseline = 0;
+      continue;
+    }
+
     if (status?.tick !== undefined && lastBattleTick !== undefined && status.tick === lastBattleTick) {
       // Only treat an unchanged server tick as "frozen" once a full real-world
       // tick (10 seconds) has elapsed since we last saw it advance. Polls that
@@ -1923,6 +1944,16 @@ function pickRealBattleTarget(
   if (nonStation.length === 0) return null;
   const source = nonStation;
 
+  // A Repeater Spool is a high-value NPC that can flee — destroy it first,
+  // ahead of any pirate, boss, or shield-sorted enemy.
+  const spool = source.find((p: any) => isRepeaterSpoolName(p.username || p.player_id || ""));
+  if (spool) {
+    return {
+      id: spool.player_id || spool.username || "",
+      name: spool.username || spool.player_id || "Repeater Spool",
+    } as NearbyEntity;
+  }
+
   // Prefer serious threats / bosses by name (covers Overlord, Grand Marshal, etc.)
   const bossish = source.find(p => {
     const name = (p.username || p.player_id || "").toLowerCase();
@@ -1939,6 +1970,37 @@ function pickRealBattleTarget(
     id: chosen.player_id || chosen.username || "",
     name: chosen.username || chosen.player_id || "enemy",
   } as NearbyEntity;
+}
+
+/**
+ * If a Repeater Spool (high-value NPC that can flee) is present as an enemy in
+ * the current battle and we are not already targeting it, switch targets to it
+ * immediately — before it can escape. Returns the (possibly new) target.
+ */
+export async function switchTargetToRepeaterSpoolIfPresent(
+  ctx: RoutineContext,
+  status: BattleStatus | null | undefined,
+  currentTarget: NearbyEntity | null,
+): Promise<NearbyEntity | null> {
+  if (!status?.participants || status.participants.length === 0) return null;
+  const ourSide = status.your_side_id;
+  if (ourSide === undefined || ourSide === null) return null;
+  const spool = status.participants.find(
+    (p: any) => p.side_id !== ourSide && !p.is_destroyed && isRepeaterSpoolName(p.username || p.player_id || ""),
+  );
+  if (!spool) return null;
+  const spoolId = spool.player_id || spool.username || "";
+  const spoolName = spool.username || spool.player_id || "Repeater Spool";
+  if (
+    currentTarget &&
+    (currentTarget.id === spoolId || currentTarget.name === spoolName)
+  ) {
+    return currentTarget; // already targeting it
+  }
+  const target = { id: spoolId, name: spoolName } as NearbyEntity;
+  ctx.log("combat", `🪤 Repeater Spool detected in battle — switching target immediately: ${spoolName}`);
+  await ctx.bot.exec("battle", { action: "target", target_id: target.id });
+  return target;
 }
 
 /**
@@ -2319,6 +2381,17 @@ let lastBattleTickTime = 0;
       damageBaselineJoined = 0;
       currentTargetIdJoined = currentTarget.id;
       // Continue to next iteration to engage the boarder
+      continue;
+    }
+
+    // Repeater Spool is a high-value NPC that can flee — switch to it immediately
+    // if it shows up in this battle and we're not already targeting it.
+    const spoolTarget = await switchTargetToRepeaterSpoolIfPresent(ctx, status, currentTarget);
+    if (spoolTarget && spoolTarget !== currentTarget) {
+      currentTarget = spoolTarget;
+      currentTargetIdJoined = currentTarget.id;
+      bracedTargetsJoined.delete(currentTarget.id);
+      damageBaselineJoined = 0;
       continue;
     }
 

@@ -2667,11 +2667,7 @@ async function checkFactionAlerts(
       continue;
     }
 
-    if (content.includes("[HELP REQUEST]")) {
-      ctx.log("debug", `[DEBUG] Hunter ${bot.username} RECEIVED help request from ${msg.sender}: system=${alertSystem} metadata.system=${msg.metadata?.system} metadata.poi=${msg.metadata?.poi}`);
-    }
-
-    // Already here â€” no need to divert
+    // Already here — no need to divert
     if (alertSystem === bot.system) continue;
 
     // Cooldown per system
@@ -2689,6 +2685,7 @@ async function checkFactionAlerts(
     }
 
     if (content.includes("[HELP REQUEST]")) {
+      ctx.log("debug", `[DEBUG] Hunter ${bot.username} RECEIVED help request from ${msg.sender}: system=${alertSystem} metadata.system=${msg.metadata?.system} metadata.poi=${msg.metadata?.poi}`);
       ctx.log("combat", `[DEBUG] Hunter ${bot.username} will respond to help request in ${alertSystem} (${route.length} jumps)`);
     }
 
@@ -8744,15 +8741,12 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
               ctx.log("debug", `[DEBUG] POI Ambush ${bot.username} help request from ${msg.sender} missing system/poi: meta.sys=${sys} meta.poi=${poi}`);
               continue;
             }
-            ctx.log("debug", `[DEBUG] POI Ambush ${bot.username} RECEIVED help request from ${msg.sender}: system=${parsedSys} poi=${parsedPoi} (meta.system=${sys} meta.poi=${poi})`);
             if (parsedSys.toLowerCase() !== (bot.system || "").toLowerCase()) continue;
             if (!parsedPoi || parsedPoi.toLowerCase() === (bot.poi || "").toLowerCase()) continue;
             const key = `${parsedSys}/${parsedPoi}`;
             const lastMs = respondedAlerts.get(key) ?? 0;
-            if (nowMs - lastMs < ALERT_RESPONSE_COOLDOWN_MS) {
-              ctx.log("debug", `[DEBUG] POI Ambush ${bot.username} help request for ${key} on cooldown`);
-              continue;
-            }
+            if (nowMs - lastMs < ALERT_RESPONSE_COOLDOWN_MS) continue;
+            ctx.log("debug", `[DEBUG] POI Ambush ${bot.username} RECEIVED help request from ${msg.sender}: system=${parsedSys} poi=${parsedPoi} (meta.system=${sys} meta.poi=${poi})`);
             assistPoi = parsedPoi;
             respondedAlerts.set(key, nowMs);
             break;
@@ -8791,23 +8785,17 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
             const meta = (msg.metadata as Record<string, unknown> | undefined) || {};
             const annSystem = (meta.system as string) || "";
             const annPoi = (meta.poi as string) || "";
-            ctx.log("debug", `[DEBUG] POI Ambush ${bot.username} RECEIVED repeater announcement from ${msg.sender}: system=${annSystem} poi=${annPoi}`);
             // Require metadata for reliable cooldown key; skip if missing
             if (!annSystem || !annPoi) {
               ctx.log("debug", `[DEBUG] POI Ambush ${bot.username} repeater announcement missing metadata, skipping`);
               continue;
             }
             // Only respond to announcements from our ambush system
-            if (annSystem.toLowerCase() !== ambushSystem.toLowerCase()) {
-              ctx.log("debug", `[DEBUG] POI Ambush ${bot.username} repeater announcement from different system (${annSystem} vs ${ambushSystem}), skipping`);
-              continue;
-            }
+            if (annSystem.toLowerCase() !== ambushSystem.toLowerCase()) continue;
             const key = `repeater_announcement:${annSystem}/${annPoi}`;
             const lastMs = respondedAlerts.get(key) ?? 0;
-            if (nowMs - lastMs < ALERT_RESPONSE_COOLDOWN_MS) {
-              ctx.log("debug", `[DEBUG] POI Ambush ${bot.username} repeater announcement for ${key} on cooldown`);
-              continue;
-            }
+            if (nowMs - lastMs < ALERT_RESPONSE_COOLDOWN_MS) continue;
+            ctx.log("debug", `[DEBUG] POI Ambush ${bot.username} RECEIVED repeater announcement from ${msg.sender}: system=${annSystem} poi=${annPoi}`);
             ctx.log("combat", `[DEBUG] POI Ambush ${bot.username} responding to repeater announcement at ${annPoi} — checking POI for repeater`);
             respondedAlerts.set(key, nowMs);
             if (!inAmbushSystem()) {

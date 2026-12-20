@@ -335,6 +335,7 @@ const DEEP_CORE_ORES = new Set([
   "dark_matter_residue",
   "adamantite_ore",
   "nebulium",
+  "energy_crystal",
 ]);
 
 /**
@@ -1827,6 +1828,8 @@ export function pickTargetFromQuotas(
 
   for (const [resourceId, target] of Object.entries(quotas)) {
     if (target <= 0) continue;
+    // HARD LOCKOUT: non-deep-core miners cannot target deep core ores.
+    if (isDeepCoreOre(resourceId) && !canMineDeepCoreOnly) continue;
     const current = factionStorage.find(i => i.itemId === resourceId)?.quantity || 0;
     const deficit = target - current;
     if (deficit > 0) {
@@ -1849,6 +1852,8 @@ export function pickTargetFromQuotas(
   // and NOT on the jettison list. Mining an ore that's already over quota is pure waste.
   for (const [resourceId, target] of Object.entries(quotas)) {
     if (target <= 0) continue;
+    // HARD LOCKOUT: non-deep-core miners cannot target deep core ores.
+    if (isDeepCoreOre(resourceId) && !canMineDeepCoreOnly) continue;
     const current = factionStorage.find(i => i.itemId === resourceId)?.quantity || 0;
     const deficit = target - current;
     if (deficit <= 0 && !entries.some(e => e.resourceId === resourceId)) {
@@ -1919,6 +1924,8 @@ export function findFirstAvailableQuotaTarget(
   for (const [resourceId, target] of Object.entries(quotas)) {
     if (target <= 0) continue;
     if (excludeSet.has(resourceId)) continue;
+    // HARD LOCKOUT: non-deep-core miners cannot target deep core ores.
+    if (isDeepCoreOre(resourceId) && !canMineVisibleDeepCore) continue;
     const current = factionStorage.find(i => i.itemId === resourceId)?.quantity || 0;
     const deficit = target - current;
     if (deficit > 0) {
@@ -1932,6 +1939,8 @@ export function findFirstAvailableQuotaTarget(
   for (const [resourceId, target] of Object.entries(quotas)) {
     if (target <= 0) continue;
     if (excludeSet.has(resourceId)) continue;
+    // HARD LOCKOUT: non-deep-core miners cannot target deep core ores.
+    if (isDeepCoreOre(resourceId) && !canMineVisibleDeepCore) continue;
     const current = factionStorage.find(i => i.itemId === resourceId)?.quantity || 0;
     const deficit = target - current;
     if (deficit <= 0 && !entries.some(e => e.resourceId === resourceId)) {
@@ -2178,6 +2187,8 @@ function pickTargetFromQuotasOrClosest(
 
     if (jettisonSet.has(resourceId.toLowerCase())) continue;
     if (current > target) continue;
+    // HARD LOCKOUT: non-deep-core miners cannot target deep core ores.
+    if (isDeepCoreOre(resourceId) && !canMineDeepCoreOnly) continue;
 
     const rawLocations = mapStore.findOreLocations(resourceId, undefined, false, canMineDeepCoreOnly);
       const hasViableLocations = rawLocations.some((loc: any) => {
@@ -4315,6 +4326,23 @@ if (configuredSystem) {
       ctx.log("mining", `Configured harvesting system for ${miningType}: ${configuredSystem}`);
     }
 
+    // HARD LOCKOUT: non-deep-core miners cannot target deep core ores at all.
+    // This is ore-level (not POI-level) so it works even when map data from
+    // faction intel doesn't mark the POI as deep_core_only (e.g. energy_crystal
+    // deposits in frontier systems like Ember Bank). Without this, a regular
+    // miner can travel to a system only to find the POI is inaccessible.
+    if (effectiveTarget && isDeepCoreOre(effectiveTarget) && !deepCoreCap.canMineVisibleDeepCore) {
+      ctx.log("error", `Target ${effectiveTarget} is a deep core ore — requires deep core extractor. Blocking non-deep-core miner.`);
+      if (recoveredSession) {
+        ctx.log("mining", "Abandoning recovered session: deep core ore — missing equipment");
+        await failMiningSession(bot.username, "Deep core ore — missing equipment");
+        recoveredSession = null;
+      }
+      effectiveTarget = "";
+      targetResource = "";
+      quotaTargetResource = "";
+    }
+
     if (effectiveTarget) {
       const { pois: currentPois } = await getSystemInfo(ctx);
       // Survey system for hidden POIs if radioactive mining with a survey scanner
@@ -5615,7 +5643,17 @@ const allLocations = mapStore.findOreLocations(effectiveTarget, blacklist, black
             ctx.log("mining", `Quota target confirmed: "${searchTarget}"`);
           }
         }
-        
+
+        // HARD LOCKOUT: non-deep-core miners cannot target deep core ores at all.
+        // Catches cases where findFirstAvailableQuotaTarget returned a deep core ore
+        // because map data from faction intel doesn't mark the POI as deep_core_only.
+        if (effectiveTarget && isDeepCoreOre(effectiveTarget) && !deepCoreCap.canMineVisibleDeepCore) {
+          ctx.log("error", `Target ${effectiveTarget} is a deep core ore — requires deep core extractor. Blocking non-deep-core miner.`);
+          effectiveTarget = "";
+          targetResource = "";
+          searchTarget = "";
+        }
+
         const broaderLocationsRaw = mapStore.findOreLocations(searchTarget, blacklist, blacklist.length > 0, useDeepCore);
         const broaderLocations = broaderLocationsRaw.filter(loc => {
           const sys = mapStore.getSystem(loc.systemId);

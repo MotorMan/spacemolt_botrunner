@@ -1646,15 +1646,16 @@
       for (const t of treaties) {
         for (const p of (t.parties || [])) {
           const id = p.faction_id || p.id || p;
-          const name = p.name || p.faction_name || p.faction_id || p;
+          const label = p.label || p.name || p.faction_name || p.faction_id || p;
           const tag = p.tag ? ' [' + esc(p.tag) + ']' : '';
-          if (id) factionNameCache[id] = name + tag;
+          if (id) factionNameCache[id] = esc(label + tag);
         }
       }
     }
 
     function factionLabel(p) {
       if (!p) return 'Unknown';
+      if (p.label) return esc(p.label);
       return resolveFactionName(p.faction_id || p.id || p);
     }
 
@@ -1662,9 +1663,9 @@
       if (!Array.isArray(factions)) return;
       for (const f of factions) {
         const id = f.faction_id || f.id;
-        const name = f.name || f.faction_name || id;
+        const label = f.label || f.name || f.faction_name || id;
         const tag = f.tag ? ' [' + esc(f.tag) + ']' : '';
-        if (id) factionNameCache[id] = name + tag;
+        if (id) factionNameCache[id] = esc(label + tag);
       }
     }
 

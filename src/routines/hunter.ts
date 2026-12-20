@@ -11132,13 +11132,11 @@ async function servicePrize(ctx: RoutineContext, recovery: { prize_id: string; s
  * Checks get_nearby for prizes with wait_reason set and attempts to fix them.
  * The game enforces ownership â€” service_prize will fail if the prize isn't ours.
  */
-async function serviceAnyStalledPrizes(ctx: RoutineContext): Promise<void> {
+async function serviceAnyStalledPrizes(ctx: RoutineContext, nearbyData?: unknown): Promise<void> {
   const { bot } = ctx;
-  const nearbyResult = await getObservationOrNearby(bot);
-  const nearbyData = nearbyResult.result;
-  if (!nearbyData) return;
-
-  const prizes = getNearbyPrizes(nearbyData);
+  const result = nearbyData ?? (await getObservationOrNearby(bot)).result;
+  if (!result) return;
+  const prizes = getNearbyPrizes(result);
   for (const prize of prizes) {
     if (!prize.wait_reason) continue;
     if (bot.state !== "running") break;
@@ -12258,30 +12256,6 @@ async function* engageBoardingTargetsAtCurrentPoi(
   let totalKills = startKills;
   let totalBoardings = startBoardings;
 
-  // Prize-first: a capture that finished inside the boarding subroutine
-  // registers the prize in capturedPrizeTracker and polls for it there, but if
-  // control reaches this sweep (e.g. battle ended on a later loop iteration)
-  // the prize must still be claimed/serviced before anything else. Running
-  // this on every stay-in-POI cycle guarantees the winnings are never left
-  // behind between battle-end and the next engagement.
-  await serviceAnyStalledPrizes(ctx);
-  {
-    const preSweepResp = await bot.exec("get_nearby");
-    if (!preSweepResp.error && preSweepResp.result) {
-      const preSweepPrizes = getNearbyPrizes(preSweepResp.result).filter(p => p.status === "available" || p.status === "claimed");
-      for (const prePrize of preSweepPrizes) {
-        ctx.log("combat", `\uD83D\uDEB8 Prize-first: claiming ${prePrize.ship_name || prePrize.prize_id} at ${bot.poi} before next engagement`);
-        const claimed = await claimPrizeAtCurrentPoi(ctx, settings, false, prePrize);
-        if (claimed) ctx.log("combat", `\uD83C\uDFC6 Prize-first: ${prePrize.ship_name || prePrize.prize_id} claimed`);
-        await ctx.sleep(1000);
-      }
-      await serviceAnyStalledPrizes(ctx);
-    }
-  }
-
-  if (await checkAndHandleExistingBattle(ctx, settings)) return [totalKills, totalBoardings];
-  await handleUnexpectedBattle(ctx, settings.maxAttackTier, settings.minPiratesToFlee, settings.fleeThreshold, settings.fleeFromTier, settings.repairThreshold, settings.onlyNPCs, settings.boardingEnabled, settings.boardingShieldThreshold, settings.boardingMarines, settings.shieldRechargePct, settings.cloakOnStart);
-
   yield "scan_for_targets";
   const nearbyResult = await getObservationOrNearby(bot);
   const nearbyData = nearbyResult.result;
@@ -12292,13 +12266,25 @@ async function* engageBoardingTargetsAtCurrentPoi(
   bot.trackNearbyPlayers(nearbyData);
   bot.trackWildlife(nearbyData); bot.trackRepeaters(nearbyData);
 
+  await serviceAnyStalledPrizes(ctx, nearbyData);
+  {
+    const preSweepPrizes = getNearbyPrizes(nearbyData).filter(p => p.status === "available" || p.status === "claimed");
+    for (const prePrize of preSweepPrizes) {
+      ctx.log("combat", `\uD83D\uDEB8 Prize-first: claiming ${prePrize.ship_name || prePrize.prize_id} at ${bot.poi} before next engagement`);
+      const claimed = await claimPrizeAtCurrentPoi(ctx, settings, false, prePrize);
+      if (claimed) ctx.log("combat", `\uD83C\uDFC6 Prize-first: ${prePrize.ship_name || prePrize.prize_id} claimed`);
+      await ctx.sleep(1000);
+    }
+  }
+
+  if (await checkAndHandleExistingBattle(ctx, settings)) return [totalKills, totalBoardings];
+  await handleUnexpectedBattle(ctx, settings.maxAttackTier, settings.minPiratesToFlee, settings.fleeThreshold, settings.fleeFromTier, settings.repairThreshold, settings.onlyNPCs, settings.boardingEnabled, settings.boardingShieldThreshold, settings.boardingMarines, settings.shieldRechargePct, settings.cloakOnStart);
+
   // Debug log: show the pirates section of get_nearby for patrol verification
   const debugResult = nearbyData as Record<string, unknown>;
   const debugPirates = Array.isArray(debugResult.pirates) ? debugResult.pirates : [];
   const debugPirateSummary = debugPirates.map(p => `${p.name || p.username || p.id} (tier: ${p.tier || "?"}, shields: ${p.shield || "?"}/${p.maxShield || "?"}, hull: ${p.hull || "?"}/${p.maxHull || "?"})`).join(" | ") || "none";
   ctx.log("debug", `[BOARDING PATROL] POI: ${bot.poi} | Pirates: ${debugPirates.length} | ${debugPirateSummary}`);
-
-  await serviceAnyStalledPrizes(ctx);
 
   const entities = parseNearby(nearbyData);
   let pirate_targets = entities.filter(e => isPirateTarget(e, settings.onlyNPCs, settings.maxAttackTier) && !isStationEntity(e) && !e.isCreature && !isCreatureName(e.name));

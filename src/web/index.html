@@ -6453,7 +6453,7 @@
             ? parseInt(cargoInp.value, 10) || 90
             : 90,
           ambushProtectScanTicks: scanInp
-            ? Math.max(0, parseInt(scanInp.value, 10) || 3)
+            ? Math.max(0, parseInt(scanInp.value, 10) || 0)
             : 3,
         });
         send({

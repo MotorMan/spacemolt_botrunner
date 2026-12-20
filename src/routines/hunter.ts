@@ -926,7 +926,8 @@ boardingBraceOnRetreat: boolean;
   ambushLootPoi: string;
   ambushCargoFullPct: number;
   ambushProtectScan: boolean;
-ambushPathfinderTargetSystem: string;
+  ambushProtectScanTicks: number;
+  ambushPathfinderTargetSystem: string;
     pathfinderFrontierJumpThreshold: number;
     pathfinderFrontierMaxJumps: number;
     pathfinderJumpTimeLimitMin: number;
@@ -1045,6 +1046,7 @@ ambushPathfinderTargetSystem: string;
     ambushLootPoi: (botOverrides.ambushLootPoi as string) ?? (h.ambushLootPoi as string) ?? "",
     ambushCargoFullPct: (botOverrides.ambushCargoFullPct as number) ?? (h.ambushCargoFullPct as number) ?? 90,
     ambushProtectScan: (botOverrides.ambushProtectScan as boolean) ?? (h.ambushProtectScan as boolean) ?? false,
+    ambushProtectScanTicks: (botOverrides.ambushProtectScanTicks as number) ?? (h.ambushProtectScanTicks as number) ?? 3,
      ambushPathfinderTargetSystem: (botOverrides.ambushPathfinderTargetSystem as string) ?? (h.ambushPathfinderTargetSystem as string) ?? "",
      pathfinderFrontierJumpThreshold: (botOverrides.pathfinderFrontierJumpThreshold as number) ?? (h.pathfinderFrontierJumpThreshold as number) ?? 15,
      pathfinderFrontierMaxJumps: (botOverrides.pathfinderFrontierMaxJumps as number) ?? (h.pathfinderFrontierMaxJumps as number) ?? 10,
@@ -8350,8 +8352,10 @@ async function* fleetArenaModeRoutine(ctx: RoutineContext): AsyncGenerator<strin
 //   ambushLootPoi      — hazard POI id to travel to and loot
 //   ambushCargoFullPct — cargo % that triggers a return-home (default 90)
 //   ambushProtectScan  — when true, also scan for pirates while on standby and
-//                        engage them first after a 3-tick delay (protect_here
-//                        behaviour), keeping the loot + resupply support.
+//                        engage them after `ambushProtectScanTicks` scans
+//                        (default 3; set to 0 for instant attack).
+//                        Mirrors protect_here behaviour, keeping the loot +
+//                        resupply support.
 
 const AMBUSH_SUPPLY_CHECK_MS = 15000;
 
@@ -8540,15 +8544,15 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
             const key = target.id || target.name;
             const ticksSeen = protectWaitTicks.get(key) || 0;
             protectWaitTicks.set(key, ticksSeen + 1);
-            if (ticksSeen >= 3) {
+            if (ticksSeen >= settings.ambushProtectScanTicks) {
               readyTargets.push(target);
             } else {
-              ctx.log("combat", `⏳ ${target.name} detected — waiting ${3 - ticksSeen} more tick(s) before engaging (pirate flee time)`);
+              ctx.log("combat", `⏳ ${target.name} detected — waiting ${settings.ambushProtectScanTicks - ticksSeen} more tick(s) before engaging (pirate flee time)`);
             }
           }
 
           if (readyTargets.length === 0 && targetsToEngage.length > 0) {
-            ctx.log("combat", `Protect-scan: ${targetsToEngage.length} pirate(s) at ${safePoi} — still in 3-tick delay`);
+            ctx.log("combat", `Protect-scan: ${targetsToEngage.length} pirate(s) at ${safePoi} — still in ${settings.ambushProtectScanTicks}-tick delay`);
           }
 
           for (const target of readyTargets) {
@@ -8570,7 +8574,7 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
             }
 
             yield "engage";
-            ctx.log("combat", `Protect-scan: engaging ${target.name} after 3-tick delay`);
+            ctx.log("combat", `Protect-scan: engaging ${target.name} after ${settings.ambushProtectScanTicks}-tick delay`);
             const won = await hunterEngage(ctx, target, settings.fleeThreshold, settings.fleeFromTier, settings.minPiratesToFlee, settings.maxAttackTier, undefined, settings.disableScanCommandForPirates, settings.repairThreshold, settings.onlyNPCs, settings.cloakOnStart);
             const key = target.id || target.name;
 

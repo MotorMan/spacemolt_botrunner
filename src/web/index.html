@@ -6443,6 +6443,7 @@
         const waitSel = document.getElementById("ambush-wait-" + i);
         const lootSel = document.getElementById("ambush-loot-" + i);
         const cargoInp = document.getElementById("ambush-cargo-" + i);
+        const scanInp = document.getElementById("ambush-scan-" + i);
         const existing = settings[b.username] || {};
         const updated = Object.assign({}, existing, {
           ambushSystem: sysSel.value,
@@ -6451,6 +6452,9 @@
           ambushCargoFullPct: cargoInp
             ? parseInt(cargoInp.value, 10) || 90
             : 90,
+          ambushProtectScanTicks: scanInp
+            ? Math.max(0, parseInt(scanInp.value, 10) || 3)
+            : 3,
         });
         send({
           type: "saveSettings",
@@ -36808,6 +36812,7 @@ ignoreBlacklist: document.getElementById(
                   const aWait = bs.ambushPoi || "";
                   const aLoot = bs.ambushLootPoi || "";
                   const aCargo = bs.ambushCargoFullPct ?? 90;
+                  const aScan = bs.ambushProtectScanTicks ?? 3;
                   const sysOpts = [
                     `<option value=""${!aSys ? " selected" : ""}>(select system)</option>`,
                   ];
@@ -36857,6 +36862,8 @@ ignoreBlacklist: document.getElementById(
                     <select id="ambush-loot-${i}" style="flex:1;min-width:150px">${poiOpts(aLoot)}</select>
                     <span class="profile-ore-label">Cargo %:</span>
                     <input type="number" id="ambush-cargo-${i}" value="${aCargo}" min="1" max="100" style="width:70px">
+                    <span class="profile-ore-label">Protect scan (ticks):</span>
+                    <input type="number" id="ambush-scan-${i}" value="${aScan}" min="0" max="60" style="width:70px">
                   </div>
                 </div>`;
                 }).join("")

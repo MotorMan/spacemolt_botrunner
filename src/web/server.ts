@@ -2134,7 +2134,111 @@ if (!this.settings.fuel_service) {
             }
           }
 
-          return Response.json({ stations: stationsData });
+              return Response.json({ stations: stationsData });
+        }
+
+        // Serve /api/faction/diplomacy for the standalone Diplomacy Chancellery
+        // page. Proxies read/write treaty operations to the selected bot's
+        // treaty_* exec commands (same commands the index.html faction tab uses
+        // via WebSocket sendExec).
+        if (url.pathname === "/api/faction/diplomacy" && req.method === "POST") {
+          const urlObj = new URL(req.url);
+          const body = (await req.json().catch(() => ({}))) as {
+            username?: string;
+            action?: string;
+            target?: string;
+            target_faction?: string;
+            additional_targets?: string;
+            treaty_id?: string;
+            [key: string]: unknown;
+          };
+          const { username, action, ...params } = body;
+          if (!username) {
+            return Response.json({ error: "username required" }, { status: 400 });
+          }
+
+          const bot = getBot(username);
+          if (!bot) {
+            return Response.json({ error: `Bot ${username} not found` }, { status: 404 });
+          }
+          if (!bot.isConnected()) {
+            await bot.login();
+          }
+
+          // Read: list current treaties (+ empty relations placeholder)
+          if (urlObj.searchParams.get("treaties") === "1") {
+            const resp = await bot.exec("treaty_list", {});
+            if (resp.error) return Response.json({ error: resp.error.message }, { status: 500 });
+            const data = (resp.result || {}) as Record<string, unknown>;
+            const treaties = Array.isArray(data.treaties) ? data.treaties : [];
+            return Response.json({ treaties, relations: { allies: [], enemies: [], wars: [] } });
+          }
+
+          // Read: view a single treaty by UUID
+          if (urlObj.searchParams.get("view") === "1") {
+            const treatyId = (params.treaty_id as string) || "";
+            if (!treatyId) return Response.json({ error: "treaty_id required" }, { status: 400 });
+            const resp = await bot.exec("treaty_view", { treaty_id: treatyId });
+            if (resp.error) return Response.json({ error: resp.error.message }, { status: 500 });
+            const data = (resp.result || {}) as Record<string, unknown>;
+            return Response.json({ treaty: data.treaty || data });
+          }
+
+          // Write: map diplomacy.html action -> exec command
+          if (!action) {
+            return Response.json({ error: "action required" }, { status: 400 });
+          }
+          const commandMap: Record<string, string> = {
+            propose: "treaty_propose",
+            counter: "treaty_counter",
+            ratify: "treaty_accept",
+            end_war: "treaty_declare",
+            declare_war: "treaty_declare",
+            declare_grant: "treaty_declare",
+            declare_embargo: "treaty_declare",
+            declare_proclamation: "treaty_declare",
+            amend_invite: "treaty_amend",
+            amend_terms: "treaty_amend",
+            revoke: "treaty_revoke",
+            accept: "treaty_accept",
+            decline: "treaty_decline",
+            withdraw: "treaty_withdraw",
+            cancel: "treaty_cancel",
+            declare_war_back: "treaty_declare",
+          };
+          const command = commandMap[action];
+          if (!command) {
+            return Response.json({ error: `Unknown diplomacy action: ${action}` }, { status: 400 });
+          }
+
+          const execParams: Record<string, unknown> = { ...params };
+
+          // Field renames to match exec command schema
+          if (execParams.target !== undefined) {
+            execParams.target_faction_id = execParams.target;
+            delete execParams.target;
+          }
+          if (execParams.target_faction !== undefined) {
+            execParams.target_faction_id = execParams.target_faction;
+            delete execParams.target_faction;
+          }
+          if (execParams.additional_targets !== undefined) {
+            execParams.target_faction_ids = execParams.additional_targets;
+            delete execParams.additional_targets;
+          }
+
+          // declaration_type for declare-style commands
+          if (command === "treaty_declare") {
+            if (action === "end_war") execParams.declaration_type = "end_war";
+            else if (action === "declare_war" || action === "declare_war_back") execParams.declaration_type = "war";
+            else if (action === "declare_grant") execParams.declaration_type = "grant";
+            else if (action === "declare_embargo") execParams.declaration_type = "embargo";
+            else if (action === "declare_proclamation") execParams.declaration_type = "proclamation";
+          }
+
+          const resp = await bot.exec(command, execParams);
+          if (resp.error) return Response.json({ error: resp.error.message }, { status: 500 });
+          return Response.json({ ok: true });
         }
 
         // Shutdown endpoint. `?restart=true` means the user asked to restart

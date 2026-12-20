@@ -2238,6 +2238,36 @@ if (!this.settings.fuel_service) {
 
           const resp = await bot.exec(command, execParams);
           if (resp.error) return Response.json({ error: resp.error.message }, { status: 500 });
+
+          // Wait for the next game tick so the mutation actually processes,
+          // then poll notifications for any action_error that arrived async.
+          try {
+            await bot.awaitNextTick(2000);
+          } catch {
+            // Bot stopped or tick polling failed — still return what we have
+          }
+
+          // Check for action_error notifications from the just-processed tick
+          try {
+            const notifResp = await bot.exec("get_notifications", { limit: 20, clear: true });
+            if (!notifResp.error && Array.isArray(notifResp.notifications)) {
+              const actionErr = notifResp.notifications.find((n: unknown) => {
+                if (!n || typeof n !== "object") return false;
+                const nn = n as Record<string, unknown>;
+                return (nn.type === "action_error" || nn.msg_type === "action_error")
+                  && (nn.data as Record<string, unknown>)?.command === command;
+              });
+              if (actionErr) {
+                const data = (actionErr as Record<string, unknown>).data as Record<string, unknown> | undefined;
+                return Response.json({
+                  error: data?.message || `Action ${command} failed`,
+                  code: data?.code,
+                  tick: data?.tick,
+                }, { status: 400 });
+              }
+            }
+          } catch { /* ignore notification check failures */ }
+
           return Response.json({ ok: true });
         }
 

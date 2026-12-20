@@ -1595,10 +1595,10 @@ const originalTarget = target;
           await ctx.sleep(300);
           targetParticipant = undefined as any;
         } else {
-          ctx.log("combat", `✅ No valid targets remaining — battle complete (${tickCount} ticks, victory!)`);
-          await checkAndPraiseMorgThar(ctx, true);
-          await recloakAfterBattle(ctx, cloakOnStart);
-          return true;
+          ctx.log("combat", `🚨 Only station/creature enemies remain — fleeing battle to unlock prize claim`);
+          const fled = await emergencyFleeSpam(ctx, `only station/creature enemies remain`);
+          if (fled) await recloakAfterBattle(ctx, cloakOnStart);
+          return fled;
         }
       }
     }
@@ -1682,12 +1682,12 @@ const originalTarget = target;
               }
               await bot.exec("battle", { action: "target", target_id: target.id });
               await ctx.sleep(2000);
-            } else {
-              ctx.log("combat", `✅ Battle ended - no enemy found for re-engagement`);
-              await checkAndPraiseMorgThar(ctx, true);
-              await recloakAfterBattle(ctx, cloakOnStart);
-              return true;
-            }
+        } else {
+          ctx.log("combat", `🚨 Only station/creature enemies remain — fleeing battle to unlock prize claim`);
+          const fled = await emergencyFleeSpam(ctx, `only station/creature enemies remain`);
+          if (fled) await recloakAfterBattle(ctx, cloakOnStart);
+          return fled;
+        }
           } else {
             // Log other advance errors but continue trying
             ctx.log("combat", `⚠️ Advance note: ${adv.error.message}`);
@@ -1920,7 +1920,8 @@ function pickRealBattleTarget(
     const kind = (p as any).kind || "";
     return shipClass !== "station" && kind.toLowerCase() !== "station";
   });
-  const source = nonStation.length > 0 ? nonStation : enemies;
+  if (nonStation.length === 0) return null;
+  const source = nonStation;
 
   // Prefer serious threats / bosses by name (covers Overlord, Grand Marshal, etc.)
   const bossish = source.find(p => {
@@ -2531,11 +2532,11 @@ let lastBattleTickTime = 0;
           await ctx.sleep(300);
           targetParticipant = undefined;
         } else {
-        ctx.log("combat", `✅ No valid targets remaining — battle complete (${tickCount} ticks)!`);
-        await checkAndPraiseMorgThar(ctx, true);
-        await recloakAfterBattle(ctx, cloakOnStart);
-        return true;
-      }
+          ctx.log("combat", `🚨 Only station/creature enemies remain — fleeing battle to unlock prize claim`);
+          const fled = await emergencyFleeSpam(ctx, `only station/creature enemies remain`);
+          if (fled) await recloakAfterBattle(ctx, cloakOnStart);
+          return fled;
+        }
     }
   }
 
@@ -2567,10 +2568,10 @@ let lastBattleTickTime = 0;
           await bot.exec("battle", { action: "target", target_id: currentTarget.id });
           await ctx.sleep(300);
         } else {
-          ctx.log("combat", `✅ No valid targets remaining — battle complete (${tickCount} ticks)!`);
-          await checkAndPraiseMorgThar(ctx, true);
-          await recloakAfterBattle(ctx, cloakOnStart);
-          return true;
+          ctx.log("combat", `🚨 Only station/creature enemies remain — fleeing battle to unlock prize claim`);
+          const fled = await emergencyFleeSpam(ctx, `only station/creature enemies remain`);
+          if (fled) await recloakAfterBattle(ctx, cloakOnStart);
+          return fled;
         }
       }
       continue;

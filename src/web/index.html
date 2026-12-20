@@ -36689,7 +36689,7 @@ ignoreBlacklist: document.getElementById(
           <span>Patrol Profiles (${hunterPatrols.length})</span>
           <button class="sm primary" onclick="addHunterPatrolProfile()">+ New Profile</button>
         </div>
-        <div class="blacklist-list" style="max-height:200px">
+        <div class="blacklist-list" style="min-height:120px">
           ${
             hunterPatrols.length > 0
               ? hunterPatrols
@@ -36723,7 +36723,7 @@ ignoreBlacklist: document.getElementById(
                 <div class="blacklist-header">
                   <span>Systems in "${esc(p.name)}" (${systems.length})</span>
                 </div>
-                <div class="blacklist-list" style="max-height:160px">
+                <div class="blacklist-list" style="min-height:120px">
                   ${
                     systems.length > 0
                       ? systems
@@ -36803,7 +36803,7 @@ ignoreBlacklist: document.getElementById(
         <div class="setting-hint">For the POI Ambush sub-routine: pick the safe system + stationary POI the bot waits at (no hazards) and the hazard POI it travels to for looting wrecks after a kill. Set each bot's mode to "POI Ambush" in its manual control panel. The Cargo % triggers a return-home to deposit + resupply.</div>
       </div>
       <div class="blacklist-section">
-        <div class="blacklist-list" style="max-height:260px">
+        <div class="blacklist-list" style="min-height:200px">
           ${
             (bots || []).length > 0
               ? (bots || []).map((b, i) => {

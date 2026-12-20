@@ -2422,8 +2422,10 @@ button.primary.held {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 300px;
+  max-height: 70vh;
   overflow-y: auto;
+  min-height: 120px;
+  resize: vertical;
 }
 .blacklist-list-expand {
   display: flex;

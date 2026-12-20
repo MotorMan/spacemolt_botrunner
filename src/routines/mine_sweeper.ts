@@ -4,7 +4,6 @@ import { getEffectiveSystemBlacklist } from "../web/server.js";
 import { writeSettings, readSettings } from "./common.js";
 import {
   findStation,
-  isStationPoi,
   getSystemInfo,
   collectFromStorage,
   ensureDocked,
@@ -716,7 +715,7 @@ export const mineSweeperRoutine: Routine = async function* (ctx: RoutineContext)
 if (pois.length === 0) {
       const { pois: systemPois } = await getSystemInfo(ctx);
       pois = systemPois
-        .filter(p => !isStationPoi(p) && !p.hidden)
+        .filter(p => !p.hidden)
         .map(p => p.id);
     
       if (pois.length === 0) {

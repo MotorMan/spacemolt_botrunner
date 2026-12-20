@@ -1633,6 +1633,14 @@
       return factionNameCache[id] || id;
     }
 
+    function resolveFactionValue(v) {
+      if (typeof v === 'string') {
+        const resolved = resolveFactionName(v);
+        return resolved !== v ? resolved : v;
+      }
+      return String(v);
+    }
+
     function buildFactionCache(treaties) {
       if (!Array.isArray(treaties)) return;
       for (const t of treaties) {
@@ -1647,12 +1655,17 @@
 
     function factionLabel(p) {
       if (!p) return 'Unknown';
-      const id = p.faction_id || p.id || p;
-      const cached = factionNameCache[id];
-      if (cached) return cached;
-      const name = p.name || p.faction_name || '';
-      const tag = p.tag ? ' [' + esc(p.tag) + ']' : '';
-      return name ? esc(name + tag) : esc(id);
+      return resolveFactionName(p.faction_id || p.id || p);
+    }
+
+    function buildFactionCacheFromList(factions) {
+      if (!Array.isArray(factions)) return;
+      for (const f of factions) {
+        const id = f.faction_id || f.id;
+        const name = f.name || f.faction_name || id;
+        const tag = f.tag ? ' [' + esc(f.tag) + ']' : '';
+        if (id) factionNameCache[id] = name + tag;
+      }
     }
 
     // Clause type definitions matching the server
@@ -2023,6 +2036,22 @@
 
         diplomacyTreaties = data.treaties || [];
         buildFactionCache(diplomacyTreaties);
+
+        // Also fetch full faction list for name/tag resolution
+        try {
+          const facRes = await fetch('/api/faction-list', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: diplomacySelectedBot })
+          });
+          const facData = await facRes.json();
+          if (!facData.error && facData.factions) {
+            buildFactionCacheFromList(facData.factions);
+          }
+        } catch (e) {
+          console.warn('Failed to fetch faction list for name resolution:', e);
+        }
+
         renderTreatyList(diplomacyTreaties);
         renderQuickUuids(diplomacyTreaties);
         renderFactionRelations(data.relations || {});
@@ -2168,7 +2197,10 @@
         document.getElementById('diplomacyViewParties').textContent = (t.parties || []).length + ' parties';
 
         const clausesHtml = (t.clauses || []).map(c => {
-          const fields = Object.entries(c).filter(([k]) => k !== 'type').map(([k, v]) => '<b>' + k + ':</b> ' + (Array.isArray(v) ? v.join(', ') : JSON.stringify(v))).join('; ');
+          const fields = Object.entries(c).filter(([k]) => k !== 'type').map(([k, v]) => {
+            const val = Array.isArray(v) ? v.map(resolveFactionValue).join(', ') : resolveFactionValue(v);
+            return '<b>' + k + ':</b> ' + val;
+          }).join('; ');
           return '<div style="margin-bottom:6px;padding:8px;background:var(--bg-input);border-radius:6px;border:1px solid var(--border)"><span style="font-weight:600;text-transform:capitalize;color:var(--accent)">' + c.type.replace(/_/g, ' ') + '</span>' + (fields ? '<span style="color:var(--text-dim);margin-left:8px;font-size:12px">' + fields + '</span>' : '') + '</div>';
         }).join('');
         document.getElementById('diplomacyViewClauses').innerHTML = clausesHtml || '<div style="color:var(--text-dim);font-style:italic">No clauses</div>';

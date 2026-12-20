@@ -2241,6 +2241,29 @@ if (!this.settings.fuel_service) {
           return Response.json({ ok: true });
         }
 
+        // Serve faction list for name/tag resolution (diplomacy page)
+        if (url.pathname === "/api/faction-list" && req.method === "POST") {
+          const body = (await req.json().catch(() => ({}))) as { username?: string };
+          const { username } = body;
+          if (!username) {
+            return Response.json({ error: "username required" }, { status: 400 });
+          }
+
+          const bot = getBot(username);
+          if (!bot) {
+            return Response.json({ error: `Bot ${username} not found` }, { status: 404 });
+          }
+          if (!bot.isConnected()) {
+            await bot.login();
+          }
+
+          const resp = await bot.exec("faction_list", {});
+          if (resp.error) return Response.json({ error: resp.error.message }, { status: 500 });
+          const data = (resp.result || {}) as Record<string, unknown>;
+          const factions = Array.isArray(data) ? data : Array.isArray(data.factions) ? data.factions : [];
+          return Response.json({ factions });
+        }
+
         // Shutdown endpoint. `?restart=true` means the user asked to restart
         // the client (re-pull updates) rather than fully shut it down — the
         // watchdog will bring it back up after a git pull.

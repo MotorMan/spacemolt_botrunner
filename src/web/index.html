@@ -1531,6 +1531,7 @@
       let routines = [];
       let settings = {};
       let settingsLoaded = false;
+      let mapDataLoaded = false;
       let remoteBots = [];
       let flockSettings = { flockGroups: [], assignments: {} };
       let knownSystems = [];
@@ -2372,6 +2373,8 @@
           ]);
           settings = settingsRes || {};
           settingsLoaded = true;
+          mapData = (mapRes && mapRes.systems) || mapRes || {};
+          mapDataLoaded = true;
           applyWindowTitle();
           flockSettings = flockRes || { flockGroups: [], assignments: {} };
           lastUsedRoutines = lastUsedRoutinesRes || {};
@@ -2670,21 +2673,22 @@
               }
               break;
              case "mapData":
-                mapData = msg.data.systems || msg.data || {};
-                fetch("/api/market")
-                  .then((r) => r.json())
-                  .catch(() => fetch("/data/marketDetails.json").then((r) => r.json()).catch(() => ({ items: [] })))
-                  .then((data) => {
-                    marketDetails = data || { items: [] };
-                  })
-                  .catch(() => {});
-               renderMapStats();
-               // Refresh the open settings tab so newly-registered stations
-               // (e.g. from a just-connected bot) show up in the pickers.
-               if (document.getElementById("page-settings")?.classList.contains("active")) {
-                 scheduleSettingsPanelRefresh();
-               }
-               break;
+                 mapData = msg.data.systems || msg.data || {};
+                 mapDataLoaded = true;
+                 fetch("/api/market")
+                   .then((r) => r.json())
+                   .catch(() => fetch("/data/marketDetails.json").then((r) => r.json()).catch(() => ({ items: [] })))
+                   .then((data) => {
+                     marketDetails = data || { items: [] };
+                   })
+                   .catch(() => {});
+                renderMapStats();
+                // Populate the settings panel now that map data is available,
+                // so station pickers and the approved-fuel grid are filled in.
+                if (document.getElementById("page-settings")?.classList.contains("active")) {
+                  if (!settingsPanelDirty()) renderSettingsPanel();
+                }
+                break;
             case "catalog":
               catalog = msg.data;
               // Ore/gas/ice quota pickers are sourced from the catalogue. Only
@@ -14596,9 +14600,6 @@
       }
 
       function scheduleSettingsPanelRefresh() {
-        // Auto-refresh of the settings panel is disabled: updates happen only
-        // when the user explicitly asks (Refresh/Save or tab switch).
-        return;
         if (_settingsRefreshTimer) return;
         _settingsRefreshTimer = setTimeout(() => {
           _settingsRefreshTimer = null;
@@ -14704,7 +14705,7 @@
       }
 
       function renderSettingsPanel() {
-        if (!settingsLoaded) {
+        if (!settingsLoaded || !mapDataLoaded) {
           const panel = document.getElementById("settingsContent");
           if (panel) panel.innerHTML = '<div class="settings-desc">Loading settings...</div>';
           return;

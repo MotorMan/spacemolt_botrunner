@@ -1226,6 +1226,7 @@
       statRow("Partner Base", g.partnerBaseId ? esc(g.partnerBaseId) : "—") +
       statRow("Toll", kfmt(num(g.toll)) + " cr") +
       statRow("Access", g.factionOnly ? "Faction only" : (g.alliesOnly ? "Allies only" : "Open")) +
+      statRow("Power", esc(String(g.power).toUpperCase())) +
       statRow("Phases", kfmt(num(g.phasesTotal))) +
       statRow("Upkeep Covered", `<span style="color:${covered > 0 ? "var(--secondary-fixed-dim)" : "var(--error)"}">~${kfmt(covered)} cycles</span>`) +
       statRow("Entangler Due", g.entanglerDueInCycles != null ? `~${kfmt(num(g.entanglerDueInCycles))} cycles` : "—") +
@@ -1253,6 +1254,14 @@
           <div class="setting-row"><label>Toll (cr/ship)</label>
             <input type="number" id="gate-toll" min="0" max="1000000" step="1" value="${num(g.toll)}" placeholder="0-1000000" />
             <button class="small-btn" id="btn-gate-toll">Set</button>
+          </div>
+          <div class="setting-row"><label>Power</label>
+            <select id="gate-power">
+              <option value="on" ${g.power === "on" ? "selected" : ""}>On</option>
+              <option value="off" ${g.power === "off" ? "selected" : ""}>Off</option>
+              <option value="auto" ${g.power === "auto" ? "selected" : ""}>Auto</option>
+            </select>
+            <button class="small-btn" id="btn-gate-power">Set</button>
           </div>
         </div>
       </div>`;
@@ -1300,6 +1309,7 @@
         detailState.gate.factionOnly = g.faction_only === true;
         detailState.gate.alliesOnly = g.allies_only === true;
         detailState.gate.toll = num(g.toll);
+        detailState.gate.power = g.power;
       }
     }
     renderGateDetail();
@@ -1329,6 +1339,12 @@
       const r = await apiAction("facility", { action: "set_toll", price: v });
       if (r.ok) { setMsg("Gate toll updated.", "ok"); await refreshGateInfo(); }
       else setMsg("set_toll failed: " + (r.error || "unknown"), "err");
+    };
+    if (q("btn-gate-power")) q("btn-gate-power").onclick = async () => {
+      const v = q("gate-power").value;
+      const r = await apiAction("facility", { action: "set_gate_power", power: v });
+      if (r.ok) { setMsg("Gate power set to " + v + ".", "ok"); await refreshGateInfo(); }
+      else setMsg("set_gate_power failed: " + (r.error || "unknown"), "err");
     };
   }
 

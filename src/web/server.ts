@@ -2239,32 +2239,54 @@ if (!this.settings.fuel_service) {
           const resp = await bot.exec(command, execParams);
           if (resp.error) return Response.json({ error: resp.error.message }, { status: 500 });
 
-          // Wait for the next game tick so the mutation actually processes,
-          // then poll notifications for any action_error that arrived async.
+          // Helper: scan a notifications array for a matching action_error
+          const findActionError = (notifs: unknown[]): Record<string, unknown> | undefined => {
+            if (!Array.isArray(notifs)) return undefined;
+            const isTreatyCommand = command.startsWith("treaty_");
+            return notifs.find((n: unknown) => {
+              if (!n || typeof n !== "object") return false;
+              const nn = n as Record<string, unknown>;
+              const data = nn.data as Record<string, unknown> | undefined;
+              if ((nn.type === "action_error" || nn.msg_type === "action_error") && data) {
+                const notifCmd = data.command as string | undefined;
+                return isTreatyCommand ? notifCmd === "treaty" : notifCmd === command;
+              }
+              return false;
+            }) as Record<string, unknown> | undefined;
+          };
+
+          // 1. Check immediate notifications that came back with the exec response
+          const immediateErr = findActionError(resp.notifications || []);
+          if (immediateErr) {
+            const data = immediateErr.data as Record<string, unknown> | undefined;
+            return Response.json({
+              error: data?.message || `Action ${command} failed`,
+              code: data?.code,
+              tick: data?.tick,
+            }, { status: 400 });
+          }
+
+          // 2. Wait for the next game tick so the mutation actually processes
           try {
             await bot.awaitNextTick(2000);
           } catch {
             // Bot stopped or tick polling failed — still return what we have
           }
 
-          // Check for action_error notifications from the just-processed tick
+          // 3. Brief pause to let async WebSocket-pushed notifications arrive
+          await new Promise((r) => setTimeout(r, 3000));
+
+          // 4. Poll notifications for any action_error that arrived async
           try {
             const notifResp = await bot.exec("get_notifications", { limit: 20, clear: true });
-            if (!notifResp.error && Array.isArray(notifResp.notifications)) {
-              const actionErr = notifResp.notifications.find((n: unknown) => {
-                if (!n || typeof n !== "object") return false;
-                const nn = n as Record<string, unknown>;
-                return (nn.type === "action_error" || nn.msg_type === "action_error")
-                  && (nn.data as Record<string, unknown>)?.command === command;
-              });
-              if (actionErr) {
-                const data = (actionErr as Record<string, unknown>).data as Record<string, unknown> | undefined;
-                return Response.json({
-                  error: data?.message || `Action ${command} failed`,
-                  code: data?.code,
-                  tick: data?.tick,
-                }, { status: 400 });
-              }
+            const asyncErr = findActionError(notifResp.notifications || []);
+            if (asyncErr) {
+              const data = asyncErr.data as Record<string, unknown> | undefined;
+              return Response.json({
+                error: data?.message || `Action ${command} failed`,
+                code: data?.code,
+                tick: data?.tick,
+              }, { status: 400 });
             }
           } catch { /* ignore notification check failures */ }
 

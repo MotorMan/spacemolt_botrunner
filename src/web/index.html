@@ -1530,6 +1530,7 @@
       let bots = [];
       let routines = [];
       let settings = {};
+      let settingsLoaded = false;
       let remoteBots = [];
       let flockSettings = { flockGroups: [], assignments: {} };
       let knownSystems = [];
@@ -2370,6 +2371,7 @@
               .catch(() => ({})),
           ]);
           settings = settingsRes || {};
+          settingsLoaded = true;
           applyWindowTitle();
           flockSettings = flockRes || { flockGroups: [], assignments: {} };
           lastUsedRoutines = lastUsedRoutinesRes || {};
@@ -2589,6 +2591,7 @@
               bots = msg.bots || [];
               routines = msg.routines || [];
               settings = msg.settings || {};
+              settingsLoaded = true;
               applyWindowTitle();
               window.currentSettings = settings; // Sync for use in render functions
               knownSystems = msg.knownSystems || [];
@@ -2636,12 +2639,9 @@
               if (!missionsPage || !missionsPage.classList.contains("active")) {
                 renderMissionsPage(true);
               }
-              // Only re-render settings if settings tab is not active (to avoid clearing unsaved changes)
-              if (
-                !document
-                  .getElementById("page-settings")
-                  ?.classList.contains("active")
-              ) {
+              const settingsPage = document.getElementById("page-settings");
+              const settingsActive = settingsPage?.classList.contains("active");
+              if (!settingsActive || !settingsPanelDirty()) {
                 renderSettingsPanel();
               }
               updateAiChatToggleButton();
@@ -14704,6 +14704,11 @@
       }
 
       function renderSettingsPanel() {
+        if (!settingsLoaded) {
+          const panel = document.getElementById("settingsContent");
+          if (panel) panel.innerHTML = '<div class="settings-desc">Loading settings...</div>';
+          return;
+        }
         if (window._pendingSettingsUpdate && !settingsPanelDirty()) {
           settings = window._pendingSettingsUpdate;
           window._pendingSettingsUpdate = null;

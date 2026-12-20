@@ -2243,8 +2243,11 @@ if (!this.settings.fuel_service) {
 
         // Serve faction list for name/tag resolution (diplomacy page)
         if (url.pathname === "/api/faction-list" && req.method === "POST") {
-          const body = (await req.json().catch(() => ({}))) as { username?: string };
-          const { username } = body;
+          const body = (await req.json().catch(() => ({}))) as {
+            username?: string;
+            faction_ids?: string[];
+          };
+          const { username, faction_ids } = body;
           if (!username) {
             return Response.json({ error: "username required" }, { status: 400 });
           }
@@ -2257,10 +2260,44 @@ if (!this.settings.fuel_service) {
             await bot.login();
           }
 
-          const resp = await bot.exec("faction_list", {});
-          if (resp.error) return Response.json({ error: resp.error.message }, { status: 500 });
-          const data = (resp.result || {}) as Record<string, unknown>;
-          const factions = Array.isArray(data) ? data : Array.isArray(data.factions) ? data.factions : [];
+          const factions: Record<string, unknown>[] = [];
+
+          // Broad coverage: faction_list (may only return own factions)
+          try {
+            const listResp = await bot.exec("faction_list", { limit: 100 });
+            if (!listResp.error) {
+              const data = (listResp.result || {}) as Record<string, unknown>;
+              const listFactions = Array.isArray(data)
+                ? data
+                : Array.isArray(data.factions)
+                  ? data.factions
+                  : [];
+              for (const f of listFactions) {
+                const id = (f as Record<string, unknown>).faction_id || (f as Record<string, unknown>).id;
+                if (id) factions.push(f);
+              }
+            }
+          } catch { /* ignore */ }
+
+          // Resolve specific faction IDs via faction_info (looks up any faction by ID)
+          const seen = new Set(factions.map(f => (f as Record<string, unknown>).faction_id || (f as Record<string, unknown>).id));
+          if (faction_ids && faction_ids.length > 0) {
+            for (const fid of faction_ids) {
+              if (seen.has(fid)) continue;
+              try {
+                const infoResp = await bot.exec("faction_info", { id: fid });
+                if (!infoResp.error) {
+                  const data = (infoResp.result || {}) as Record<string, unknown>;
+                  const structured = (data.structuredContent || data) as Record<string, unknown>;
+                  if (structured.id) {
+                    factions.push(structured);
+                    seen.add(structured.id);
+                  }
+                }
+              } catch { /* ignore */ }
+            }
+          }
+
           return Response.json({ factions });
         }
 

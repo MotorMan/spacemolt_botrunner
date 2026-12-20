@@ -2020,6 +2020,19 @@
       if (relations) relations.innerHTML = '<div class="diplomacy-empty" style="padding:16px;text-align:center;color:var(--text-dim);font-size:12px">Select a bot to see faction relations</div>';
     }
 
+    function collectFactionIdsFromTreaties(treaties) {
+      const ids = new Set();
+      for (const t of treaties) {
+        for (const p of (t.parties || [])) {
+          const id = p.faction_id || p.id || (typeof p === 'string' ? p : null);
+          if (id && typeof id === 'string' && !factionNameCache[id]) {
+            ids.add(id);
+          }
+        }
+      }
+      return Array.from(ids);
+    }
+
     async function refreshDiplomacyData() {
       if (!diplomacySelectedBot) return;
       const btn = event?.target?.closest('button');
@@ -2037,19 +2050,22 @@
         diplomacyTreaties = data.treaties || [];
         buildFactionCache(diplomacyTreaties);
 
-        // Also fetch full faction list for name/tag resolution
-        try {
-          const facRes = await fetch('/api/faction-list', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username: diplomacySelectedBot })
-          });
-          const facData = await facRes.json();
-          if (!facData.error && facData.factions) {
-            buildFactionCacheFromList(facData.factions);
+        // Resolve unknown faction IDs via faction_info (looks up any faction by ID)
+        const unknownIds = collectFactionIdsFromTreaties(diplomacyTreaties);
+        if (unknownIds.length > 0) {
+          try {
+            const facRes = await fetch('/api/faction-list', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ username: diplomacySelectedBot, faction_ids: unknownIds })
+            });
+            const facData = await facRes.json();
+            if (!facData.error && facData.factions) {
+              buildFactionCacheFromList(facData.factions);
+            }
+          } catch (e) {
+            console.warn('Failed to fetch faction list for name resolution:', e);
           }
-        } catch (e) {
-          console.warn('Failed to fetch faction list for name resolution:', e);
         }
 
         renderTreatyList(diplomacyTreaties);

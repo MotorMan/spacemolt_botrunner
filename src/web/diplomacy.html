@@ -568,6 +568,28 @@
                   <div id="diplomacyViewParties" style="color: var(--text);">-</div>
                 </div>
               </div>
+              <div style="display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);">
+                <button id="diplomacyViewBtnAccept" type="button" style="
+                  padding: 6px 14px; border-radius: 6px; background: var(--green); border: none;
+                  color: #000; font-size: 12px; font-weight: 600; cursor: pointer;
+                " onclick="viewTreatyAction('accept')">Accept</button>
+                <button id="diplomacyViewBtnDecline" type="button" style="
+                  padding: 6px 14px; border-radius: 6px; background: var(--red); border: none;
+                  color: #fff; font-size: 12px; font-weight: 600; cursor: pointer;
+                " onclick="viewTreatyAction('decline')">Decline</button>
+                <button id="diplomacyViewBtnWithdraw" type="button" style="
+                  padding: 6px 14px; border-radius: 6px; background: var(--orange); border: none;
+                  color: #000; font-size: 12px; font-weight: 600; cursor: pointer;
+                " onclick="viewTreatyAction('withdraw')">Withdraw</button>
+                <button id="diplomacyViewBtnCancel" type="button" style="
+                  padding: 6px 14px; border-radius: 6px; background: var(--red); border: none;
+                  color: #fff; font-size: 12px; font-weight: 600; cursor: pointer;
+                " onclick="viewTreatyAction('cancel')">Cancel</button>
+                <button id="diplomacyViewBtnRevoke" type="button" style="
+                  padding: 6px 14px; border-radius: 6px; background: var(--red); border: none;
+                  color: #fff; font-size: 12px; font-weight: 600; cursor: pointer;
+                " onclick="viewTreatyAction('revoke')">Revoke</button>
+              </div>
               <div style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);">
                 <div style="color: var(--text-dim); font-size: 11px; font-weight: 600; text-transform: uppercase; margin-bottom: 6px;">Clauses</div>
                 <div id="diplomacyViewClauses" style="color: var(--text); font-size: 13px; line-height: 1.6;">-</div>
@@ -1624,6 +1646,7 @@
   <script>
     // ── Diplomacy Tab State ─────────────────────────────────────
     let diplomacySelectedBot = null;
+    let diplomacyViewingTreatyId = null;
     let diplomacyTreaties = [];
     let diplomacyDebugMode = false;
     let factionNameCache = {};
@@ -2201,6 +2224,8 @@
         const t = data.treaty;
         if (!t) throw new Error('Treaty not found');
 
+        diplomacyViewingTreatyId = uuid;
+
         document.getElementById('diplomacyViewTitle').textContent = t.name || '(unnamed)';
         document.getElementById('diplomacyViewStatus').textContent = (t.status || 'unknown').toUpperCase();
         document.getElementById('diplomacyViewStatus').style.background = (t.status === 'active' ? 'var(--green)' : t.status === 'pending' ? 'var(--yellow)' : 'var(--red)') + '30';
@@ -2222,10 +2247,48 @@
         }).join('');
         document.getElementById('diplomacyViewClauses').innerHTML = clausesHtml || '<div style="color:var(--text-dim);font-style:italic">No clauses</div>';
 
+        // Show/hide action buttons based on treaty status
+        const status = (t.status || '').toLowerCase();
+        const canAccept = status === 'pending';
+        const canDecline = status === 'pending';
+        const canWithdraw = status === 'pending';
+        const canCancel = status === 'pending';
+        const canRevoke = status === 'active';
+
+        document.getElementById('diplomacyViewBtnAccept').style.display = canAccept ? 'inline-block' : 'none';
+        document.getElementById('diplomacyViewBtnDecline').style.display = canDecline ? 'inline-block' : 'none';
+        document.getElementById('diplomacyViewBtnWithdraw').style.display = canWithdraw ? 'inline-block' : 'none';
+        document.getElementById('diplomacyViewBtnCancel').style.display = canCancel ? 'inline-block' : 'none';
+        document.getElementById('diplomacyViewBtnRevoke').style.display = canRevoke ? 'inline-block' : 'none';
+
         if (view) view.style.display = 'flex';
       } catch (e) {
         console.error('Failed to load treaty:', e);
         alert('Failed to load treaty: ' + e.message);
+      }
+    }
+
+    async function viewTreatyAction(action) {
+      if (!diplomacySelectedBot) return alert('Select a bot first');
+      if (!diplomacyViewingTreatyId) return alert('No treaty selected');
+      if (!confirm('Are you sure you want to ' + action + ' this treaty?')) return;
+
+      try {
+        const res = await fetch('/api/faction/diplomacy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: action,
+            username: diplomacySelectedBot,
+            treaty_id: diplomacyViewingTreatyId,
+          })
+        });
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+        alert('Treaty ' + action + ' successful!');
+        refreshDiplomacyData();
+      } catch (e) {
+        alert('Failed to ' + action + ': ' + e.message);
       }
     }
 

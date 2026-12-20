@@ -713,12 +713,12 @@ export const mineSweeperRoutine: Routine = async function* (ctx: RoutineContext)
       continue;
     }
     
-    if (pois.length === 0) {
+if (pois.length === 0) {
       const { pois: systemPois } = await getSystemInfo(ctx);
       pois = systemPois
         .filter(p => !isStationPoi(p) && !p.hidden)
         .map(p => p.id);
-      
+    
       if (pois.length === 0) {
         ctx.log("warn", `No POIs found in ${targetSystem}`);
         if (currentPatrolSystems.length > 0) {
@@ -732,7 +732,18 @@ export const mineSweeperRoutine: Routine = async function* (ctx: RoutineContext)
           continue;
         }
       }
-      
+    
+      // Start scanning from the POI we landed on, not index 0
+      await bot.refreshLocation();
+      const currentPoi = bot.poi;
+      if (currentPoi) {
+        const idx = pois.indexOf(currentPoi);
+        if (idx >= 0) {
+          poiIndex = idx;
+          ctx.log("mine_sweeper", `Landed at ${currentPoi} — starting scan from POI ${poiIndex + 1}/${pois.length}`);
+        }
+      }
+    
       ctx.log("mine_sweeper", `Found ${pois.length} POIs to scan in ${targetSystem}`);
     }
     

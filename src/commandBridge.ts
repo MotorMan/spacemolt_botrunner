@@ -144,6 +144,7 @@ export const COMMAND_TOOL_MAP: Record<string, string> = {
   'faction_visit_room': 'spacemolt_faction',
   'faction_list_missions': 'spacemolt_faction',
   'treaty_accept': 'spacemolt_faction',
+  'treaty_amend': 'spacemolt_faction',
   'treaty_cancel': 'spacemolt_faction',
   'treaty_counter': 'spacemolt_faction',
   'treaty_declare': 'spacemolt_faction',

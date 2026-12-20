@@ -2273,6 +2273,26 @@
       if (!diplomacyViewingTreatyId) return alert('No treaty selected');
       if (!confirm('Are you sure you want to ' + action + ' this treaty?')) return;
 
+      const btns = ['Accept', 'Decline', 'Withdraw', 'Cancel', 'Revoke'];
+      const setProcessing = (processing) => {
+        btns.forEach((name) => {
+          const el = document.getElementById('diplomacyViewBtn' + name.charAt(0).toUpperCase() + name.slice(1));
+          if (!el) return;
+          if (processing) {
+            el.disabled = true;
+            el.textContent = 'Processing…';
+            el.style.opacity = '0.6';
+            el.style.cursor = 'not-allowed';
+          } else {
+            el.disabled = false;
+            el.textContent = name;
+            el.style.opacity = '';
+            el.style.cursor = '';
+          }
+        });
+      };
+
+      setProcessing(true);
       try {
         const res = await fetch('/api/faction/diplomacy', {
           method: 'POST',
@@ -2289,6 +2309,8 @@
         refreshDiplomacyData();
       } catch (e) {
         alert('Failed to ' + action + ': ' + e.message);
+      } finally {
+        setProcessing(false);
       }
     }
 

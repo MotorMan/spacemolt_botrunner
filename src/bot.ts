@@ -457,6 +457,16 @@ docked = false;
   observationActiveScan = false;
   observationTick = 0;
 
+  /** Recent action_error notifications pushed via WebSocket (not retrievable via get_notifications). */
+  notificationCache: Record<string, unknown>[] = [];
+
+  /** Drain and return all cached action_error notifications, then clear the cache. */
+  drainActionErrors(): Record<string, unknown>[] {
+    const errors = [...this.notificationCache];
+    this.notificationCache = [];
+    return errors;
+  }
+
   /** Track captured prize ships by ship_id → prize_id mapping.
    *  Populated by ship_captured WebSocket notifications so we can find
    *  the correct prize_id in get_nearby even if we didn't see it immediately. */
@@ -4398,14 +4408,24 @@ return {
     const generalSettings = (settings.general as Record<string, unknown>) || {};
     const verboseNotifications = generalSettings.verboseNotifications === true;
     if (verboseNotifications && notifications.length > 0) {
-      for (const n of notifications) {
-        try {
-          const json = JSON.stringify(n, null, 2);
-          this.log("info", `[VERBOSE_NOTIFY] ${json}`);
-        } catch {
-          this.log("info", `[VERBOSE_NOTIFY] ${String(n)}`);
+    for (const n of notifications) {
+      try {
+        const json = JSON.stringify(n, null, 2);
+        this.log("info", `[VERBOSE_NOTIFY] ${json}`);
+      } catch {
+        this.log("info", `[VERBOSE_NOTIFY] ${String(n)}`);
+      }
+
+      // Cache action_error notifications so the web UI can retrieve them
+      // (get_notifications does not return WebSocket-pushed notifications).
+      if (n && typeof n === "object") {
+        const nn = n as Record<string, unknown>;
+        if (nn.type === "action_error" || nn.msg_type === "action_error") {
+          this.notificationCache.push(nn);
+          if (this.notificationCache.length > 50) this.notificationCache.shift();
         }
       }
+    }
     }
 
     for (const n of notifications) {

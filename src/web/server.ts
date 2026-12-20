@@ -2276,19 +2276,16 @@ if (!this.settings.fuel_service) {
           // 3. Brief pause to let async WebSocket-pushed notifications arrive
           await new Promise((r) => setTimeout(r, 3000));
 
-          // 4. Poll notifications for any action_error that arrived async
-          try {
-            const notifResp = await bot.exec("get_notifications", { limit: 20, clear: true });
-            const asyncErr = findActionError(notifResp.notifications || []);
-            if (asyncErr) {
-              const data = asyncErr.data as Record<string, unknown> | undefined;
-              return Response.json({
-                error: data?.message || `Action ${command} failed`,
-                code: data?.code,
-                tick: data?.tick,
-              }, { status: 400 });
-            }
-          } catch { /* ignore notification check failures */ }
+          // 4. Check drained action_error notifications (from WebSocket push, not get_notifications)
+          const asyncErr = findActionError(bot.drainActionErrors());
+          if (asyncErr) {
+            const data = asyncErr.data as Record<string, unknown> | undefined;
+            return Response.json({
+              error: data?.message || `Action ${command} failed`,
+              code: data?.code,
+              tick: data?.tick,
+            }, { status: 400 });
+          }
 
           return Response.json({ ok: true });
         }

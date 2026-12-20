@@ -12149,7 +12149,7 @@ async function* boardingRoutine(ctx: RoutineContext): AsyncGenerator<string, voi
         continue;
       }
 
-      await ctx.sleep(5000);
+      await ctx.sleep(10000);
 
       continue;
     }

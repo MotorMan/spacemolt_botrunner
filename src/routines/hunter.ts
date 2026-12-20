@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Hunter routine â€” patrols a system hunting pirate NPCs for bounties and loot.
  *
  * Modes:
@@ -2571,9 +2571,12 @@ async function checkHunterCoordRequests(ctx: RoutineContext, settings: ReturnTyp
     const hullPct = bot.maxHull > 0 ? Math.round((bot.hull / bot.maxHull) * 100) : 100;
     if (hullPct <= settings.repairThreshold) {
       handled.add(key);
-continue;
-     }
+      await ctx.sleep(5000);
 
+      await ctx.sleep(5000);
+
+      continue;
+    }
      await ensureObservationSubscribed();
      const nearbyResult = await getObservationOrNearby(bot);
      const nearbyData = nearbyResult.result;
@@ -12145,6 +12148,8 @@ async function* boardingRoutine(ctx: RoutineContext): AsyncGenerator<string, voi
         await returnToHomeAndResupply(ctx, settings);
         continue;
       }
+
+      await ctx.sleep(5000);
 
       continue;
     }

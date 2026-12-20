@@ -1626,6 +1626,34 @@
     let diplomacySelectedBot = null;
     let diplomacyTreaties = [];
     let diplomacyDebugMode = false;
+    let factionNameCache = {};
+
+    function resolveFactionName(id) {
+      if (!id) return 'Unknown';
+      return factionNameCache[id] || id;
+    }
+
+    function buildFactionCache(treaties) {
+      if (!Array.isArray(treaties)) return;
+      for (const t of treaties) {
+        for (const p of (t.parties || [])) {
+          const id = p.faction_id || p.id || p;
+          const name = p.name || p.faction_name || p.faction_id || p;
+          const tag = p.tag ? ' [' + esc(p.tag) + ']' : '';
+          if (id) factionNameCache[id] = name + tag;
+        }
+      }
+    }
+
+    function factionLabel(p) {
+      if (!p) return 'Unknown';
+      const id = p.faction_id || p.id || p;
+      const cached = factionNameCache[id];
+      if (cached) return cached;
+      const name = p.name || p.faction_name || '';
+      const tag = p.tag ? ' [' + esc(p.tag) + ']' : '';
+      return name ? esc(name + tag) : esc(id);
+    }
 
     // Clause type definitions matching the server
     const DIPLOMACY_CLAUSE_TYPES = [
@@ -1994,8 +2022,9 @@
         if (data.error) throw new Error(data.error);
 
         diplomacyTreaties = data.treaties || [];
-        renderTreatyList(data.treaties || []);
-        renderQuickUuids(data.treaties || []);
+        buildFactionCache(diplomacyTreaties);
+        renderTreatyList(diplomacyTreaties);
+        renderQuickUuids(diplomacyTreaties);
         renderFactionRelations(data.relations || {});
 
         if (btn) btn.disabled = false;
@@ -2030,7 +2059,7 @@
           embargo: 'var(--orange)',
         };
         const statusColor = statusColors[t.status] || 'var(--text-dim)';
-        const parties = (t.parties || []).map(p => esc(p.name || p.faction_name || p.faction_id || p)).join(', ');
+        const parties = (t.parties || []).map(p => factionLabel(p)).join(', ');
         const typeLabel = t.treaty_type ? t.treaty_type.replace(/_/g, ' ') : 'Treaty';
 
         return '<div class="treaty-row" style="padding:14px;border-radius:8px;background:var(--bg-input);border:1px solid var(--border);cursor:pointer;transition:all 0.15s" onmouseover="this.style.borderColor=\'var(--accent)\'" onmouseout="this.style.borderColor=\'var(--border)\'" onclick="loadTreatyView(\'' + esc(t.id) + '\')">' +
@@ -2078,12 +2107,12 @@
 
       if (allies.length > 0) {
         html += '<div style="margin-bottom:12px"><div style="font-size:10px;font-weight:600;color:var(--green);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px">Allies (' + allies.length + ')</div>';
-        html += '<div style="display:flex;flex-wrap:wrap;gap:4px">' + allies.map(a => '<span style="padding:2px 8px;border-radius:999px;font-size:11px;background:var(--green)20;color:var(--green);border:1px solid var(--green)40">' + esc(a.name || a.faction_name || a.faction_id || a) + '</span>').join('') + '</div></div>';
+        html += '<div style="display:flex;flex-wrap:wrap;gap:4px">' + allies.map(a => '<span style="padding:2px 8px;border-radius:999px;font-size:11px;background:var(--green)20;color:var(--green);border:1px solid var(--green)40">' + factionLabel(a) + '</span>').join('') + '</div></div>';
       }
 
       if (enemies.length > 0) {
         html += '<div style="margin-bottom:12px"><div style="font-size:10px;font-weight:600;color:var(--red);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px">Enemies (' + enemies.length + ')</div>';
-        html += '<div style="display:flex;flex-wrap:wrap;gap:4px">' + enemies.map(e => '<span style="padding:2px 8px;border-radius:999px;font-size:11px;background:var(--red)20;color:var(--red);border:1px solid var(--red)40">' + esc(e.name || e.faction_name || e.faction_id || e) + '</span>').join('') + '</div></div>';
+        html += '<div style="display:flex;flex-wrap:wrap;gap:4px">' + enemies.map(e => '<span style="padding:2px 8px;border-radius:999px;font-size:11px;background:var(--red)20;color:var(--red);border:1px solid var(--red)40">' + factionLabel(e) + '</span>').join('') + '</div></div>';
       }
 
       if (wars.length > 0) {
@@ -2132,7 +2161,7 @@
         document.getElementById('diplomacyViewStatus').style.color = t.status === 'active' ? 'var(--green)' : t.status === 'pending' ? 'var(--yellow)' : 'var(--red)';
         document.getElementById('diplomacyViewStatus').style.border = '1px solid ' + (t.status === 'active' ? 'var(--green)' : t.status === 'pending' ? 'var(--yellow)' : 'var(--red)') + '60';
 
-        const parties = (t.parties || []).map(p => esc(p.name || p.faction_name || p.faction_id || p)).join(', ');
+        const parties = (t.parties || []).map(p => factionLabel(p)).join(', ');
         document.getElementById('diplomacyViewSignatories').textContent = parties || 'Unknown';
         document.getElementById('diplomacyViewCycle').textContent = t.starts_at ? new Date(t.starts_at * 1000).toLocaleDateString() + ' - ' + (t.ends_at ? new Date(t.ends_at * 1000).toLocaleDateString() : 'indefinite') : 'Unknown';
         document.getElementById('diplomacyViewType').textContent = (t.treaty_type || 'treaty').replace(/_/g, ' ');

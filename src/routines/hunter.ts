@@ -166,6 +166,7 @@ import {
   fightJoinedBattle,
   getWeaponModules,
   emergencyFleeSpam,
+  waitForNextBattleTick,
   recloakAfterBattle,
   ensureCloakedIfNeeded,
 } from "./battle.js";
@@ -11852,18 +11853,19 @@ async function retreatFromStronghold(
     if (braceResp.error) {
       ctx.log("warn", `Boarding retreat: brace failed: ${braceResp.error.message}`);
     }
-    await ctx.sleep(10000);
+    await waitForNextBattleTick(ctx, ctx.bot.currentBattle.lastTick);
   }
 
   ctx.log("combat", "Boarding retreat: moving to outer range (3 retreats)");
   for (let i = 0; i < 3; i++) {
     ctx.log("combat", `Boarding retreat: retreat ${i + 1}/3`);
     const retreatResp = await bot.exec("battle", { action: "retreat" });
-    await ctx.sleep(10000);
-
     if (retreatResp.error) {
       ctx.log("warn", `Boarding retreat: retreat ${i + 1}/3 failed: ${retreatResp.error.message}`);
     }
+    // Battle commands lock per server tick — wait for the tick to actually
+    // process the retreat before issuing the next one.
+    await waitForNextBattleTick(ctx, ctx.bot.currentBattle.lastTick);
   }
 
   ctx.log("combat", "Boarding retreat: switching to flee stance");
@@ -11871,19 +11873,41 @@ async function retreatFromStronghold(
   if (fleeResp.error) {
     ctx.log("warn", `Boarding retreat: flee stance failed: ${fleeResp.error.message}`);
   }
-  await ctx.sleep(10000);
+  await waitForNextBattleTick(ctx, ctx.bot.currentBattle.lastTick);
 
-  for (let retry = 0; retry < 3; retry++) {
+  // A single flee command can be silently dropped by the server tick, and the
+  // station keeps the battle active until we successfully disengage. Re-issue
+  // flee every tick until the battle ends (or we time out), instead of giving
+  // up after a fixed number of checks and letting recoverPrize loop forever.
+  const startTime = Date.now();
+  const MAX_FLEE_WAIT_MS = 180000; // 3 minutes max, enough for slow ships
+  let reissues = 0;
+  const MAX_REISSUES = 20;
+
+  while (bot.isInBattle() && Date.now() - startTime < MAX_FLEE_WAIT_MS) {
     const status = await getBattleStatus(ctx);
-    if (!status) {
-      await recloakAfterBattle(ctx, settings.cloakOnStart);
-      return;
+    if (!status) break;
+    if (status.battle_id !== bot.currentBattle.battleId) break;
+
+    if (reissues < MAX_REISSUES) {
+      reissues++;
+      const elapsed = Math.floor((Date.now() - startTime) / 1000);
+      ctx.log("combat", `Boarding retreat: still in battle after ${elapsed}s — re-issuing flee stance (${reissues}/${MAX_REISSUES})`);
+      const re = await bot.exec("battle", { action: "stance", stance: "flee" });
+      if (re.error) {
+        ctx.log("warn", `Boarding retreat: flee re-issue failed: ${re.error.message}`);
+      }
     }
-    if (retry > 0) {
-      ctx.log("combat", `Boarding retreat: still in battle after flee â€” waiting before re-cloak attempt ${retry + 1}/3`);
-      await ctx.sleep(3000);
-    }
+
+    await waitForNextBattleTick(ctx, ctx.bot.currentBattle.lastTick);
   }
+
+  if (!bot.isInBattle()) {
+    ctx.log("combat", "Boarding retreat: successfully disengaged from battle");
+  } else {
+    ctx.log("warn", `Boarding retreat: flee timeout after ${MAX_FLEE_WAIT_MS / 1000}s — battle may still be active`);
+  }
+
   await recloakAfterBattle(ctx, settings.cloakOnStart);
 }
 

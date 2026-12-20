@@ -26,7 +26,7 @@ async function waitForBattleUpdate(ctx: RoutineContext, beforeUpdate: number): P
  * arrives. This keeps command timing aligned to actual tick edges instead of
  * an arbitrary fixed delay.
  */
-async function waitForNextBattleTick(ctx: RoutineContext, lastTick: number | undefined): Promise<number | undefined> {
+export async function waitForNextBattleTick(ctx: RoutineContext, lastTick: number | undefined): Promise<number | undefined> {
   const { bot } = ctx;
   const start = Date.now();
   while (bot.state === "running" && Date.now() - start < 10000) {

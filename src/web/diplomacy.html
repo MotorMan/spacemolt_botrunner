@@ -2249,10 +2249,10 @@
 
         // Show/hide action buttons based on treaty status
         const status = (t.status || '').toLowerCase();
-        const canAccept = status === 'pending';
-        const canDecline = status === 'pending';
-        const canWithdraw = status === 'pending';
-        const canCancel = status === 'pending';
+        const canAccept = status === 'pending' || status === 'proposed';
+        const canDecline = status === 'pending' || status === 'proposed';
+        const canWithdraw = status === 'pending' || status === 'proposed';
+        const canCancel = status === 'pending' || status === 'proposed';
         const canRevoke = status === 'active';
 
         document.getElementById('diplomacyViewBtnAccept').style.display = canAccept ? 'inline-block' : 'none';

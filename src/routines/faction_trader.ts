@@ -68,7 +68,7 @@ import {
 } from "./afterburner.js";
 import { queryRemoteMarket, resolveMarketSource, getMarketSourceInfo } from "../client_sync_hooks.js";
 import { queryLocalMarket, noteLocalMarketUnavailable } from "../market_local_source.js";
-import { readSellOutcome, type SellFill } from "./sellOutcome.js";
+import type { SellFill } from "./sellOutcome.js";
 
 const MOBILE_STATION_IDS = new Set(["mobile_capitol", "mobile_capital", "frontier_station"]);
 
@@ -738,19 +738,17 @@ function describeFills(result: FactionSellResult): string {
 /**
  * The single chokepoint for turning faction cargo into credits.
  *
- * Two protections live here, both learned from the Node Alpha fuel-cell incident:
+ * Every sale now goes through `create_sell_order` with an explicit `price_each`
+ * at or above the floor. A limit order can never fill below its ask, so a book
+ * that gets swept between our `view_market` and the order landing leaves us
+ * with a protected listing at the floor price instead of a fire-sale — the
+ * exact failure in the reported log (42x Exotic Crystal swept at 2cr against a
+ * 30000cr floor). Placing a sell order costs 0, so an unfilled order simply
+ * sits until it fills or is cancelled/reposted; cargo is never dumped below
+ * floor again.
  *
- * 1. **Contested books get a limit order, not a market order.** The `sell`
- *    endpoint takes only `id`/`quantity`/`auto_list` — there is no min-price
- *    parameter, so a market order will happily sweep past every good bid into a
- *    junk one if someone empties the book between our `view_market` and our
- *    `sell`. When another of our bots holds a claim on this station's book we
- *    use `create_sell_order` with an explicit `price_each` instead, which cannot
- *    fill below that price.
- *
- * 2. **Realized prices are verified against the floor.** Whatever path ran, the
- *    per-fill prices are checked and a breach is reported loudly instead of
- *    being papered over with the quoted average.
+ * Realized prices are still verified against the floor, and any breach is
+ * reported loudly instead of being papered over with a quoted average.
  */
 async function executeFactionSell(
   ctx: RoutineContext,
@@ -769,7 +767,7 @@ async function executeFactionSell(
   },
 ): Promise<FactionSellResult> {
   const { bot } = ctx;
-  const { itemId, itemName, quantity, floor, bestQuotedPrice, destPoi, destPoiName } = params;
+  const { itemId, itemName, quantity, floor, bestQuotedPrice, destPoiName } = params;
   const settleMs = params.settleMs ?? 12000;
 
   const none: FactionSellResult = {
@@ -778,107 +776,111 @@ async function executeFactionSell(
   if (quantity <= 0) return none;
 
   const cargoBefore = bot.inventory.find(i => i.itemId === itemId)?.quantity ?? 0;
-  const contender = getBuyOrderLock(itemId, destPoi, bot.username);
-
-  // ── Contested: list at a protected price instead of sweeping the book ──
-  if (contender && floor > 0) {
-    const askPrice = Math.max(floor, Math.floor(bestQuotedPrice) || floor);
-    ctx.log(
-      "warn",
-      `${itemName} book at ${destPoiName} is also claimed by ${contender.lockedBy} — listing ${quantity}x @ ${askPrice}cr instead of a market sell (a market order could sweep below the ${floor}cr floor)`,
-    );
-
-    const listResp = await bot.exec("create_sell_order", {
-      item_id: itemId,
-      quantity,
-      price_each: askPrice,
-    });
-
-    if (listResp.error) {
-      ctx.log("error", `Limit sell order failed for ${itemName}: ${listResp.error.message}`);
-      return { ...none, error: listResp.error.message };
-    }
-
-    await ctx.sleep(settleMs);
-    await bot.refreshCargo();
-
-    ctx.log("trade", `Listed ${quantity}x ${itemName} @ ${askPrice}cr at ${destPoiName} — no credits until it fills`);
-    return { ...none, listed: quantity, notifications: listResp.notifications ?? [] };
-  }
-
-  // ── Uncontested: market sell ──
   const creditsBefore = bot.credits;
-  const sResp = await bot.exec("sell", { item_id: itemId, quantity });
-  if (sResp.error) {
-    return { ...none, error: sResp.error.message, notifications: sResp.notifications ?? [] };
+
+  // Always a limit order: price_each is a hard floor on what any unit can fill
+  // for. A book swept between our market check and the order landing leaves us
+  // with a protected listing at the floor price instead of a fire-sale.
+  const askPrice = Math.max(floor, Math.floor(bestQuotedPrice) || floor) || 1;
+
+  ctx.log(
+    "trade",
+    `Listing ${quantity}x ${itemName} @ ${askPrice}cr at ${destPoiName} via create_sell_order (floor ${floor}cr)`,
+  );
+
+  const listResp = await bot.exec("create_sell_order", {
+    item_id: itemId,
+    quantity,
+    price_each: askPrice,
+  });
+
+  if (listResp.error) {
+    ctx.log("error", `create_sell_order failed for ${itemName}: ${listResp.error.message}`);
+    return { ...none, error: listResp.error.message };
   }
 
   await ctx.sleep(settleMs);
   await bot.refreshCargo();
 
-  const outcome = readSellOutcome(sResp.result as Record<string, unknown> | undefined);
+  const resp = listResp.result as Record<string, unknown> | undefined;
+  const fills = parseLimitSellFills(resp);
+  const soldQty =
+    typeof resp?.quantity_filled === "number"
+      ? resp.quantity_filled
+      : fills.reduce((sum, f) => sum + f.quantity, 0);
+  const revenue = sanitizeCredits(
+    typeof resp?.total_earned === "number"
+      ? resp.total_earned
+      : fills.reduce((sum, f) => sum + (f.subtotal || f.priceEach * f.quantity), 0),
+  );
   const creditDelta = sanitizeCredits(bot.credits - creditsBefore);
+  const listedQty =
+    typeof resp?.quantity_listed === "number" ? Math.max(0, resp.quantity_listed) : Math.max(0, quantity - soldQty);
 
-  // The response is authoritative; the credit delta is the cross-check. If the
-  // response carried nothing usable, fall back to the delta — never to a quote.
-  let sold = outcome.soldQty;
-  let revenue = outcome.revenue;
-  if (!outcome.verified || revenue <= 0) {
-    if (creditDelta > 0) {
-      revenue = creditDelta;
-      if (sold <= 0) sold = quantity;
-      ctx.log("warn", `Sell response carried no totals for ${itemName} — using verified credit delta of ${revenue}cr`);
-    } else {
-      ctx.log("warn", `Sell of ${quantity}x ${itemName} reported no revenue and no credit change — treating as 0cr earned`);
-    }
-  } else if (creditDelta > 0 && Math.abs(creditDelta - revenue) > 1) {
+  const result: FactionSellResult = {
+    sold: soldQty,
+    revenue,
+    listed: listedQty,
+    avgPrice: soldQty > 0 ? revenue / soldQty : 0,
+    belowFloor: false,
+    fills,
+    notifications: listResp.notifications ?? [],
+  };
+
+  if (soldQty > 0 && creditDelta > 0 && Math.abs(creditDelta - revenue) > 1) {
     ctx.log(
       "warn",
       `Sell revenue mismatch for ${itemName}: response says ${revenue}cr, credit delta says ${creditDelta}cr — trusting the response`,
     );
   }
 
-  const result: FactionSellResult = {
-    sold,
-    revenue,
-    listed: 0,
-    avgPrice: sold > 0 ? revenue / sold : 0,
-    belowFloor: false,
-    fills: outcome.fills,
-    notifications: sResp.notifications ?? [],
-  };
-
   // The cargo endpoint sometimes lags a tick behind the sale. The server's
-  // `quantity_sold` is authoritative, so reconcile the local hold against it
+  // `quantity_filled` is authoritative, so reconcile the local hold against it
   // rather than making every caller re-implement the same patch-up.
-  if (sold > 0) {
+  if (soldQty > 0) {
     const item = bot.inventory.find(i => i.itemId === itemId);
     const cargoNow = item?.quantity ?? 0;
-    if (cargoNow > Math.max(0, cargoBefore - sold)) {
-      ctx.log("warn", `Cargo endpoint still shows ${cargoNow}x ${itemName} after selling ${sold}x — correcting locally`);
+    if (cargoNow > Math.max(0, cargoBefore - soldQty)) {
+      ctx.log("warn", `Cargo endpoint still shows ${cargoNow}x ${itemName} after selling ${soldQty}x — correcting locally`);
       if (item) {
-        item.quantity = Math.max(0, cargoBefore - sold);
+        item.quantity = Math.max(0, cargoBefore - soldQty);
         if (item.quantity <= 0) bot.inventory = bot.inventory.filter(i => i.itemId !== itemId);
       }
     }
   }
 
-  // ── Slippage guard ──
-  if (floor > 0 && sold > 0) {
-    const worst = outcome.worstFillPrice > 0 ? outcome.worstFillPrice : result.avgPrice;
+  // Defensive: a limit order at/above floor cannot fill below floor. Log loudly
+  // if the server ever reports otherwise.
+  if (floor > 0 && soldQty > 0) {
+    const worst = fills.length > 0 ? Math.min(...fills.map(f => f.priceEach)) : result.avgPrice;
     if (worst < floor) {
       result.belowFloor = true;
-      const quoted = bestQuotedPrice > 0 ? `${bestQuotedPrice}cr` : "unknown";
       ctx.log(
         "error",
-        `FIRE-SALE: ${itemName} at ${destPoiName} filled at ${Math.round(result.avgPrice)}cr/unit (worst ${worst}cr) against a ${floor}cr floor and a ${quoted} quote — the book was swept before our order landed. Realized ${describeFills(result)}`,
+        `FIRE-SALE: ${itemName} at ${destPoiName} filled at ${Math.round(result.avgPrice)}cr/unit (worst ${worst}cr) against a ${floor}cr floor — the book was swept before our limit order landed. Realized ${describeFills(result)}`,
       );
-      const thief = outcome.fills.find(f => f.priceEach < floor)?.counterparty;
+      const thief = fills.find(f => f.priceEach < floor)?.counterparty;
       if (thief) ctx.log("error", `Below-floor units went to ${thief}`);
     }
   }
 
   return result;
+}
+
+/**
+ * Parse fills from a `create_sell_order` response into SellFill records.
+ */
+function parseLimitSellFills(resp: Record<string, unknown> | undefined): SellFill[] {
+  if (!resp) return [];
+  const rawFills = Array.isArray(resp.fills) ? (resp.fills as Array<Record<string, unknown>>) : [];
+  return rawFills
+    .map(f => ({
+      priceEach: Number(f.price_each) || 0,
+      quantity: Number(f.quantity) || 0,
+      subtotal: Number(f.subtotal) || 0,
+      counterparty: typeof f.counterparty === "string" ? f.counterparty : undefined,
+    }))
+    .filter(f => f.quantity > 0);
 }
 
 /**

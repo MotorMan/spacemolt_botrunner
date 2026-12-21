@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Hunter routine â€” patrols a system hunting pirate NPCs for bounties and loot.
  *
  * Modes:
@@ -149,7 +149,7 @@ import {
 import type { Bot } from "../bot.js";
 import { fleetStatus, fleetDock, fleetUndock, fleetLeave, isFleetLeader } from "./fleet.js";
 import type { PirateTier, NearbyEntity } from "./battle.js";
-import type { PrizeInfo } from "../types/game.js";
+import type { BattleStatus, PrizeInfo } from "../types/game.js";
 import { executePathfinderJumpToBearing } from "./pathfinder.js";
 import { travelToSystemSmart, buildFrontierTravelConfig } from "./frontierTravel.js";
 import {
@@ -170,6 +170,7 @@ import {
   waitForNextBattleTick,
   recloakAfterBattle,
   ensureCloakedIfNeeded,
+  detectBoardingHunterInBattle,
 } from "./battle.js";
 
 
@@ -498,6 +499,59 @@ function isWeakCreatureBattleAlreadyHandled(ctx: RoutineContext, battleStatus: {
   return allies.length > 0;
 }
 
+/**
+ * Creature-hunter protection against friendly fire on boarding operations.
+ *
+ * When a creature hunter (creature_farm / creature_farm_random) finds itself
+ * in a battle alongside one of our boarding hunter(s), it immediately switches
+ * to the brace stance and STAYS in that stance until the battle finishes.
+ * This prevents the creature hunter's weapons from destroying the boarding
+ * hunter's prize target — and the marines committed to it.
+ *
+ * Boarding hunters are detected automatically from the client connect list
+ * (getFleetStatus / getFleetStatusAsync — every connected bot across all
+ * clients): any bot whose routine is "hunter"/"boarding" which has
+ * hunter.boardingEnabled === true and is a participant in this battle counts.
+ * No chat channel and no CSV name list is required.
+ *
+ * Returns true when the bot entered and held brace stance until the battle
+ * ended (a boarding hunter was present). Returns false when no boarding
+ * hunter was detected, in which case the caller should fight normally.
+ */
+async function holdBraceVsBoardingHunter(
+  ctx: RoutineContext,
+  status: BattleStatus,
+): Promise<boolean> {
+  const { bot } = ctx;
+
+  const boardingHunterPresent = await detectBoardingHunterInBattle(ctx, status);
+  if (!boardingHunterPresent) return false;
+
+  ctx.log(
+    "combat",
+    `🤝 Boarding hunter detected in battle ${status.battle_id} — switching to brace stance and holding until the battle ends (no friendly fire on the prize / marines)`,
+  );
+
+  await bot.exec("battle", { action: "stance", stance: "brace" });
+
+  const start = Date.now();
+  const MAX_HOLD_MS = 900000; // 15-minute safety cap so a stuck battle can't strand the bot
+
+  while (bot.state === "running" && Date.now() - start < MAX_HOLD_MS) {
+    await ctx.sleep(5000);
+    const current = await getBattleStatus(ctx);
+    if (!current) {
+      ctx.log("combat", "Battle ended — releasing brace stance");
+      return true;
+    }
+    // Re-issue brace each poll so it sticks across server ticks.
+    await bot.exec("battle", { action: "stance", stance: "brace" });
+  }
+
+  ctx.log("warn", `Brace hold ended (time cap reached) for battle ${status.battle_id}`);
+  return true;
+}
+
 export interface UnexpectedBattleInfo {
   /** True when this call actually joined/fought a battle. */
   handled: boolean;
@@ -538,8 +592,16 @@ async function handleUnexpectedBattle(
 
   const analysis = await analyzeExistingBattle(ctx, maxAttackTier, minPiratesToFlee);
   if (!analysis.shouldJoin) {
-    ctx.log("combat", `â­ï¸ Skipping unexpected battle: ${analysis.reason}`);
+    ctx.log("combat", `⏭️ Skipping unexpected battle: ${analysis.reason}`);
     return;
+  }
+
+  // Creature-hunter protection: if a boarding hunter is in this battle,
+  // switch to brace stance and hold it until the battle ends so we never
+  // friendly-fire the boarding hunter's prize target (and its marines).
+  // Yield the fight entirely to the boarding hunter.
+  if (await holdBraceVsBoardingHunter(ctx, battleStatus)) {
+    return; // battle ended while we held brace
   }
 
   const effectiveShieldRechargePct = shieldRechargePct > 0 ? shieldRechargePct : (hsettings.shieldRechargePct ?? 80);

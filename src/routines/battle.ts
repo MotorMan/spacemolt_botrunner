@@ -152,6 +152,23 @@ async function anyCrossClientBoardingHunterInBattle(
 }
 
 /**
+ * True when any OTHER connected bot running hunter mode with boarding enabled
+ * is a participant in the given battle.
+ *
+ * Detection is automatic: it reads the client connect list
+ * (getFleetStatus / getFleetStatusAsync — every connected bot across all
+ * clients) and checks each bot's routine ("hunter"/"boarding") plus its
+ * hunter.boardingEnabled setting. No chat channel and no CSV name list is
+ * required.
+ */
+export async function detectBoardingHunterInBattle(
+  ctx: RoutineContext,
+  status: BattleStatus,
+): Promise<boolean> {
+  return anyCrossClientBoardingHunterInBattle(ctx, status);
+}
+
+/**
  * Check if our current target is claimed by another hunter for boarding.
  * If so, and there are other unclaimed enemies, switch to one of them.
  * If there are no other enemies, switch to brace stance to avoid damaging

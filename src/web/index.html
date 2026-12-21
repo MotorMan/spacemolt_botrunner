@@ -25185,6 +25185,13 @@ function renderConsolidatedMissions() {
         if (members.length === 0)
           return '<div class="faction-no-data">No member data available</div>';
 
+        // Build role id -> name lookup from actual faction roles (incl. custom ones)
+        const roles = Array.isArray(f.roles) ? f.roles : [];
+        const roleMap = {};
+        for (const r of roles) roleMap[r.id] = r.name || r.id;
+        // Sort roles by priority descending (leader first), then name ascending
+        const sortedRoles = [...roles].sort((a, b) => b.priority - a.priority || (a.name || "").localeCompare(b.name || ""));
+
         const sortedMembers = [...members].sort((a, b) => {
           const nameA = (a.username || a.name || a.player_id || "").toLowerCase();
           const nameB = (b.username || b.name || b.player_id || "").toLowerCase();
@@ -25195,21 +25202,21 @@ function renderConsolidatedMissions() {
           .map((m) => {
             const name = m.username || m.name || m.player_id || "?";
             const pid = m.player_id || m.id || name;
-            const role = m.role || m.rank || "member";
+            const roleId = m.role || m.rank || "member";
+            const roleName = roleMap[roleId] || roleId;
             const online = m.online
               ? '<span style="color:var(--green)">online</span>'
               : "";
-            const roles = ["recruit", "member", "officer", "leader"];
-            const roleOpts = roles
+            const roleOpts = sortedRoles
               .map(
                 (r) =>
-                  `<option value="${r}"${r === role.toLowerCase() ? " selected" : ""}>${r}</option>`,
+                  `<option value="${esc(r.id)}"${r.id === roleId ? " selected" : ""}>${esc(r.name || r.id)} (${r.priority})</option>`,
               )
               .join("");
             return `<div class="faction-member-row">
       <div>
         <span class="fm-name">${esc(name)}</span>
-        <span class="fm-role" style="margin-left:8px">${esc(role)}</span>
+        <span class="fm-role" style="margin-left:8px">${esc(roleName)}</span>
         ${online ? `<span style="margin-left:6px;font-size:10px">${online}</span>` : ""}
       </div>
       <div class="fm-actions">

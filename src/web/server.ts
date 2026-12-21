@@ -2236,11 +2236,8 @@ if (!this.settings.fuel_service) {
             else if (action === "declare_proclamation") execParams.declaration_type = "proclamation";
           }
 
-          const resp = await bot.exec(command, execParams);
-          if (resp.error) return Response.json({ error: resp.error.message }, { status: 500 });
-
           // Helper: scan a notifications array for a matching action_error
-          const findActionError = (notifs: unknown[]): Record<string, unknown> | undefined => {
+          const findActionError = (notifs: unknown[], minTick?: number): Record<string, unknown> | undefined => {
             if (!Array.isArray(notifs)) return undefined;
             const isTreatyCommand = command.startsWith("treaty_");
             return notifs.find((n: unknown) => {
@@ -2249,14 +2246,28 @@ if (!this.settings.fuel_service) {
               const data = nn.data as Record<string, unknown> | undefined;
               if ((nn.type === "action_error" || nn.msg_type === "action_error") && data) {
                 const notifCmd = data.command as string | undefined;
-                return isTreatyCommand ? notifCmd === "treaty" : notifCmd === command;
+                const notifTick = typeof data.tick === "number" ? data.tick : undefined;
+                if (isTreatyCommand ? notifCmd !== "treaty" : notifCmd !== command) return false;
+                if (minTick !== undefined && notifTick !== undefined && notifTick <= minTick) return false;
+                return true;
               }
               return false;
             }) as Record<string, unknown> | undefined;
           };
 
+          // Clear any stale action_errors from previous commands so we don't
+          // surface an error that belongs to a different tick/action.
+          bot.drainActionErrors();
+
+          // Record the tick before sending so we can correlate async errors.
+          const preTickRaw = await bot.pollCurrentTick();
+          const preTick = preTickRaw ?? undefined;
+
+          const resp = await bot.exec(command, execParams);
+          if (resp.error) return Response.json({ error: resp.error.message }, { status: 500 });
+
           // 1. Check immediate notifications that came back with the exec response
-          const immediateErr = findActionError(resp.notifications || []);
+          const immediateErr = findActionError(resp.notifications || [], preTick);
           if (immediateErr) {
             const data = immediateErr.data as Record<string, unknown> | undefined;
             return Response.json({
@@ -2277,7 +2288,7 @@ if (!this.settings.fuel_service) {
           await new Promise((r) => setTimeout(r, 3000));
 
           // 4. Check drained action_error notifications (from WebSocket push, not get_notifications)
-          const asyncErr = findActionError(bot.drainActionErrors());
+          const asyncErr = findActionError(bot.drainActionErrors(), preTick);
           if (asyncErr) {
             const data = asyncErr.data as Record<string, unknown> | undefined;
             return Response.json({

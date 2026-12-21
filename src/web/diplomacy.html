@@ -1708,7 +1708,8 @@
       "intel_sharing", "trade_intel_sharing", "docking", "service_access",
       "facility_building", "facility_use", "fuel", "repair_price", "market_fee",
       "gate_access", "shipping_contracts", "signing_payment", "tribute",
-      "claim", "acknowledge_claim", "law_code", "territorial_access", "chart_sharing"
+      "claim", "acknowledge_claim", "object_claim", "law_code", "territorial_access", "chart_sharing",
+      "independent_accession"
     ];
 
     const DIPLOMACY_CLAUSE_FIELD_MAP = {
@@ -1731,10 +1732,12 @@
       signing_payment: ["credits", "grantor"],
       tribute: ["credits", "grantor"],
       claim: ["systems", "system_names"],
-      acknowledge_claim: ["systems", "system_names", "grantor", "recipients"],
-      law_code: ["laws"],
+      acknowledge_claim: ["systems", "system_names", "grantor", "recipients", "claimant"],
+      object_claim: ["systems", "system_names", "grantor", "claimant", "claimant_label"],
+      law_code: ["laws", "law_schedule"],
       territorial_access: ["grantor", "recipients", "right"],
       chart_sharing: [],
+      independent_accession: [],
     };
 
     const DIPLOMACY_SERVICE_LIST = ["market", "refuel", "repair", "shipyard", "crafting", "salvage_yard", "missions"];
@@ -1743,7 +1746,7 @@
       facility_use: ["free", "price"],
       fuel: ["bunker", "price"],
     };
-    const DIPLOMACY_RIGHT_OPTIONS = ["entry", "extraction", "aggression", "murder", "piracy", "mine_placement"];
+    const DIPLOMACY_RIGHT_OPTIONS = ["entry", "extraction", "aggression", "murder", "piracy", "mine_placement", "contraband", "hunting", "livestock", "fleet_passage"];
     const DIPLOMACY_INTEL_OPTIONS = ["both", "resources", "mines"];
 
     // Treaty type to relevant clause mapping for UI filtering
@@ -1884,13 +1887,16 @@
 
     function renderDiplomacyFieldHtml(prefix, type, field) {
       const id = prefix + '-' + type + '-' + field;
+      const cls = 'style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px"';
+      const listCls = 'style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px"';
+
       if (field === 'intel') {
-        return '<select id="' + id + '" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px">' +
+        return '<select id="' + id + '" ' + listCls + '>' +
           DIPLOMACY_INTEL_OPTIONS.map(o => '<option value="' + o + '">' + o + '</option>').join('') + '</select>';
       }
       if (field === 'mode') {
         const opts = DIPLOMACY_MODE_OPTIONS[type] || ['free', 'rate', 'normal', 'price', 'bunker'];
-        return '<select id="' + id + '" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px">' +
+        return '<select id="' + id + '" ' + listCls + '>' +
           opts.map(o => '<option value="' + o + '">' + o + '</option>').join('') + '</select>';
       }
       if (field === 'services') {
@@ -1899,14 +1905,17 @@
           '</div>';
       }
       if (field === 'right') {
-        return '<select id="' + id + '" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px">' +
+        return '<select id="' + id + '" ' + listCls + '>' +
           DIPLOMACY_RIGHT_OPTIONS.map(o => '<option value="' + o + '">' + o + '</option>').join('') + '</select>';
       }
-      if (field === 'laws') {
-        return '<textarea id="' + id + '" placeholder="JSON array of law objects: [{type,fine,effective_at},...]" style="width:100%;min-height:80px;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:11px;font-family:monospace;resize:vertical"></textarea>';
+      if (field === 'laws' || field === 'law_schedule') {
+        return '<textarea id="' + id + '" placeholder="JSON array: [{type,fine,effective_at,max_guns,respect_declared_wars,all_wild,species,brands,cargo,fitted},...]" ' + cls + ' min-height:80px;resize:vertical"></textarea>';
       }
-      if (field === 'systems' || field === 'system_names' || field === 'recipients') {
-        return '<input type="text" id="' + id + '" placeholder="Comma-separated list" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px" title="Comma-separated list">';
+      if (field === 'systems' || field === 'system_names' || field === 'recipients' || field === 'brands' || field === 'cargo' || field === 'fitted' || field === 'species') {
+        return '<input type="text" id="' + id + '" placeholder="Comma-separated list (e.g. fa, fb)" ' + cls + ' title="Comma-separated list">';
+      }
+      if (field === 'base_id' || field === 'gate_id' || field === 'war_id' || field === 'claimant' || field === 'claimant_label') {
+        return '<input type="text" id="' + id + '" placeholder="' + esc(field) + '" ' + cls + '>';
       }
       const isNumber = ['credits', 'price', 'fee_bps'].includes(field);
       return '<input type="' + (isNumber ? 'number' : 'text') + '" id="' + id + '" placeholder="' + esc(field) + '" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px"' + (isNumber ? ' min="0"' : '') + '>';
@@ -1933,13 +1942,13 @@
               if (el && el.checked) svcs.push(s);
             }
             if (svcs.length) clause.services = svcs;
-          } else if (f === 'systems' || f === 'system_names' || f === 'recipients') {
+          } else if (f === 'systems' || f === 'system_names' || f === 'recipients' || f === 'brands' || f === 'cargo' || f === 'fitted' || f === 'species') {
             const el = document.getElementById(prefix + '-' + type + '-' + f);
             if (!el) continue;
             const raw = String(el.value || '').trim();
             if (!raw) continue;
             clause[f] = raw.split(',').map(s => s.trim()).filter(s => s);
-          } else if (f === 'laws') {
+          } else if (f === 'laws' || f === 'law_schedule') {
             const el = document.getElementById(prefix + '-' + type + '-' + f);
             if (!el) continue;
             const raw = String(el.value || '').trim();
@@ -1988,6 +1997,11 @@
         if (c.type === 'gate_access' && c.price !== undefined && (!Number.isInteger(c.price) || c.price < 0)) return 'gate_access price must be integer >= 0';
         if (c.type === 'market_fee' && (c.fee_bps === undefined || !Number.isInteger(c.fee_bps) || c.fee_bps < 0 || c.fee_bps > 1000)) return 'market_fee requires fee_bps 0-1000';
         if (c.type === 'claim' && (!Array.isArray(c.systems) || c.systems.length === 0)) return 'claim requires at least one system';
+        if (c.type === 'end_war' && !c.war_id) return 'end_war requires war_id';
+        if (c.type === 'acknowledge_claim' && (!c.grantor || !c.claimant || !Array.isArray(c.recipients))) return 'acknowledge_claim requires grantor, claimant, and recipients';
+        if (c.type === 'object_claim' && (!c.grantor || !c.claimant)) return 'object_claim requires grantor and claimant';
+        if (c.type === 'law_code' && (!Array.isArray(c.laws) || c.laws.length === 0)) return 'law_code requires at least one law';
+        if (c.type === 'territorial_access' && (!c.grantor || !Array.isArray(c.recipients) || c.recipients.length === 0 || !c.right)) return 'territorial_access requires grantor, recipients, and right';
       }
       return '';
     }

@@ -10072,7 +10072,6 @@ async function* patrolRadiusRoutine(ctx: RoutineContext): AsyncGenerator<string,
 // marines, so the subroutine keeps an eye on hull and bails to fire/brace if
 // things go badly.
 
-const BOARD_MAX_TICKS = 90;
 const BOARD_TICK_MS = 10000;
 
 /**
@@ -10422,25 +10421,20 @@ export async function boardingSubroutine(
    //   4. Once boarding starts, monitor the operation to completion
    const zoneDirMap: Record<string, number> = { outer: 0, mid: 1, inner: 2, engaged: 3 };
 
-     let tickCount = 0;
-     let boardingTickTime = 0;
      let boardingActive = false;
     let lastHull = bot.hull;
     let boardStanceIssued = false;
 
     while (bot.state === "running") {
-      const _now = Date.now();
-      if (!boardingTickTime || _now - boardingTickTime >= 10000) {
-        tickCount++;
-        boardingTickTime = _now;
+      // Only stop boarding when we have no healthy marines left.
+      const fitMarinesCheck = await getFitMarineCount(ctx);
+      if (fitMarinesCheck < 1) {
+        ctx.log("combat", "Boarding: no fit marines left aboard â€” stopping boarding.");
+        await bot.exec("battle", { action: "stance", stance: "fire" });
+        return boardStanceIssued ? "captured" : "failed";
       }
-      if (tickCount > BOARD_MAX_TICKS) {
-       ctx.log("combat", "Boarding: timeout reached â€” switching to fire stance to finish");
-       await bot.exec("battle", { action: "stance", stance: "fire" });
-       return "failed";
-     }
 
-         const status = await getBattleStatus(ctx);
+      const status = await getBattleStatus(ctx);
           if (!status) {
             if (boardingActive) {
               ctx.log("combat", `âœ… Boarding: battle ended during active boarding â€” polling for captured prize (up to 8 checks, 3s apart)`);
@@ -10689,7 +10683,7 @@ export async function boardingSubroutine(
           const enemyStance = targetParticipant?.stance || "unknown";
           const enemyZone = targetParticipant?.zone || "unknown";
           const ourZone = status.your_zone || "outer";
-          ctx.log("combat", `Boarding tick ${tickCount}: Enemy=${enemyStance}/${enemyZone} | Hull=${hullPct}% | Target shields=${shieldPct ?? "unknown"}% (need â‰¤${effectiveShieldThreshold}%) | Dmg=${damageThisTick}`);
+          ctx.log("combat", `Boarding: Enemy=${enemyStance}/${enemyZone} | Hull=${hullPct}% | Target shields=${shieldPct ?? "unknown"}% (need â‰¤${effectiveShieldThreshold}%) | Dmg=${damageThisTick}`);
 
           await bot.exec("battle", { action: "stance", stance: "fire" });
           if (ourZone !== "engaged" && zoneDirMap[ourZone] !== undefined && zoneDirMap[ourZone] < 3) {

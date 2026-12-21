@@ -1188,7 +1188,6 @@ export async function engageTarget(
 export async function recloakAfterBattle(ctx: RoutineContext, cloakOnStart: boolean): Promise<void> {
   const { bot } = ctx;
   if (!cloakOnStart) return;
-  if (bot.isCloaked) return;
 
   const resp = await bot.exec("cloak", { enable: true });
   if (!resp.error) {
@@ -2312,6 +2311,7 @@ export async function fightJoinedBattle(
             if (!afterAttackStatus) {
               ctx.log("combat", `✅ Battle ended after re-engaging - victory!`);
               await checkAndPraiseMorgThar(ctx, true);
+              await recloakAfterBattle(ctx, cloakOnStart);
               return true;
             }
             // If still in battle, re-check zone and try advance again
@@ -2325,6 +2325,7 @@ export async function fightJoinedBattle(
           }
           ctx.log("combat", `✅ Battle ended (advance failed: not in battle, no target) - victory!`);
           await checkAndPraiseMorgThar(ctx, true);
+          await recloakAfterBattle(ctx, cloakOnStart);
           return true;
         }
         ctx.log("error", `Advance to ${zoneName} failed: ${advResp.error.message}`);
@@ -2710,6 +2711,7 @@ const originalTarget = target;
         if (adv.error && /not in battle/.test(adv.error.message.toLowerCase())) {
           ctx.log("combat", `✅ Battle ended (advance failed: not in battle) - victory!`);
           await checkAndPraiseMorgThar(ctx, true);
+          await recloakAfterBattle(ctx, cloakOnStart);
           return true;
         }
       }
@@ -2877,6 +2879,7 @@ const originalTarget = target;
         if (errMsg.includes("no active battle") || errMsg.includes("not in battle")) {
           ctx.log("combat", `✅ Battle ended (advance failed: not in battle) - victory!`);
           await checkAndPraiseMorgThar(ctx, true);
+          await recloakAfterBattle(ctx, cloakOnStart);
           return true;
         }
         ctx.log("error", `Advance failed: ${advResp.error.message}`);

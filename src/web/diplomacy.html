@@ -2157,7 +2157,11 @@
     }
 
     function cleanFactionId(s) {
-      return String(s || '').replace(/%20/g, ' ').replace(/[`"'\\]/g, '').trim();
+      return String(s || '')
+        .replace(/%20/g, ' ')
+        .replace(/%22/g, '"')
+        .replace(/%5C/g, '\\')
+        .replace(/`/g, '');
     }
 
     function switchDiplomacyTab(tabBtn) {

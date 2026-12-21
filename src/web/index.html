@@ -25097,6 +25097,36 @@ function renderConsolidatedMissions() {
       </div>
     </div>
     <div class="faction-section" style="margin-top:16px">
+      <div class="faction-section-title">Create Role</div>
+      <div style="font-size:11px;color:var(--text-dim);margin-bottom:8px">
+        Creates a new faction role via <code>spacemolt_faction_admin/create_role</code>. Priority 2-99 (default roles: recruit=1, member=10, officer=50, leader=100). Your priority must exceed the new role's priority.
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <input type="text" id="faction-role-name" placeholder="Role name" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px;flex:1;min-width:140px">
+          <input type="number" id="faction-role-priority" value="99" min="2" max="99" style="width:70px;background:#000;color:#fff;border:1px solid var(--border);border-radius:4px;padding:5px 8px;font-size:12px">
+          <span style="color:var(--text-dim);font-size:11px">priority</span>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(3,auto);gap:10px 16px;flex-wrap:wrap">
+          <label style="display:flex;gap:6px;align-items:center;font-size:12px;cursor:pointer"><input type="checkbox" id="faction-role-perm-invite" checked> <span>invite</span></label>
+          <label style="display:flex;gap:6px;align-items:center;font-size:12px;cursor:pointer"><input type="checkbox" id="faction-role-perm-issue_fines" checked> <span>issue_fines</span></label>
+          <label style="display:flex;gap:6px;align-items:center;font-size:12px;cursor:pointer"><input type="checkbox" id="faction-role-perm-kick" checked> <span>kick</span></label>
+          <label style="display:flex;gap:6px;align-items:center;font-size:12px;cursor:pointer"><input type="checkbox" id="faction-role-perm-manage_bases" checked> <span>manage_bases</span></label>
+          <label style="display:flex;gap:6px;align-items:center;font-size:12px;cursor:pointer"><input type="checkbox" id="faction-role-perm-manage_diplomacy" checked> <span>manage_diplomacy</span></label>
+          <label style="display:flex;gap:6px;align-items:center;font-size:12px;cursor:pointer"><input type="checkbox" id="faction-role-perm-manage_facilities" checked> <span>manage_facilities</span></label>
+          <label style="display:flex;gap:6px;align-items:center;font-size:12px;cursor:pointer"><input type="checkbox" id="faction-role-perm-manage_roles" checked> <span>manage_roles</span></label>
+          <label style="display:flex;gap:6px;align-items:center;font-size:12px;cursor:pointer"><input type="checkbox" id="faction-role-perm-manage_treasury" checked> <span>manage_treasury</span></label>
+          <label style="display:flex;gap:6px;align-items:center;font-size:12px;cursor:pointer"><input type="checkbox" id="faction-role-perm-officer_room_access" checked> <span>officer_room_access</span></label>
+          <label style="display:flex;gap:6px;align-items:center;font-size:12px;cursor:pointer"><input type="checkbox" id="faction-role-perm-promote" checked> <span>promote</span></label>
+        </div>
+        <div style="display:flex;gap:8px">
+          <button class="primary sm" onclick="factionCreateRole('${esc(username)}')">Create Role</button>
+          <button class="sm" onclick="factionSelectAllRolePerms(this)">Select All</button>
+          <button class="sm" onclick="factionSelectNoneRolePerms(this)">Select None</button>
+        </div>
+      </div>
+    </div>
+    <div class="faction-section" style="margin-top:16px">
       <div class="faction-section-title">Ally Access</div>
       <div style="font-size:11px;color:var(--text-dim);margin-bottom:8px">
         Grant allied factions access to your faction's facilities and fuel. Changes are sent via <code>faction_edit</code> (no effect until enabled).
@@ -25114,7 +25144,6 @@ function renderConsolidatedMissions() {
           <input type="checkbox" id="faction-edit-ally-intel-optout" onchange="factionEditAllyAccess('${esc(username)}','ally_intel_opt_out',this.checked)">
           <span>Intel Opt-Out — don't share your intel with allies</span>
         </label>
-      </div>
       </div>
    `;
        }
@@ -26577,6 +26606,72 @@ function renderConsolidatedMissions() {
             }
           },
         );
+      }
+
+      function factionCreateRole(username) {
+        const name = document
+          .getElementById("faction-role-name")
+          ?.value?.trim();
+        const priority = Number(
+          document.getElementById("faction-role-priority")?.value,
+        );
+        if (!name) return;
+        if (!priority || priority < 2 || priority > 99) {
+          appendLine("system", "Priority must be between 2 and 99");
+          return;
+        }
+        const permissions = {};
+        for (const perm of [
+          "invite",
+          "issue_fines",
+          "kick",
+          "manage_bases",
+          "manage_diplomacy",
+          "manage_facilities",
+          "manage_roles",
+          "manage_treasury",
+          "officer_room_access",
+          "promote",
+        ]) {
+          const el = document.getElementById(`faction-role-perm-${perm}`);
+          permissions[perm] = el ? el.checked : false;
+        }
+        sendExec(
+          username,
+          "faction_create_role",
+          { name, priority, permissions },
+          (result) => {
+            if (result.ok) {
+              appendLine(
+                "system",
+                `${username} created role "${name}" (priority ${priority})`,
+              );
+              document.getElementById("faction-role-name").value = "";
+              fetchFactionInfo(username);
+            } else {
+              appendLine(
+                "system",
+                `Create role failed: ${result.error || "unknown"}`,
+              );
+            }
+          },
+        );
+      }
+
+      function factionSelectAllRolePerms(btn) {
+        const container = btn.closest(".faction-section");
+        if (!container) return;
+        container
+          .querySelectorAll('input[id^="faction-role-perm-"]')
+          .forEach((cb) => (cb.checked = true));
+      }
+
+      function factionSelectNoneRolePerms(btn) {
+        const container = btn.closest(".faction-section");
+        if (!container) return;
+        container
+          .querySelectorAll('input[id^="faction-role-perm-"]')
+          .forEach((cb) => (cb.checked = false));
       }
 
       // ── Set Members to Officer (queued, one mutation per tick) ──

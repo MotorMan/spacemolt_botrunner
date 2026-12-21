@@ -25189,8 +25189,9 @@ function renderConsolidatedMissions() {
         const roles = Array.isArray(f.roles) ? f.roles : [];
         const roleMap = {};
         for (const r of roles) roleMap[r.id] = r.name || r.id;
-        // Sort roles by priority descending (leader first), then name ascending
-        const sortedRoles = [...roles].sort((a, b) => b.priority - a.priority || (a.name || "").localeCompare(b.name || ""));
+        // Sort roles ascending by priority (recruit first, leader last) so the
+        // browser default is never the dangerous leader role.
+        const sortedRoles = [...roles].sort((a, b) => a.priority - b.priority || (a.name || "").localeCompare(b.name || ""));
 
         const sortedMembers = [...members].sort((a, b) => {
           const nameA = (a.username || a.name || a.player_id || "").toLowerCase();

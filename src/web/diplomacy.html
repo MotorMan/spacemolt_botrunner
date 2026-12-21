@@ -2335,11 +2335,11 @@
 
       const payload = {
         username: diplomacySelectedBot,
-        target: document.getElementById('dipPropTarget').value.trim(),
-        additional_targets: document.getElementById('dipPropAdditional').value.trim() || undefined,
+        target_faction_id: document.getElementById('dipPropTarget').value.trim(),
+        target_faction_ids: document.getElementById('dipPropAdditional').value.trim() ? document.getElementById('dipPropAdditional').value.trim().split(',').map(s => s.trim()).filter(s => s) : undefined,
         name: document.getElementById('dipPropName').value.trim() || undefined,
         duration_days: parseInt(document.getElementById('dipPropDuration').value) || 0,
-        co_signer_ids: document.getElementById('dipPropCosigners').value.trim() || undefined,
+        co_signer_ids: document.getElementById('dipPropCosigners').value.trim() ? document.getElementById('dipPropCosigners').value.trim().split(',').map(s => s.trim()).filter(s => s) : undefined,
         preamble: document.getElementById('dipPropPreamble').value.trim() || undefined,
         closing: document.getElementById('dipPropClosing').value.trim() || undefined,
         public: document.getElementById('dipPropPublic').checked,
@@ -2372,7 +2372,7 @@
         treaty_id: document.getElementById('dipCounterUuid').value.trim(),
         name: document.getElementById('dipCounterName').value.trim() || undefined,
         duration_days: parseInt(document.getElementById('dipCounterDuration').value) || 0,
-        drop_faction_ids: document.getElementById('dipCounterDropFactions').value.trim() || undefined,
+        drop_faction_ids: document.getElementById('dipCounterDropFactions').value.trim() ? document.getElementById('dipCounterDropFactions').value.trim().split(',').map(s => s.trim()).filter(s => s) : undefined,
         preamble: document.getElementById('dipCounterPreamble').value.trim() || undefined,
         closing: document.getElementById('dipCounterClosing').value.trim() || undefined,
         public: document.getElementById('dipCounterPublic').checked,
@@ -2433,7 +2433,6 @@
             action: 'end_war',
             username: diplomacySelectedBot,
             war_id: warId,
-            terms: document.getElementById('dipEndWarTerms').value.trim() || undefined,
           })
         });
         const data = await res.json();
@@ -2458,7 +2457,7 @@
           body: JSON.stringify({
             action: 'declare_war',
             username: diplomacySelectedBot,
-            target_faction: target,
+            target_faction_id: target,
             name: name,
             reason: document.getElementById('dipDeclareWarReason').value.trim() || undefined,
           })
@@ -2485,9 +2484,8 @@
           body: JSON.stringify({
             action: 'declare_grant',
             username: diplomacySelectedBot,
-            target_faction: target,
-            allocation: allocation,
-            notes: document.getElementById('dipGrantNotes').value.trim() || undefined,
+            target_faction_id: target,
+            clauses: [],
           })
         });
         const data = await res.json();
@@ -2511,8 +2509,7 @@
           body: JSON.stringify({
             action: 'declare_embargo',
             username: diplomacySelectedBot,
-            target_faction: target,
-            restrictions: document.getElementById('dipEmbargoRestrictions').value.trim() || undefined,
+            target_faction_id: target,
           })
         });
         const data = await res.json();
@@ -2536,8 +2533,7 @@
           body: JSON.stringify({
             action: 'declare_proclamation',
             username: diplomacySelectedBot,
-            headline: headline,
-            text: document.getElementById('dipProcText').value.trim() || undefined,
+            clauses: [],
           })
         });
         const data = await res.json();
@@ -2597,7 +2593,6 @@
             preamble: document.getElementById('dipAmendTermsPreamble').value.trim() || undefined,
             closing: document.getElementById('dipAmendTermsClosing').value.trim() || undefined,
             public: document.getElementById('dipAmendTermsPublic').checked,
-            keep_ends_at: document.getElementById('dipAmendTermsKeepEnd').checked,
             clauses: clauses.length > 0 ? clauses : undefined,
           })
         });

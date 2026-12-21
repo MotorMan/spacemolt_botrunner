@@ -569,6 +569,10 @@
                 </div>
               </div>
               <div style="display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);">
+                <label style="display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-dim); cursor: pointer; margin-right: 12px;">
+                  <input type="checkbox" id="diplomacyViewConfirmWars">
+                  <span>Confirm join wars</span>
+                </label>
                 <button id="diplomacyViewBtnAccept" type="button" style="
                   padding: 6px 14px; border-radius: 6px; background: var(--green); border: none;
                   color: #000; font-size: 12px; font-weight: 600; cursor: pointer;
@@ -2662,14 +2666,18 @@
 
       setProcessing(true);
       try {
+        const confirmWars = document.getElementById('diplomacyViewConfirmWars').checked;
+        const body = {
+          action: action,
+          username: diplomacySelectedBot,
+          treaty_id: diplomacyViewingTreatyId,
+        };
+        if (confirmWars) body.confirm_wars = true;
+
         const res = await fetch('/api/faction/diplomacy', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: action,
-            username: diplomacySelectedBot,
-            treaty_id: diplomacyViewingTreatyId,
-          })
+          body: JSON.stringify(body)
         });
         const data = await res.json();
         if (data.error) throw new Error(data.error);

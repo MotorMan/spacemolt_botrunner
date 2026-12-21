@@ -10446,6 +10446,24 @@ export async function boardingSubroutine(
         return boardStanceIssued ? "captured" : "failed";
       }
 
+      // â”€â”€ Shield/hull replenishment â€” ALWAYS checked every tick, even
+      // during active boarding. Items can be used at any time in battle and
+      // take 1 tick in addition to stance/movement, so never skip this.
+      await bot.refreshShip();
+      const hullPct = bot.maxHull > 0 ? Math.round((bot.hull / bot.maxHull) * 100) : 100;
+      if (hullPct <= fleeThreshold) {
+        ctx.log("combat", `💀 Boarding: hull critical (${hullPct}%) — FLEEING!`);
+        const fled = await emergencyFleeSpam(ctx, `hull at ${hullPct}% during boarding`);
+        if (fled) return "retreat";
+        return "failed";
+      }
+      const shieldPctBot = bot.maxShield > 0 ? Math.round((bot.shield / bot.maxShield) * 100) : 100;
+      const shieldTopUpPct = shieldRechargePct / 100;
+      if (shieldPctBot < shieldTopUpPct * 100) {
+        await topUpShields(ctx, shieldTopUpPct);
+        await useRepairKits(ctx);
+      }
+
       const status = await getBattleStatus(ctx);
           if (!status) {
             if (boardingActive) {
@@ -10567,18 +10585,8 @@ export async function boardingSubroutine(
 
 
 
-     // Check hull
-     await bot.refreshShip();
-     const hullPct = bot.maxHull > 0 ? Math.round((bot.hull / bot.maxHull) * 100) : 100;
      const damageThisTick = Math.max(0, lastHull - bot.hull);
      lastHull = bot.hull;
-
-      if (hullPct <= fleeThreshold) {
-        ctx.log("combat", `💀 Boarding: hull critical (${hullPct}%) — FLEEING!`);
-        const fled = await emergencyFleeSpam(ctx, `hull at ${hullPct}% during boarding`);
-        if (fled) return "retreat";
-        return "failed";
-      }
 
       // Check if our target is destroyed or no longer in the battle
       const targetParticipant = status.participants.find(
@@ -10879,21 +10887,8 @@ export async function boardingSubroutine(
       }
 
       // In-combat repair / shield top-up if needed
-      const shieldPct = bot.maxShield > 0 ? Math.round((bot.shield / bot.maxShield) * 100) : 100;
-      if (hullPct <= fleeThreshold) {
-        ctx.log("combat", `💀 Boarding: hull critical (${hullPct}%) — FLEEING!`);
-        const fled = await emergencyFleeSpam(ctx, `hull at ${hullPct}% during boarding`);
-        if (fled) return "retreat";
-        return "failed";
-      }
-      const shieldTopUpPct = shieldRechargePct / 100;
-      if (shieldPct < shieldTopUpPct * 100) {
-        await topUpShields(ctx, shieldTopUpPct);
-        await useRepairKits(ctx);
-      }
-
       await ctx.sleep(BOARD_TICK_MS);
-   }
+    }
   }
 
     await recloakAfterBattle(ctx, cloakOnStart);

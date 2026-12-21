@@ -2156,6 +2156,10 @@
       return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
     }
 
+    function cleanFactionId(s) {
+      return String(s || '').replace(/%20/g, ' ').replace(/[`"'\\]/g, '').trim();
+    }
+
     function switchDiplomacyTab(tabBtn) {
       const targetId = tabBtn.getAttribute('data-tab-target');
       const tabs = document.querySelectorAll('.diplomacy-tab-btn');
@@ -2319,7 +2323,7 @@
             if (!el) continue;
             const raw = String(el.value || '').trim();
             if (!raw) continue;
-            clause[f] = raw.split(',').map(s => s.trim()).filter(s => s);
+            clause[f] = raw.split(',').map(cleanFactionId).filter(s => s);
           } else if (f === 'laws' || f === 'law_schedule') {
             const el = document.getElementById(prefix + '-' + type + '-' + f);
             if (!el) continue;
@@ -2346,7 +2350,7 @@
               if (Number.isNaN(n)) throw new Error(type + '.' + f + ' must be a number');
               clause[f] = n;
             } else {
-              clause[f] = raw;
+              clause[f] = cleanFactionId(raw);
             }
           }
         }
@@ -2719,11 +2723,11 @@
 
       const payload = {
         username: diplomacySelectedBot,
-        target_faction_id: document.getElementById('dipPropTarget').value.trim(),
-        target_faction_ids: document.getElementById('dipPropAdditional').value.trim() ? document.getElementById('dipPropAdditional').value.trim().split(',').map(s => s.trim()).filter(s => s) : undefined,
+        target_faction_id: cleanFactionId(document.getElementById('dipPropTarget').value),
+            target_faction_ids: document.getElementById('dipPropAdditional').value.trim() ? document.getElementById('dipPropAdditional').value.trim().split(',').map(cleanFactionId).filter(s => s) : undefined,
         name: document.getElementById('dipPropName').value.trim() || undefined,
         duration_days: parseInt(document.getElementById('dipPropDuration').value) || 0,
-        co_signer_ids: document.getElementById('dipPropCosigners').value.trim() ? document.getElementById('dipPropCosigners').value.trim().split(',').map(s => s.trim()).filter(s => s) : undefined,
+        co_signer_ids: document.getElementById('dipPropCosigners').value.trim() ? document.getElementById('dipPropCosigners').value.trim().split(',').map(cleanFactionId).filter(s => s) : undefined,
         preamble: document.getElementById('dipPropPreamble').value.trim() || undefined,
         closing: document.getElementById('dipPropClosing').value.trim() || undefined,
         public: document.getElementById('dipPropPublic').checked,
@@ -2756,7 +2760,7 @@
         treaty_id: document.getElementById('dipCounterUuid').value.trim(),
         name: document.getElementById('dipCounterName').value.trim() || undefined,
         duration_days: parseInt(document.getElementById('dipCounterDuration').value) || 0,
-        drop_faction_ids: document.getElementById('dipCounterDropFactions').value.trim() ? document.getElementById('dipCounterDropFactions').value.trim().split(',').map(s => s.trim()).filter(s => s) : undefined,
+        drop_faction_ids: document.getElementById('dipCounterDropFactions').value.trim() ? document.getElementById('dipCounterDropFactions').value.trim().split(',').map(cleanFactionId).filter(s => s) : undefined,
         preamble: document.getElementById('dipCounterPreamble').value.trim() || undefined,
         closing: document.getElementById('dipCounterClosing').value.trim() || undefined,
         public: document.getElementById('dipCounterPublic').checked,
@@ -2830,7 +2834,7 @@
 
     async function declareWarFromPanel() {
       if (!diplomacySelectedBot) return alert('Select a bot first');
-      const target = document.getElementById('dipDeclareWarTarget').value.trim();
+      const target = cleanFactionId(document.getElementById('dipDeclareWarTarget').value);
       const name = document.getElementById('dipDeclareWarName').value.trim();
       if (!target || !name) return alert('Target and Name are required');
 
@@ -2865,7 +2869,7 @@
 
     async function declareGrantFromPanel() {
       if (!diplomacySelectedBot) return alert('Select a bot first');
-      const target = document.getElementById('dipGrantTarget').value.trim();
+      const target = cleanFactionId(document.getElementById('dipGrantTarget').value);
       if (!target) return alert('Recipient faction is required');
 
       const clauses = collectClauses('dipGrant');
@@ -2900,7 +2904,7 @@
 
     async function declareEmbargoFromPanel() {
       if (!diplomacySelectedBot) return alert('Select a bot first');
-      const target = document.getElementById('dipEmbargoTarget').value.trim();
+      const target = cleanFactionId(document.getElementById('dipEmbargoTarget').value);
       if (!target) return alert('Target faction is required');
 
       const clauses = collectClauses('dipEmbargo');
@@ -2952,7 +2956,7 @@
             preamble: document.getElementById('dipProcPreamble').value.trim() || undefined,
             closing: document.getElementById('dipProcClosing').value.trim() || undefined,
             public: true,
-            co_signer_ids: document.getElementById('dipProcCoSigners').value.trim() ? document.getElementById('dipProcCoSigners').value.trim().split(',').map(s => s.trim()).filter(s => s) : undefined,
+            co_signer_ids: document.getElementById('dipProcCoSigners').value.trim() ? document.getElementById('dipProcCoSigners').value.trim().split(',').map(cleanFactionId).filter(s => s) : undefined,
             duration_days: document.getElementById('dipProcDuration').value ? parseInt(document.getElementById('dipProcDuration').value) : undefined,
             clauses: clauses.length > 0 ? clauses : undefined,
           })
@@ -2980,7 +2984,7 @@
             action: 'amend_invite',
             username: diplomacySelectedBot,
             treaty_id: uuid,
-            add_faction_ids: factions.split(',').map(s => s.trim()).filter(s => s),
+            add_faction_ids: factions.split(',').map(cleanFactionId).filter(s => s),
             public: document.getElementById('dipAmendPartiesPublic').checked,
           })
         });

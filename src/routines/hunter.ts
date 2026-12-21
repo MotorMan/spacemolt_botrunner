@@ -552,7 +552,13 @@ async function handleUnexpectedBattle(
   }
 
   const spoolEnemy = battleStatus.participants.find(p => p.side_id !== analysis.sideId && !p.is_destroyed && !isBrandedCreature(p.username || "") && isRepeaterSpoolName(p.username || ""));
-  const enemy = spoolEnemy ?? battleStatus.participants.find(p => p.side_id !== analysis.sideId && !p.is_destroyed && !isBrandedCreature(p.username || ""));
+  const enemy = spoolEnemy ?? battleStatus.participants.find(p => {
+    if (p.side_id === analysis.sideId || p.is_destroyed || isBrandedCreature(p.username || "")) return false;
+    const shipClass = (p.ship_class || "").toLowerCase();
+    const kind = ((p as any).kind || "").toLowerCase();
+    if (shipClass === "station" || kind === "station") return false;
+    return true;
+  });
   const fakeTarget = enemy ? { id: enemy.player_id || enemy.username || "", name: enemy.username || enemy.player_id || "enemy" } as any : null;
   const fakeTargetIsCreature = fakeTarget ? isCreatureName(fakeTarget.name) : false;
 
@@ -1454,7 +1460,13 @@ async function handleNavigationBattleInterrupt(ctx: RoutineContext, settings: Re
     }
 
 const spoolEnemy = (battleStatus?.participants ?? []).find((p: any) => p.side_id !== analysis.sideId && !p.is_destroyed && !isBrandedCreature(p.username || "") && isRepeaterSpoolName(p.username || ""));
-    const enemy = spoolEnemy ?? (battleStatus?.participants ?? []).find((p: any) => p.side_id !== analysis.sideId && !p.is_destroyed && !isBrandedCreature(p.username || ""));
+    const enemy = spoolEnemy ?? (battleStatus?.participants ?? []).find((p: any) => {
+      if (p.side_id === analysis.sideId || p.is_destroyed || isBrandedCreature(p.username || "")) return false;
+      const shipClass = (p.ship_class || "").toLowerCase();
+      const kind = ((p as any).kind || "").toLowerCase();
+      if (shipClass === "station" || kind === "station") return false;
+      return true;
+    });
     const fakeTarget = enemy ? { id: enemy.player_id || enemy.username || "", name: enemy.username || enemy.player_id || "enemy" } as any : null;
     await fightJoinedBattle(ctx, fakeTarget, settings.fleeThreshold, settings.fleeFromTier, settings.maxAttackTier, settings.repairThreshold, false, settings.shieldRechargePct / 100, settings.onlyNPCs, settings.cloakOnStart, true);
   }

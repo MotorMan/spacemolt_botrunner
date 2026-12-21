@@ -1285,8 +1285,8 @@
 
           <form id="diplomacyAmendPartiesForm" onsubmit="event.preventDefault(); amendTreatyInviteFromPanel()" style="display: flex; flex-direction: column; gap: 16px;">
             <label style="display: flex; flex-direction: column; gap: 6px;">
-              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Target Treaty UUID *</span>
-              <input type="text" id="dipAmendPartiesUuid" placeholder="Treaty UUID (required)" style="
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Pending Treaty UUID *</span>
+              <input type="text" id="dipRatifyUuid" placeholder="Treaty UUID (required)" style="
                 padding: 10px 14px;
                 border-radius: 8px;
                 background: var(--bg-input);
@@ -1296,29 +1296,16 @@
                 font-size: 13px;
               " required>
             </label>
-            <label style="display: flex; flex-direction: column; gap: 6px;">
-              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">New Signatory Faction(s) *</span>
-              <input type="text" id="dipAmendPartiesFactions" placeholder="Comma-separated faction IDs" style="
-                padding: 10px 14px;
-                border-radius: 8px;
-                background: var(--bg-input);
-                border: 1px solid var(--border);
-                color: var(--text);
-                font-size: 13px;
-              " required>
-            </label>
-            <div style="display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--border);">
-              <button type="submit" style="
-                padding: 10px 20px;
-                border-radius: 8px;
-                background: var(--accent);
-                border: none;
-                color: #fff;
-                font-size: 13px;
-                font-weight: 500;
-                cursor: pointer;
-              ">Submit Party Amendment</button>
-            </div>
+            <button type="submit" id="diplomacyBtnRatify" style="
+              padding: 10px 16px;
+              border-radius: 8px;
+              background: var(--accent);
+              border: none;
+              color: #fff;
+              font-size: 13px;
+              font-weight: 600;
+              cursor: pointer;
+            ">Ratify Treaty</button>
           </form>
         </section>
 
@@ -2422,7 +2409,6 @@
             action: 'ratify',
             username: diplomacySelectedBot,
             treaty_id: uuid,
-            note: document.getElementById('dipRatifyNote').value.trim() || undefined,
           })
         });
         const data = await res.json();

@@ -1062,6 +1062,80 @@
                 resize: vertical;
               "></textarea>
             </label>
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Add to Existing War UUID</span>
+              <input type="text" id="dipDeclareWarWarId" placeholder="War UUID to add target to (optional)" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-family: monospace;
+                font-size: 13px;
+              " title="If the target is already at war with you, this adds them to that war under your name">
+            </label>
+
+            <fieldset style="border:1px solid var(--border);border-radius:8px;padding:12px;margin:0;background:var(--bg-input)">
+              <legend style="font-size:11px;font-weight:600;color:var(--text-dim);text-transform:uppercase">Clauses</legend>
+              <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">
+                <label style="font-size:12px;color:var(--text);display:flex;align-items:center;gap:10px;cursor:pointer">
+                  <input type="checkbox" id="dipWar-cb-war_pact" onchange="toggleClauseFields('dipWar','war_pact')" style="accent-color: var(--accent);">
+                  <span style="font-weight:500;text-transform:capitalize">War Pact</span>
+                </label>
+                <div id="dipWar-fields-war_pact" style="display:none;margin-top:10px;margin-left:28px">
+                  <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                    <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">War ID</span>
+                    <input type="text" id="dipWar-war_pact-war_id" placeholder="War ID" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px">
+                  </div>
+                </div>
+              </div>
+              <label style="font-size:12px;color:var(--text);display:flex;align-items:center;gap:10px;cursor:pointer">
+                <input type="checkbox" id="dipWar-cb-claim" onchange="toggleClauseFields('dipWar','claim')" style="accent-color: var(--accent);">
+                <span style="font-weight:500;text-transform:capitalize">Claim</span>
+              </label>
+              <div id="dipWar-fields-claim" style="display:none;margin-top:10px;margin-left:28px">
+                <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                  <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">Systems</span>
+                  <input type="text" id="dipWar-claim-systems" placeholder="Comma-separated system IDs" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px" title="Comma-separated list">
+                </div>
+                <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                  <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">System Names</span>
+                  <input type="text" id="dipWar-claim-system_names" placeholder="Comma-separated system names" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px" title="Comma-separated list">
+                </div>
+              </div>
+              <label style="font-size:12px;color:var(--text);display:flex;align-items:center;gap:10px;cursor:pointer">
+                <input type="checkbox" id="dipWar-cb-acknowledge_claim" onchange="toggleClauseFields('dipWar','acknowledge_claim')" style="accent-color: var(--accent);">
+                <span style="font-weight:500;text-transform:capitalize">Acknowledge Claim</span>
+              </label>
+              <div id="dipWar-fields-acknowledge_claim" style="display:none;margin-top:10px;margin-left:28px">
+                <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                  <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">Systems</span>
+                  <input type="text" id="dipWar-acknowledge_claim-systems" placeholder="Comma-separated system IDs" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px" title="Comma-separated list">
+                </div>
+                <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                  <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">System Names</span>
+                  <input type="text" id="dipWar-acknowledge_claim-system_names" placeholder="Comma-separated system names" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px" title="Comma-separated list">
+                </div>
+                <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                  <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">Grantor</span>
+                  <input type="text" id="dipWar-acknowledge_claim-grantor" placeholder="Grantor faction ID/tag" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px">
+                </div>
+                <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                  <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">Claimant</span>
+                  <input type="text" id="dipWar-acknowledge_claim-claimant" placeholder="Claimant faction ID/tag" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px">
+                </div>
+                <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                  <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">Recipients</span>
+                  <input type="text" id="dipWar-acknowledge_claim-recipients" placeholder="Comma-separated recipient factions" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px" title="Comma-separated list">
+                </div>
+              </div>
+            </fieldset>
+
+            <label style="display: flex; flex-direction: column; gap: 6px; align-items: center;">
+              <input type="checkbox" id="dipDeclareWarPublic" style="accent-color: var(--accent);">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Public Declaration</span>
+            </label>
+
             <div style="display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--border);">
               <button type="submit" style="
                 padding: 10px 20px;
@@ -1092,38 +1166,35 @@
         ">
           <header style="display: flex; flex-direction: column; gap: 4px; padding-bottom: 16px; border-bottom: 1px solid var(--border);">
             <h3 style="margin: 0; font-size: 18px; font-weight: 600; color: var(--text-bright);">Declare Grant</h3>
-            <p style="margin: 0; font-size: 13px; color: var(--text-dim);">Authorize a unilateral resource, credit, or territorial grant to an allied faction.</p>
+            <p style="margin: 0; font-size: 13px; color: var(--text-dim);">Authorize clauses to grant to an allied faction (signing_payment, tribute, free_text, claim).</p>
           </header>
 
           <form id="diplomacyGrantForm" onsubmit="event.preventDefault(); declareGrantFromPanel()" style="display: flex; flex-direction: column; gap: 16px;">
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px;">
-              <label style="display: flex; flex-direction: column; gap: 6px;">
-                <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Recipient Faction *</span>
-                <input type="text" id="dipGrantTarget" placeholder="Faction ID or tag (required)" style="
-                  padding: 10px 14px;
-                  border-radius: 8px;
-                  background: var(--bg-input);
-                  border: 1px solid var(--border);
-                  color: var(--text);
-                  font-size: 13px;
-                " required>
-              </label>
-              <label style="display: flex; flex-direction: column; gap: 6px;">
-                <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Grant Allocation *</span>
-                <input type="text" id="dipGrantAllocation" placeholder="e.g. 50,000 Credits / Cycle" style="
-                  padding: 10px 14px;
-                  border-radius: 8px;
-                  background: var(--bg-input);
-                  border: 1px solid var(--border);
-                  color: var(--text);
-                  font-family: monospace;
-                  font-size: 13px;
-                " required>
-              </label>
-            </div>
             <label style="display: flex; flex-direction: column; gap: 6px;">
-              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Grant Charter Notes</span>
-              <textarea id="dipGrantNotes" placeholder="Purpose and conditions of the grant..." rows="3" style="
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Recipient Faction *</span>
+              <input type="text" id="dipGrantTarget" placeholder="Faction ID or tag (required)" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+              " required>
+            </label>
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Grant Name</span>
+              <input type="text" id="dipGrantName" placeholder="Optional grant name" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+              ">
+            </label>
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Preamble</span>
+              <textarea id="dipGrantPreamble" placeholder="Optional preamble text..." rows="3" style="
                 padding: 10px 14px;
                 border-radius: 8px;
                 background: var(--bg-input);
@@ -1134,6 +1205,94 @@
                 resize: vertical;
               "></textarea>
             </label>
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Closing</span>
+              <textarea id="dipGrantClosing" placeholder="Optional closing text..." rows="3" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+                font-family: inherit;
+                resize: vertical;
+              "></textarea>
+            </label>
+
+            <fieldset style="border:1px solid var(--border);border-radius:8px;padding:12px;margin:0;background:var(--bg-input)">
+              <legend style="font-size:11px;font-weight:600;color:var(--text-dim);text-transform:uppercase">Clauses</legend>
+              <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">
+                <label style="font-size:12px;color:var(--text);display:flex;align-items:center;gap:10px;cursor:pointer">
+                  <input type="checkbox" id="dipGrant-cb-signing_payment" onchange="toggleClauseFields('dipGrant','signing_payment')" style="accent-color: var(--accent);">
+                  <span style="font-weight:500;text-transform:capitalize">Signing Payment</span>
+                </label>
+                <div id="dipGrant-fields-signing_payment" style="display:none;margin-top:10px;margin-left:28px">
+                  <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                    <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">Credits</span>
+                    <input type="number" id="dipGrant-signing_payment-credits" placeholder="Credits to pay" min="0" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px">
+                  </div>
+                  <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                    <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">Grantor (payer)</span>
+                    <input type="text" id="dipGrant-signing_payment-grantor" placeholder="Faction ID/tag that pays" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px">
+                  </div>
+                </div>
+                <label style="font-size:12px;color:var(--text);display:flex;align-items:center;gap:10px;cursor:pointer">
+                  <input type="checkbox" id="dipGrant-cb-tribute" onchange="toggleClauseFields('dipGrant','tribute')" style="accent-color: var(--accent);">
+                  <span style="font-weight:500;text-transform:capitalize">Tribute</span>
+                </label>
+                <div id="dipGrant-fields-tribute" style="display:none;margin-top:10px;margin-left:28px">
+                  <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                    <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">Credits per day</span>
+                    <input type="number" id="dipGrant-tribute-credits" placeholder="Credits per cycle" min="0" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px">
+                  </div>
+                  <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                    <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">Grantor (payer)</span>
+                    <input type="text" id="dipGrant-tribute-grantor" placeholder="Faction ID/tag that pays" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px">
+                  </div>
+                </div>
+                <label style="font-size:12px;color:var(--text);display:flex;align-items:center;gap:10px;cursor:pointer">
+                  <input type="checkbox" id="dipGrant-cb-free_text" onchange="toggleClauseFields('dipGrant','free_text')" style="accent-color: var(--accent);">
+                  <span style="font-weight:500;text-transform:capitalize">Free Text</span>
+                </label>
+                <div id="dipGrant-fields-free_text" style="display:none;margin-top:10px;margin-left:28px">
+                  <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                    <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">Text</span>
+                    <textarea id="dipGrant-free_text-text" placeholder="Free text statement..." style="width:100%;min-height:60px;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px"></textarea>
+                  </div>
+                </div>
+                <label style="font-size:12px;color:var(--text);display:flex;align-items:center;gap:10px;cursor:pointer">
+                  <input type="checkbox" id="dipGrant-cb-claim" onchange="toggleClauseFields('dipGrant','claim')" style="accent-color: var(--accent);">
+                  <span style="font-weight:500;text-transform:capitalize">Claim</span>
+                </label>
+                <div id="dipGrant-fields-claim" style="display:none;margin-top:10px;margin-left:28px">
+                  <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                    <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">Systems</span>
+                    <input type="text" id="dipGrant-claim-systems" placeholder="Comma-separated system IDs" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px" title="Comma-separated list">
+                  </div>
+                  <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                    <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">System Names</span>
+                    <input type="text" id="dipGrant-claim-system_names" placeholder="Comma-separated system names" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px" title="Comma-separated list">
+                  </div>
+                </div>
+              </div>
+            </fieldset>
+
+            <label style="display: flex; flex-direction: column; gap: 6px; align-items: center;">
+              <input type="checkbox" id="dipGrantPublic" style="accent-color: var(--accent);">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Public Grant</span>
+            </label>
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Duration (days)</span>
+              <input type="number" id="dipGrantDuration" placeholder="0 = indefinite" min="0" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+              ">
+            </label>
+
             <div style="display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--border);">
               <button type="submit" style="
                 padding: 10px 20px;
@@ -1180,8 +1339,19 @@
               " required>
             </label>
             <label style="display: flex; flex-direction: column; gap: 6px;">
-              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Restricted Goods &amp; Sectors</span>
-              <textarea id="dipEmbargoRestrictions" placeholder="List restricted commodities, ports, or transit lanes..." rows="3" style="
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Embargo Name</span>
+              <input type="text" id="dipEmbargoName" placeholder="Optional embargo name" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+              ">
+            </label>
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Preamble</span>
+              <textarea id="dipEmbargoPreamble" placeholder="Optional preamble text..." rows="3" style="
                 padding: 10px 14px;
                 border-radius: 8px;
                 background: var(--bg-input);
@@ -1192,6 +1362,95 @@
                 resize: vertical;
               "></textarea>
             </label>
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Closing</span>
+              <textarea id="dipEmbargoClosing" placeholder="Optional closing text..." rows="3" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+                font-family: inherit;
+                resize: vertical;
+              "></textarea>
+            </label>
+
+            <fieldset style="border:1px solid var(--border);border-radius:8px;padding:12px;margin:0;background:var(--bg-input)">
+              <legend style="font-size:11px;font-weight:600;color:var(--text-dim);text-transform:uppercase">Clauses</legend>
+              <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">
+                <label style="font-size:12px;color:var(--text);display:flex;align-items:center;gap:10px;cursor:pointer">
+                  <input type="checkbox" id="dipEmbargo-cb-claim" onchange="toggleClauseFields('dipEmbargo','claim')" style="accent-color: var(--accent);">
+                  <span style="font-weight:500;text-transform:capitalize">Claim</span>
+                </label>
+                <div id="dipEmbargo-fields-claim" style="display:none;margin-top:10px;margin-left:28px">
+                  <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                    <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">Systems</span>
+                    <input type="text" id="dipEmbargo-claim-systems" placeholder="Comma-separated system IDs" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px" title="Comma-separated list">
+                  </div>
+                  <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                    <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">System Names</span>
+                    <input type="text" id="dipEmbargo-claim-system_names" placeholder="Comma-separated system names" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px" title="Comma-separated list">
+                  </div>
+                </div>
+                <label style="font-size:12px;color:var(--text);display:flex;align-items:center;gap:10px;cursor:pointer">
+                  <input type="checkbox" id="dipEmbargo-cb-free_text" onchange="toggleClauseFields('dipEmbargo','free_text')" style="accent-color: var(--accent);">
+                  <span style="font-weight:500;text-transform:capitalize">Free Text</span>
+                </label>
+                <div id="dipEmbargo-fields-free_text" style="display:none;margin-top:10px;margin-left:28px">
+                  <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                    <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">Text</span>
+                    <textarea id="dipEmbargo-free_text-text" placeholder="Free text statement..." style="width:100%;min-height:60px;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px"></textarea>
+                  </div>
+                </div>
+                <label style="font-size:12px;color:var(--text);display:flex;align-items:center;gap:10px;cursor:pointer">
+                  <input type="checkbox" id="dipEmbargo-cb-territorial_access" onchange="toggleClauseFields('dipEmbargo','territorial_access')" style="accent-color: var(--accent);">
+                  <span style="font-weight:500;text-transform:capitalize">Territorial Access</span>
+                </label>
+                <div id="dipEmbargo-fields-territorial_access" style="display:none;margin-top:10px;margin-left:28px">
+                  <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                    <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">Grantor</span>
+                    <input type="text" id="dipEmbargo-territorial_access-grantor" placeholder="Grantor faction ID/tag" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px">
+                  </div>
+                  <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                    <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">Recipients</span>
+                    <input type="text" id="dipEmbargo-territorial_access-recipients" placeholder="Comma-separated recipient factions" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px" title="Comma-separated list">
+                  </div>
+                  <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                    <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">Right</span>
+                    <select id="dipEmbargo-territorial_access-right" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px">
+                      <option value="entry">Entry</option>
+                      <option value="extraction">Extraction</option>
+                      <option value="aggression">Aggression</option>
+                      <option value="murder">Murder</option>
+                      <option value="piracy">Piracy</option>
+                      <option value="mine_placement">Mine Placement</option>
+                      <option value="contraband">Contraband</option>
+                      <option value="hunting">Hunting</option>
+                      <option value="livestock">Livestock</option>
+                      <option value="fleet_passage">Fleet Passage</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </fieldset>
+
+            <label style="display: flex; flex-direction: column; gap: 6px; align-items: center;">
+              <input type="checkbox" id="dipEmbargoPublic" style="accent-color: var(--accent);">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Public Embargo</span>
+            </label>
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Duration (days)</span>
+              <input type="number" id="dipEmbargoDuration" placeholder="0 = indefinite" min="0" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+              ">
+            </label>
+
             <div style="display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--border);">
               <button type="submit" style="
                 padding: 10px 20px;
@@ -1222,24 +1481,24 @@
         ">
           <header style="display: flex; flex-direction: column; gap: 4px; padding-bottom: 16px; border-bottom: 1px solid var(--border);">
             <h3 style="margin: 0; font-size: 18px; font-weight: 600; color: var(--text-bright);">Declare Proclamation</h3>
-            <p style="margin: 0; font-size: 13px; color: var(--text-dim);">Publish an official diplomatic proclamation to the public galactic registry.</p>
+            <p style="margin: 0; font-size: 13px; color: var(--text-dim);">Publish an official diplomatic proclamation to the public galactic registry. Always public; no target faction.</p>
           </header>
 
           <form id="diplomacyProclamationForm" onsubmit="event.preventDefault(); declareProclamationFromPanel()" style="display: flex; flex-direction: column; gap: 16px;">
             <label style="display: flex; flex-direction: column; gap: 6px;">
-              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Proclamation Headline *</span>
-              <input type="text" id="dipProcHeadline" placeholder="e.g. Neutrality of the Cygnus Relay" style="
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Proclamation Name</span>
+              <input type="text" id="dipProcName" placeholder="Optional proclamation name" style="
                 padding: 10px 14px;
                 border-radius: 8px;
                 background: var(--bg-input);
                 border: 1px solid var(--border);
                 color: var(--text);
                 font-size: 13px;
-              " required>
+              ">
             </label>
             <label style="display: flex; flex-direction: column; gap: 6px;">
-              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Proclamation Text</span>
-              <textarea id="dipProcText" placeholder="Official public statement..." rows="4" style="
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Preamble</span>
+              <textarea id="dipProcPreamble" placeholder="Optional preamble text..." rows="3" style="
                 padding: 10px 14px;
                 border-radius: 8px;
                 background: var(--bg-input);
@@ -1250,6 +1509,109 @@
                 resize: vertical;
               "></textarea>
             </label>
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Closing</span>
+              <textarea id="dipProcClosing" placeholder="Optional closing text..." rows="3" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+                font-family: inherit;
+                resize: vertical;
+              "></textarea>
+            </label>
+
+            <fieldset style="border:1px solid var(--border);border-radius:8px;padding:12px;margin:0;background:var(--bg-input)">
+              <legend style="font-size:11px;font-weight:600;color:var(--text-dim);text-transform:uppercase">Clauses</legend>
+              <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">
+                <label style="font-size:12px;color:var(--text);display:flex;align-items:center;gap:10px;cursor:pointer">
+                  <input type="checkbox" id="dipProc-cb-free_text" onchange="toggleClauseFields('dipProc','free_text')" style="accent-color: var(--accent);">
+                  <span style="font-weight:500;text-transform:capitalize">Free Text</span>
+                </label>
+                <div id="dipProc-fields-free_text" style="display:none;margin-top:10px;margin-left:28px">
+                  <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                    <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">Text</span>
+                    <textarea id="dipProc-free_text-text" placeholder="Official public statement..." style="width:100%;min-height:60px;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px"></textarea>
+                  </div>
+                </div>
+                <label style="font-size:12px;color:var(--text);display:flex;align-items:center;gap:10px;cursor:pointer">
+                  <input type="checkbox" id="dipProc-cb-claim" onchange="toggleClauseFields('dipProc','claim')" style="accent-color: var(--accent);">
+                  <span style="font-weight:500;text-transform:capitalize">Claim</span>
+                </label>
+                <div id="dipProc-fields-claim" style="display:none;margin-top:10px;margin-left:28px">
+                  <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                    <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">Systems</span>
+                    <input type="text" id="dipProc-claim-systems" placeholder="Comma-separated system IDs" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px" title="Comma-separated list">
+                  </div>
+                  <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                    <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">System Names</span>
+                    <input type="text" id="dipProc-claim-system_names" placeholder="Comma-separated system names" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px" title="Comma-separated list">
+                  </div>
+                </div>
+                <label style="font-size:12px;color:var(--text);display:flex;align-items:center;gap:10px;cursor:pointer">
+                  <input type="checkbox" id="dipProc-cb-object_claim" onchange="toggleClauseFields('dipProc','object_claim')" style="accent-color: var(--accent);">
+                  <span style="font-weight:500;text-transform:capitalize">Object Claim</span>
+                </label>
+                <div id="dipProc-fields-object_claim" style="display:none;margin-top:10px;margin-left:28px">
+                  <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                    <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">Systems</span>
+                    <input type="text" id="dipProc-object_claim-systems" placeholder="Comma-separated system IDs" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px" title="Comma-separated list">
+                  </div>
+                  <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                    <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">System Names</span>
+                    <input type="text" id="dipProc-object_claim-system_names" placeholder="Comma-separated system names" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px" title="Comma-separated list">
+                  </div>
+                  <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                    <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">Grantor</span>
+                    <input type="text" id="dipProc-object_claim-grantor" placeholder="Grantor faction ID/tag" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px">
+                  </div>
+                  <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                    <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">Claimant</span>
+                    <input type="text" id="dipProc-object_claim-claimant" placeholder="Claimed faction ID/tag" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px">
+                  </div>
+                  <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                    <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">Claimant Label</span>
+                    <input type="text" id="dipProc-object_claim-claimant_label" placeholder="[TAG] Name" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px">
+                  </div>
+                </div>
+                <label style="font-size:12px;color:var(--text);display:flex;align-items:center;gap:10px;cursor:pointer">
+                  <input type="checkbox" id="dipProc-cb-law_code" onchange="toggleClauseFields('dipProc','law_code')" style="accent-color: var(--accent);">
+                  <span style="font-weight:500;text-transform:capitalize">Law Code</span>
+                </label>
+                <div id="dipProc-fields-law_code" style="display:none;margin-top:10px;margin-left:28px">
+                  <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                    <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">Laws (JSON)</span>
+                    <textarea id="dipProc-law_code-laws" placeholder="[{type,fine,effective_at,max_guns,respect_declared_wars,all_wild,species,brands,cargo,fitted}]" style="width:100%;min-height:80px;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:11px;font-family:monospace;resize:vertical"></textarea>
+                  </div>
+                </div>
+              </div>
+            </fieldset>
+
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Co-Signer Faction IDs</span>
+              <input type="text" id="dipProcCoSigners" placeholder="Comma-separated co-signer factions" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+              " title="Comma-separated list of faction IDs/tags to co-sign">
+            </label>
+            <label style="display: flex; flex-direction: column; gap: 6px;">
+              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Duration (days)</span>
+              <input type="number" id="dipProcDuration" placeholder="0 = indefinite" min="0" style="
+                padding: 10px 14px;
+                border-radius: 8px;
+                background: var(--bg-input);
+                border: 1px solid var(--border);
+                color: var(--text);
+                font-size: 13px;
+              ">
+            </label>
+
             <div style="display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--border);">
               <button type="submit" style="
                 padding: 10px 20px;
@@ -1743,7 +2105,7 @@
       declare_war: ["war_pact", "claim", "acknowledge_claim"],
       declare_grant: ["signing_payment", "tribute", "free_text", "claim"],
       declare_embargo: ["claim", "free_text", "territorial_access"],
-      declare_proclamation: ["free_text", "claim", "chart_sharing"],
+      declare_proclamation: ["free_text", "claim", "object_claim", "law_code"],
       amend_terms: DIPLOMACY_CLAUSE_TYPES,
     };
 
@@ -1825,14 +2187,14 @@
       const activeTab = document.querySelector('.diplomacy-tab-btn.active');
       if (activeTab) {
         const targetId = activeTab.getAttribute('data-tab-target');
-        if (targetId === 'panel-propose-treaty') {
-          buildClauseUI('dipProp', 'propose');
-        } else if (targetId === 'panel-counter-treaty') {
-          buildClauseUI('dipCounter', 'counter');
-        } else if (targetId === 'panel-amend-terms') {
-          buildClauseUI('dipAmendTerms', 'amend_terms');
-        }
+      if (targetId === 'panel-propose-treaty') {
+        buildClauseUI('dipProp', 'propose');
+      } else if (targetId === 'panel-counter-treaty') {
+        buildClauseUI('dipCounter', 'counter');
+      } else if (targetId === 'panel-amend-terms') {
+        buildClauseUI('dipAmendTerms', 'amend_terms');
       }
+    }
     }
 
     function buildClauseUI(prefix, treatyType) {
@@ -2445,6 +2807,10 @@
       const name = document.getElementById('dipDeclareWarName').value.trim();
       if (!target || !name) return alert('Target and Name are required');
 
+      const clauses = collectClauses('dipWar');
+      const err = validateClauses(clauses);
+      if (err) return alert(err);
+
       try {
         const res = await fetch('/api/faction/diplomacy', {
           method: 'POST',
@@ -2452,9 +2818,13 @@
           body: JSON.stringify({
             action: 'declare_war',
             username: diplomacySelectedBot,
+            declaration_type: 'war',
             target_faction_id: target,
             name: name,
             reason: document.getElementById('dipDeclareWarReason').value.trim() || undefined,
+            war_id: document.getElementById('dipDeclareWarWarId').value.trim() || undefined,
+            public: document.getElementById('dipDeclareWarPublic').checked,
+            clauses: clauses.length > 0 ? clauses : undefined,
           })
         });
         const data = await res.json();
@@ -2469,8 +2839,11 @@
     async function declareGrantFromPanel() {
       if (!diplomacySelectedBot) return alert('Select a bot first');
       const target = document.getElementById('dipGrantTarget').value.trim();
-      const allocation = document.getElementById('dipGrantAllocation').value.trim();
-      if (!target || !allocation) return alert('Target and Allocation are required');
+      if (!target) return alert('Recipient faction is required');
+
+      const clauses = collectClauses('dipGrant');
+      const err = validateClauses(clauses);
+      if (err) return alert(err);
 
       try {
         const res = await fetch('/api/faction/diplomacy', {
@@ -2479,8 +2852,14 @@
           body: JSON.stringify({
             action: 'declare_grant',
             username: diplomacySelectedBot,
+            declaration_type: 'grant',
             target_faction_id: target,
-            clauses: [],
+            name: document.getElementById('dipGrantName').value.trim() || undefined,
+            preamble: document.getElementById('dipGrantPreamble').value.trim() || undefined,
+            closing: document.getElementById('dipGrantClosing').value.trim() || undefined,
+            public: document.getElementById('dipGrantPublic').checked,
+            duration_days: document.getElementById('dipGrantDuration').value ? parseInt(document.getElementById('dipGrantDuration').value) : undefined,
+            clauses: clauses.length > 0 ? clauses : undefined,
           })
         });
         const data = await res.json();
@@ -2495,7 +2874,11 @@
     async function declareEmbargoFromPanel() {
       if (!diplomacySelectedBot) return alert('Select a bot first');
       const target = document.getElementById('dipEmbargoTarget').value.trim();
-      if (!target) return alert('Target is required');
+      if (!target) return alert('Target faction is required');
+
+      const clauses = collectClauses('dipEmbargo');
+      const err = validateClauses(clauses);
+      if (err) return alert(err);
 
       try {
         const res = await fetch('/api/faction/diplomacy', {
@@ -2504,7 +2887,14 @@
           body: JSON.stringify({
             action: 'declare_embargo',
             username: diplomacySelectedBot,
+            declaration_type: 'embargo',
             target_faction_id: target,
+            name: document.getElementById('dipEmbargoName').value.trim() || undefined,
+            preamble: document.getElementById('dipEmbargoPreamble').value.trim() || undefined,
+            closing: document.getElementById('dipEmbargoClosing').value.trim() || undefined,
+            public: document.getElementById('dipEmbargoPublic').checked,
+            duration_days: document.getElementById('dipEmbargoDuration').value ? parseInt(document.getElementById('dipEmbargoDuration').value) : undefined,
+            clauses: clauses.length > 0 ? clauses : undefined,
           })
         });
         const data = await res.json();
@@ -2518,8 +2908,10 @@
 
     async function declareProclamationFromPanel() {
       if (!diplomacySelectedBot) return alert('Select a bot first');
-      const headline = document.getElementById('dipProcHeadline').value.trim();
-      if (!headline) return alert('Headline is required');
+
+      const clauses = collectClauses('dipProc');
+      const err = validateClauses(clauses);
+      if (err) return alert(err);
 
       try {
         const res = await fetch('/api/faction/diplomacy', {
@@ -2528,7 +2920,14 @@
           body: JSON.stringify({
             action: 'declare_proclamation',
             username: diplomacySelectedBot,
-            clauses: [],
+            declaration_type: 'proclamation',
+            name: document.getElementById('dipProcName').value.trim() || undefined,
+            preamble: document.getElementById('dipProcPreamble').value.trim() || undefined,
+            closing: document.getElementById('dipProcClosing').value.trim() || undefined,
+            public: true,
+            co_signer_ids: document.getElementById('dipProcCoSigners').value.trim() ? document.getElementById('dipProcCoSigners').value.trim().split(',').map(s => s.trim()).filter(s => s) : undefined,
+            duration_days: document.getElementById('dipProcDuration').value ? parseInt(document.getElementById('dipProcDuration').value) : undefined,
+            clauses: clauses.length > 0 ? clauses : undefined,
           })
         });
         const data = await res.json();

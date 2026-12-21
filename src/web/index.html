@@ -7825,6 +7825,7 @@
           knownSystems.length > 0
             ? knownSystems
                 .filter((s) => s.id !== currentSys)
+                .sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id))
                 .map((s) => {
                   const label = s.name ? `${s.name} (${s.id})` : s.id;
                   return `<option value="${esc(s.id)}">${esc(label)}</option>`;

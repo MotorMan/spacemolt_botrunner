@@ -2284,20 +2284,20 @@ if (!this.settings.fuel_service) {
             // Bot stopped or tick polling failed — still wait and check below
           }
 
-          // 3. Wait for async WebSocket-pushed action_error notifications to arrive.
-          // Ticks max out at 10s, so allow up to ~15s for the next tick's processing
-          // to complete and push its action_error (if any).
-          await new Promise((r) => setTimeout(r, 15000));
-
-          // 4. Check drained action_error notifications (from WebSocket push)
-          const asyncErr = findActionError(bot.drainActionErrors(), preTick);
-          if (asyncErr) {
-            const data = asyncErr.data as Record<string, unknown> | undefined;
-            return Response.json({
-              error: data?.message || `Action ${command} failed`,
-              code: data?.code,
-              tick: data?.tick,
-            }, { status: 400 });
+          // 3. Poll for async WebSocket-pushed action_error notifications.
+          // Ticks max at 10s, so poll over ~25s total to give the push time to arrive.
+          const pollDelays = [2000, 3000, 5000, 5000, 5000, 5000];
+          for (const delay of pollDelays) {
+            await new Promise((r) => setTimeout(r, delay));
+            const asyncErr = findActionError(bot.drainActionErrors(), preTick);
+            if (asyncErr) {
+              const data = asyncErr.data as Record<string, unknown> | undefined;
+              return Response.json({
+                error: data?.message || `Action ${command} failed`,
+                code: data?.code,
+                tick: data?.tick,
+              }, { status: 400 });
+            }
           }
 
           return Response.json({ ok: true });

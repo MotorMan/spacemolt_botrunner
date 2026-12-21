@@ -2281,13 +2281,13 @@ if (!this.settings.fuel_service) {
           try {
             await bot.awaitNextTick(2000);
           } catch {
-            // Bot stopped or tick polling failed — still return what we have
+            // Bot stopped or tick polling failed — still wait and check below
           }
 
-          // 3. Brief pause to let async WebSocket-pushed notifications arrive
-          await new Promise((r) => setTimeout(r, 3000));
+          // 3. Wait for async WebSocket-pushed action_error notifications to arrive
+          await new Promise((r) => setTimeout(r, 8000));
 
-          // 4. Check drained action_error notifications (from WebSocket push, not get_notifications)
+          // 4. Check drained action_error notifications (from WebSocket push)
           const asyncErr = findActionError(bot.drainActionErrors(), preTick);
           if (asyncErr) {
             const data = asyncErr.data as Record<string, unknown> | undefined;

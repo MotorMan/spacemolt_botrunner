@@ -207,7 +207,11 @@ async function cooperateWithBoardingClaim(
     if (p.side_id === ourSideId || p.is_destroyed) return false;
     const pid = p.player_id || p.username || "";
     if (!pid) return false;
-    return !isBoardingClaimedByOther(pid, bot.username);
+    if (!isBoardingClaimedByOther(pid, bot.username)) return false;
+    const shipClass = (p.ship_class || "").toLowerCase();
+    const kind = (p as any).kind || "";
+    if (shipClass === "station" || kind.toLowerCase() === "station") return false;
+    return true;
   });
 
   if (enemies.length > 0) {

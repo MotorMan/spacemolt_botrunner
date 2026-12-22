@@ -10557,7 +10557,8 @@ function pickLowestShieldsEnemy(
     const kind = (p as any).kind || "";
     return shipClass !== "station" && kind.toLowerCase() !== "station";
   });
-  const candidates = nonStation.length > 0 ? nonStation : source;
+  const candidates = nonStation;
+  if (candidates.length === 0) return null;
   const alive = candidates.filter(p => !p.is_destroyed && (p.player_id || p.username));
   if (alive.length === 0) return null;
   const sorted = alive.sort(

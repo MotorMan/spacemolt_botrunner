@@ -268,7 +268,11 @@ export const returnHomeRoutine: Routine = async function* (ctx: RoutineContext) 
   // Battle check before starting return home
   if (await checkAndFleeFromBattle(ctx, "return_home")) {
     ctx.log("combat", "Cannot return home while in battle — fleeing first");
-    return; // Cancel routine
+    if (ctx.bot.isInBattle()) {
+      ctx.log("error", "Still in battle after flee attempt — cannot return home now");
+      return; // Cancel routine
+    }
+    ctx.log("combat", "Disengaged from battle — continuing return home");
   }
 
   // Check if already at home
@@ -416,8 +420,12 @@ export const returnHomeRoutine: Routine = async function* (ctx: RoutineContext) 
 
     // Pre-navigation battle check
     if (await checkAndFleeFromBattle(ctx, "return_home")) {
-      ctx.log("error", "Battle detected before navigation - cannot continue");
-      return; // Cancel routine
+      ctx.log("error", "Battle detected before navigation - fleeing first");
+      if (ctx.bot.isInBattle()) {
+        ctx.log("error", "Still in battle after flee attempt — cannot continue");
+        return; // Cancel routine
+      }
+      ctx.log("combat", "Disengaged from battle — continuing navigation");
     }
 
     // Bounded attempts with backoff. The old 9999-attempt tight loop could
@@ -429,7 +437,11 @@ export const returnHomeRoutine: Routine = async function* (ctx: RoutineContext) 
     // Final battle check before navigation
     if (await checkAndFleeFromBattle(ctx, "return_home")) {
       ctx.log("combat", "Cannot navigate while in battle — fleeing first");
-      return; // Cancel routine
+      if (ctx.bot.isInBattle()) {
+        ctx.log("error", "Still in battle after flee attempt — cannot navigate");
+        return; // Cancel routine
+      }
+      ctx.log("combat", "Disengaged from battle — continuing navigation");
     }
 
     let arrived = false;

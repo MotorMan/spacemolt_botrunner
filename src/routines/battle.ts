@@ -2765,6 +2765,10 @@ const originalTarget = target;
         const closerEnemy = liveStatus.participants.find(p => {
           if (p.side_id === liveStatus.your_side_id || p.is_destroyed) return false;
           if (p.player_id === currentTarget!.id || p.username === currentTarget!.name) return false;
+          // NEVER switch to a station — boarding hunters must never attack stations
+          const shipClass = (p.ship_class || "").toLowerCase();
+          const kind = ((p as any).kind || "").toLowerCase();
+          if (shipClass === "station" || kind.toLowerCase() === "station") return false;
           const pZone = p.zone || "outer";
           const pZoneNum = zoneDirMap[pZone] ?? 0;
           return pZoneNum > targetZoneNum;

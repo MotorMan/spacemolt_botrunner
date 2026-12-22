@@ -11948,7 +11948,9 @@ async function retreatFromStronghold(
   let reissues = 0;
   const MAX_REISSUES = 20;
 
-  while (bot.isInBattle() && Date.now() - startTime < MAX_FLEE_WAIT_MS) {
+  // Stop immediately when the routine is stopped — a stop request means stop,
+  // not "keep re-issuing flee until the station lets us go".
+  while (bot.state === "running" && bot.isInBattle() && Date.now() - startTime < MAX_FLEE_WAIT_MS) {
     const status = await getBattleStatus(ctx);
     if (!status) break;
     if (status.battle_id !== bot.currentBattle.battleId) break;

@@ -5215,6 +5215,7 @@ async function* huntBigCreaturesRoutine(ctx: RoutineContext): AsyncGenerator<str
       isCombatBot: true,
       joinBattles: true,
       allowWormholes: true,
+      preferServerRoute: true,
     };
       const arrived = await navigateToSystem(ctx, target.system, safetyOpts);
       if (!arrived) {

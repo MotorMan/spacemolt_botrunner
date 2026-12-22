@@ -1422,7 +1422,7 @@
                   </div>
                   <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
                     <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">Right</span>
-                    <select id="dipEmbargo-territorial_access-right" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px">
+                    <select id="dipEmbargo-territorial_access-right" multiple size="7" style="width:100%;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:12px">
                       <option value="entry">Entry</option>
                       <option value="extraction">Extraction</option>
                       <option value="aggression">Aggression</option>
@@ -1585,9 +1585,13 @@
                   <span style="font-weight:500;text-transform:capitalize">Law Code</span>
                 </label>
                 <div id="dipProc-fields-law_code" style="display:none;margin-top:10px;margin-left:28px">
-                  <div style="margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-                    <span style="font-size:11px;color:var(--text-dim);min-width:90px;font-weight:500">Laws (JSON)</span>
-                    <textarea id="dipProc-law_code-laws" placeholder="[{type,fine,effective_at,max_guns,respect_declared_wars,all_wild,species,brands,cargo,fitted}]" style="width:100%;min-height:80px;padding:8px 12px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:11px;font-family:monospace;resize:vertical"></textarea>
+                  <div style="display:flex;flex-direction:column;gap:6px">
+                    <div style="display:flex;gap:8px;align-items:center">
+                      <button type="button" onclick="addLawEntry('dipProc','law_code')" style="padding:6px 12px;border-radius:6px;background:var(--accent);border:none;color:#fff;font-size:11px;cursor:pointer">+ Add Law</button>
+                      <span style="font-size:10px;color:var(--text-dim)">Select a law type to add it</span>
+                    </div>
+                    <div id="dipProc-law_code-laws-entries" style="display:flex;flex-direction:column;gap:6px"></div>
+                    <input type="hidden" id="dipProc-law_code-laws" value="[]">
                   </div>
                 </div>
               </div>
@@ -2286,11 +2290,18 @@
           '</div>';
       }
       if (field === 'right') {
-        return '<select id="' + id + '" ' + listCls + '>' +
-          DIPLOMACY_RIGHT_OPTIONS.map(o => '<option value="' + o + '">' + o + '</option>').join('') + '</select>';
+        return '<select id="' + id + '" multiple size="7" ' + listCls + '>' +
+          DIPLOMACY_RIGHT_OPTIONS.map(o => '<option value="' + o + '">' + o.charAt(0).toUpperCase() + o.slice(1) + '</option>').join('') + '</select>';
       }
       if (field === 'laws' || field === 'law_schedule') {
-        return '<textarea id="' + id + '" placeholder="JSON array: [{type,fine,effective_at,max_guns,respect_declared_wars,all_wild,species,brands,cargo,fitted},...]" ' + cls + ' min-height:80px;resize:vertical"></textarea>';
+        return '<div style="display:flex;flex-direction:column;gap:6px">' +
+          '<div style="display:flex;gap:8px;align-items:center">' +
+          '<button type="button" id="' + id + '-add" onclick="addLawEntry(\'' + prefix + '\',\'' + type + '\')" style="padding:6px 12px;border-radius:6px;background:var(--accent);border:none;color:#fff;font-size:11px;cursor:pointer">+ Add Law</button>' +
+          '<span style="font-size:10px;color:var(--text-dim)">Click a law type to add it</span>' +
+          '</div>' +
+          '<div id="' + id + '-entries" style="display:flex;flex-direction:column;gap:6px"></div>' +
+          '<input type="hidden" id="' + id + '" value="[]">' +
+          '</div>';
       }
       if (field === 'systems' || field === 'system_names' || field === 'recipients' || field === 'brands' || field === 'cargo' || field === 'fitted' || field === 'species') {
         return '<input type="text" id="' + id + '" placeholder="Comma-separated list (e.g. fa, fb)" ' + cls + ' title="Comma-separated list">';
@@ -2306,6 +2317,116 @@
       const cb = document.getElementById(prefix + '-cb-' + type);
       const div = document.getElementById(prefix + '-fields-' + type);
       if (div) div.style.display = (cb && cb.checked) ? 'block' : 'none';
+    }
+
+    const DIPLOMACY_LAW_TYPE_EXTRA_FIELDS = {
+      fleet_passage: ['max_guns'],
+      hunting: ['all_wild', 'species'],
+      contraband: ['cargo', 'fitted']
+    };
+
+    function buildLawEntryHtml(prefix, type, idx) {
+      const entryId = prefix + '-' + type + '-law-' + idx;
+      const baseCls = 'style="width:140px;padding:6px 10px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:11px"';
+      const numCls = 'style="width:90px;padding:6px 10px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:11px"';
+      let html = '';
+      html += '<select id="' + entryId + '-type" onchange="toggleLawFields(\'' + prefix + '\',\'' + type + '\',' + idx + ')" ' + baseCls + '>';
+      html += DIPLOMACY_RIGHT_OPTIONS.map(o => '<option value="' + o + '">' + o.charAt(0).toUpperCase() + o.slice(1) + '</option>').join('') + '</select>';
+      html += '<input type="number" id="' + entryId + '-fine" placeholder="Fine" min="0" ' + numCls + '>';
+      html += '<label style="font-size:11px;color:var(--text-dim);cursor:pointer;display:flex;align-items:center;gap:4px"><input type="checkbox" id="' + entryId + '-respect" style="accent-color:var(--accent)"> Respect Wars</label>';
+      html += '<div id="' + entryId + '-extra" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"></div>';
+      html += '<button type="button" onclick="removeLawEntry(this)" style="padding:4px 10px;border-radius:6px;background:var(--red);border:none;color:#fff;font-size:11px;cursor:pointer">×</button>';
+      toggleLawFields(prefix, type, idx);
+      return html;
+    }
+
+    function addLawEntry(prefix, type) {
+      const entries = document.getElementById(prefix + '-' + type + '-laws-entries');
+      if (!entries) return;
+      const idx = entries.children.length;
+      const entry = document.createElement('div');
+      entry.className = 'law-entry';
+      entry.style.cssText = 'border:1px solid var(--border);border-radius:6px;padding:8px;background:var(--bg-input);display:flex;gap:8px;align-items:center;flex-wrap:wrap';
+      entry.innerHTML = buildLawEntryHtml(prefix, type, idx);
+      entries.appendChild(entry);
+      updateLawsHidden(prefix, type);
+    }
+
+    function removeLawEntry(btn) {
+      const entry = btn.closest('.law-entry');
+      if (entry) entry.remove();
+      const container = entry ? entry.parentElement : null;
+      if (container) {
+        const id = container.id;
+        const m = id.match(/(.+)-laws-entries/);
+        if (m) {
+          const prefixType = m[1];
+          const parts = prefixType.split('-');
+          const type = parts.pop();
+          const prefix = parts.join('-');
+          updateLawsHidden(prefix, type);
+        }
+      }
+    }
+
+    function toggleLawFields(prefix, type, idx) {
+      const entryId = prefix + '-' + type + '-law-' + idx;
+      const typeSel = document.getElementById(entryId + '-type');
+      const extra = document.getElementById(entryId + '-extra');
+      if (!typeSel || !extra) return;
+      const t = typeSel.value;
+      const extraFields = DIPLOMACY_LAW_TYPE_EXTRA_FIELDS[t] || [];
+      const numCls = 'style="width:110px;padding:6px 10px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);font-size:11px"';
+      let html = '';
+      for (const f of extraFields) {
+        if (f === 'max_guns') {
+          html += '<label style="font-size:11px;color:var(--text-dim);display:flex;flex-direction:column;gap:2px">Max Guns<input type="number" id="' + entryId + '-max_guns" min="0" max="50" ' + numCls + '></label>';
+        } else if (f === 'all_wild') {
+          html += '<label style="font-size:11px;color:var(--text-dim);cursor:pointer;display:flex;align-items:center;gap:4px"><input type="checkbox" id="' + entryId + '-all_wild" style="accent-color:var(--accent)"> All Wild</label>';
+        } else if (f === 'species') {
+          html += '<label style="font-size:11px;color:var(--text-dim);display:flex;flex-direction:column;gap:2px">Species<input type="text" id="' + entryId + '-species" placeholder="Comma-separated species IDs" ' + numCls + ' title="Comma-separated list"></label>';
+        } else if (f === 'cargo') {
+          html += '<label style="font-size:11px;color:var(--text-dim);display:flex;flex-direction:column;gap:2px">Cargo<input type="text" id="' + entryId + '-cargo" placeholder="Comma-separated item IDs" ' + numCls + ' title="Comma-separated list"></label>';
+        } else if (f === 'fitted') {
+          html += '<label style="font-size:11px;color:var(--text-dim);display:flex;flex-direction:column;gap:2px">Fitted<input type="text" id="' + entryId + '-fitted" placeholder="Comma-separated module IDs" ' + numCls + ' title="Comma-separated list"></label>';
+        }
+      }
+      extra.innerHTML = html;
+      updateLawsHidden(prefix, type);
+    }
+
+    function updateLawsHidden(prefix, type) {
+      const hidden = document.getElementById(prefix + '-' + type + '-laws');
+      const entries = document.getElementById(prefix + '-' + type + '-laws-entries');
+      if (!hidden || !entries) return;
+      const laws = [];
+      for (const entry of entries.children) {
+        const idx = Array.from(entries.children).indexOf(entry);
+        const entryId = prefix + '-' + type + '-law-' + idx;
+        const typeSel = document.getElementById(entryId + '-type');
+        if (!typeSel) continue;
+        const law = { type: typeSel.value };
+        const fineEl = document.getElementById(entryId + '-fine');
+        if (fineEl && fineEl.value) law.fine = parseInt(fineEl.value, 10) || 0;
+        const respectEl = document.getElementById(entryId + '-respect');
+        if (respectEl) law.respect_declared_wars = respectEl.checked;
+        const extraFields = DIPLOMACY_LAW_TYPE_EXTRA_FIELDS[law.type] || [];
+        for (const f of extraFields) {
+          const el = document.getElementById(entryId + '-' + f);
+          if (!el) continue;
+          if (f === 'all_wild') {
+            law[f] = el.checked;
+          } else if (f === 'max_guns') {
+            const v = parseInt(el.value, 10);
+            if (!Number.isNaN(v)) law[f] = v;
+          } else {
+            const raw = String(el.value || '').trim();
+            if (raw) law[f] = raw.split(',').map(s => s.trim()).filter(s => s);
+          }
+        }
+        laws.push(law);
+      }
+      hidden.value = JSON.stringify(laws);
     }
 
     function collectClauses(prefix) {
@@ -2342,9 +2463,9 @@
           } else if (f === 'right') {
             const el = document.getElementById(prefix + '-' + type + '-' + f);
             if (!el) continue;
-            const raw = String(el.value || '').trim();
-            if (!raw) continue;
-            clause[f] = raw;
+            const selected = Array.from(el.selectedOptions).map(o => o.value);
+            if (!selected.length) continue;
+            clause._rights = selected;
           } else {
             const el = document.getElementById(prefix + '-' + type + '-' + f);
             if (!el) continue;
@@ -2359,7 +2480,15 @@
             }
           }
         }
-        clauses.push(clause);
+        if (clause._rights) {
+          const rights = clause._rights;
+          delete clause._rights;
+          for (const r of rights) {
+            clauses.push(Object.assign({}, clause, { right: r }));
+          }
+        } else {
+          clauses.push(clause);
+        }
       }
       return clauses;
     }

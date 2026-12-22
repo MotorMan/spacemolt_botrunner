@@ -9143,7 +9143,12 @@ const allPois = miningType === "ice" ? pois.filter(p => isIceFieldPoi(p.type)) :
       }
     }
     if (dockFailed) {
-      const docked = await ensureDocked(ctx);
+      const dockOpts: Parameters<typeof ensureDocked>[3] = {};
+      if (stationPoi) {
+        dockOpts.targetStationId = stationPoi.id;
+        dockOpts.strictTarget = true;
+      }
+      const docked = await ensureDocked(ctx, true, 0, dockOpts);
       if (!docked) {
         ctx.log("error", "Failed to find station — waiting before retry");
         await ctx.sleep(5000);

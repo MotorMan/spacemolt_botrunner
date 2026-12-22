@@ -753,7 +753,7 @@ async function handleFuelCheckFailure(
 
 export type HunterCoordinationMode = "off" | "assist" | "avoid";
 
-export type HunterMode = "roam_systems" | "roam_system" | "stationary" | "patrol_systems" | "cycle_patrols" | "patrol_radius" | "station_protection" | "protect_here" | "creature_farm" | "creature_farm_random" | "hunt_big_creatures" | "repeater_hunter" | "fleet_arena" | "fleet" | "pvp" | "boarding" | "poi_ambush";
+export type HunterMode = "roam_systems" | "roam_system" | "stationary" | "patrol_systems" | "cycle_patrols" | "patrol_radius" | "station_protection" | "protect_here" | "protect_claims" | "creature_farm" | "creature_farm_random" | "hunt_big_creatures" | "repeater_hunter" | "fleet_arena" | "fleet" | "pvp" | "boarding" | "poi_ambush";
 
 /**
  * A Creature Farm "route" is just a Hunter Patrol Profile (hunter.hunterPatrols).
@@ -2975,6 +2975,10 @@ export const hunterRoutine: Routine = async function* (ctx: RoutineContext) {
     }
     if (initialSettings.mode === "protect_here") {
       yield* protectHereRoutine(ctx);
+      return;
+    }
+    if (initialSettings.mode === "protect_claims") {
+      yield* protectClaimsRoutine(ctx);
       return;
     }
 
@@ -9355,6 +9359,205 @@ async function* patrolSystemsRoutine(ctx: RoutineContext): AsyncGenerator<string
     }
   }
 }
+
+/**
+ * Protect Claims routine — patrols a configured list of systems guarding Claim
+ * Beacons / faction territory.
+ *
+ * Like patrol_systems, the bot cycles through `hunter.patrolSystems` and sweeps
+ * every non-station POI in each system. Target selection is deliberately narrow:
+ *
+ *   * Pirate NPCs are always hunted.
+ *   * Players are attacked ONLY when their name/id appears in the hunter
+ *     "PVP Target Player" list (settings/hunter web UI, comma-separated). That
+ *     list is the "wish us harm" list — everyone else is treated as a friend and
+ *     is never engaged.
+ *   * Automatic creature hunting is REMOVED. Creatures are never targeted.
+ *
+ * This keeps claim-beacon territory clear of pirates and the listed hostile
+ * players without the bot wandering off to kill wildlife or random players.
+ */
+async function* protectClaimsRoutine(ctx: RoutineContext): AsyncGenerator<string, void, void> {
+  const { bot } = ctx;
+
+  await bot.refreshLocation();
+  let totalKills = 0;
+  let systemIndex = 0;
+
+  while (bot.state === "running") {
+    const settings = getHunterSettings(bot.username);
+    const death = await handleDeath(ctx, settings);
+    if (death === "stop") return;
+    if (death === "wait") continue;
+
+    // Fuel check
+    const fueled = await ensureFueledEx(ctx, settings.refuelThreshold, { homeSystem: settings.homeSystem, homeStation: settings.homeStation, skipBlacklist: true, skipFleeCheck: true });
+    if (fueled !== "fueled") {
+      await handleFuelCheckFailure(ctx, settings, fueled);
+      continue;
+    }
+
+    // Hull check
+    await bot.refreshShip();
+    const hullPct = bot.maxHull > 0 ? Math.round((bot.hull / bot.maxHull) * 100) : 100;
+    if (hullPct <= settings.repairThreshold) {
+      ctx.log("system", `Hull at ${hullPct}% — returning home to repair`);
+      await returnToHomeAndResupply(ctx, settings);
+      continue;
+    }
+
+    // Flee threshold check — emergency return home if hull critical
+    if (await checkFleeThresholdAndHandleFleet(ctx, settings)) {
+      return; // Exit routine, return_home will be scheduled
+    }
+
+    // Low fuel cells check
+    await bot.refreshCargo();
+    const fuelCellCount = countFuelCellsInInventory(bot.inventory);
+    if (settings.returnHomeOnFuelCellsRemaining > 0 && fuelCellCount <= settings.returnHomeOnFuelCellsRemaining) {
+      const canMakeItHome = await canReachHomeWithFuel(ctx, settings);
+      if (canMakeItHome) {
+        ctx.log("system", `Only ${fuelCellCount} fuel cell(s) remaining — returning home to deposit and resupply`);
+        await returnToHomeAndResupply(ctx, settings);
+        continue;
+      }
+      ctx.log("system", `Only ${fuelCellCount} fuel cell(s) remaining and cannot reach home — proceeding anyway`);
+    }
+
+    const patrolList = settings.patrolSystems || [];
+    if (patrolList.length === 0) {
+      ctx.log("error", "protect_claims mode but no patrolSystems configured — falling back to roam_systems");
+      yield* roamSystemsRoutine(ctx);
+      return;
+    }
+
+    const targetSystem = patrolList[systemIndex % patrolList.length];
+    systemIndex++;
+
+    const safetyOpts = {
+      fuelThresholdPct: settings.refuelThreshold,
+      hullThresholdPct: settings.repairThreshold,
+      autoCloak: settings.autoCloak,
+      skipBlacklist: true,
+      isCombatBot: true,
+      joinBattles: true,
+    };
+
+    // Navigate to the target system in the list
+    if (bot.system !== targetSystem) {
+      ctx.log("travel", `Protect Claims: heading to ${targetSystem}...`);
+      const arrived = await navigateToSystem(ctx, targetSystem, safetyOpts);
+      if (!arrived) {
+        const battleAfterNav = await getBattleStatus(ctx);
+        if (battleAfterNav) {
+          ctx.log("combat", `Battle detected after navigation - hunter fights, not flees!`);
+          await handleNavigationBattleInterrupt(ctx, settings);
+        } else {
+          ctx.log("error", `Could not reach ${targetSystem} — skipping`);
+          await ctx.sleep(5000);
+          continue;
+        }
+      }
+    }
+
+    // Sweep every non-station POI in the system, hunting pirates and listed
+    // hostile players only (creatures are never targeted here).
+    ctx.log("info", `Starting Protect Claims sweep in ${targetSystem}`);
+    let outOfFuel = false;
+    yield* (async function* singleSystemPatrol() {
+      await fetchSecurityLevel(ctx, bot.system);
+      const { pois } = await getSystemInfo(ctx);
+      const patrolPois = pois.filter(p => !isStationPoi(p));
+      if (patrolPois.length === 0) {
+        ctx.log("info", "No POIs — moving to next system");
+        return;
+      }
+      for (const poi of patrolPois) {
+        if (bot.state !== "running") break;
+        // Fuel check before each POI travel
+        await bot.refreshShip();
+        const fuelPct = bot.maxFuel > 0 ? (bot.fuel / bot.maxFuel) * 100 : 100;
+        if (fuelPct < settings.refuelThreshold) {
+          const f = await ensureFueledEx(ctx, settings.refuelThreshold, { homeSystem: settings.homeSystem, homeStation: settings.homeStation, skipBlacklist: true, skipFleeCheck: true });
+          if (f !== "fueled") {
+            outOfFuel = true;
+            return;
+          }
+        }
+        const travelResp = await bot.exec("travel", { target_poi: poi.id });
+        if (travelResp.error) {
+          const msg = (travelResp.error.message || "").toLowerCase();
+          ctx.log("error", `travel failed: ${travelResp.error.message}`);
+          if (msg.includes("fuel") || msg.includes("insufficient")) {
+            outOfFuel = true;
+            return;
+          }
+          continue;
+        }
+        bot.poi = poi.id;
+        await ctx.sleep(500);
+        await ensureObservationSubscribed();
+        const nearbyResult = await getObservationOrNearby(bot);
+        const nearbyData = nearbyResult.result;
+        if (!nearbyData) continue;
+        bot.trackNearbyPlayers(nearbyData);
+        const entities = parseNearby(nearbyData);
+        // Players are engaged ONLY when listed in the PVP Target Player list.
+        // Everyone else is treated as a friend and ignored.
+        const war_targets = findWarTargetsInNearby(nearbyData, settings.targetPlayer);
+        const pirate_targets = entities.filter(e => isPirateTarget(e, settings.onlyNPCs, settings.maxAttackTier) && !isEmpireNpcTarget(e, nearbyData));
+        // Creatures are intentionally NOT hunted in Protect Claims mode.
+        const targets = [...war_targets, ...pirate_targets];
+        const sortedTargets = pickUnclaimedBoardingTarget(targets, bot.username);
+        for (const target of sortedTargets) {
+          await useRepairKits(ctx); // patch hull with kits before fight if deficit >100
+          await ensureAmmoLoaded(ctx, settings.ammoThreshold, settings.maxReloadAttempts, settings.ammoReloadAbsoluteThreshold, settings.ammoReloadPercentThreshold);
+          const won = await hunterEngage(ctx, target, settings.fleeThreshold, settings.fleeFromTier, settings.minPiratesToFlee, settings.maxAttackTier, undefined, settings.disableScanCommandForPirates, settings.repairThreshold, settings.onlyNPCs, settings.cloakOnStart);
+          if (won) {
+            totalKills++;
+            if (!settings.disableWreckSalvaging) await scavengeWrecks(ctx);
+            // top up shields after kills
+            const csettings = getHunterSettings(bot.username);
+            await topUpShields(ctx, (csettings.shieldRechargePct ?? 80) / 100);
+            await useRepairKits(ctx);
+            await bot.refreshCargo();
+            if (isLowOnFieldConsumables(bot.inventory)) {
+              ctx.log("combat", "Low on repair kits or shield charges — stopping to resupply");
+              break;
+            }
+          }
+        }
+      }
+    })();
+
+    if (outOfFuel) {
+      ctx.log("error", "Out of fuel during patrol sweep — handling fuel...");
+      const f = await ensureFueledEx(ctx, settings.refuelThreshold, { homeSystem: settings.homeSystem, homeStation: settings.homeStation, skipBlacklist: true, skipFleeCheck: true });
+      if (f !== "fueled") {
+        await handleFuelCheckFailure(ctx, settings, f);
+      }
+      continue;
+    }
+
+    // Single loop support for protect_claims mode
+    // After completing one full cycle, return to base for resupply, then repeat
+    if (settings.singleLoop && systemIndex >= (settings.patrolSystems?.length || 1)) {
+      ctx.log("system", "Single loop mode — returning to faction home base for resupply...");
+      const hs = settings.homeStation || "";
+      const [hsys, hpoi] = hs.includes("|") ? hs.split("|") : ["", ""];
+      if (hsys && hpoi) {
+        await navigateToSystem(ctx, hsys, safetyOpts);
+        const t = await bot.exec("travel", { target_poi: hpoi });
+        if (!t.error) { bot.poi = hpoi; await bot.exec("dock"); bot.docked = true; }
+      } else {
+        await navigateToSafeStation(ctx, safetyOpts);
+      }
+      await ensureHunterResupply(ctx);
+      systemIndex = 0; // restart the patrol list
+    }
+  }
+}
+
 /** Hunter resupply: ammo, advanced repair kits, and military fuel cells from faction storage or station. */
 export async function ensureHunterResupply(ctx: RoutineContext): Promise<void> {
   const { bot } = ctx;

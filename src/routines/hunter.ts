@@ -171,6 +171,7 @@ import {
   recloakAfterBattle,
   ensureCloakedIfNeeded,
   detectBoardingHunterInBattle,
+  checkAndFleeFromMultiSideBattle,
 } from "./battle.js";
 
 
@@ -579,7 +580,12 @@ async function handleUnexpectedBattle(
 
    // If attacked by police, do NOT engage — flee and leave system.
    if (battleStatus.participants && await checkAndFleeFromBattlePolice(ctx, battleStatus.participants)) {
-     return;
+      return;
+   }
+
+   // 3+ sides = flee immediately and hold until battle ends (prevent friendly fire on friendlies)
+   if (await checkAndFleeFromMultiSideBattle(ctx, battleStatus)) {
+      return;
    }
 
   const hsettings = getHunterSettings(ctx.bot.username);
@@ -1497,6 +1503,11 @@ async function handleNavigationBattleInterrupt(ctx: RoutineContext, settings: Re
     // (and likely claimed). Leviathans still pass through for the group assist.
     if (isWeakCreatureBattleAlreadyHandled(ctx, battleStatus, settings.coordinationMode)) {
     ctx.log("combat", `â­ï¸ Navigation battle (ID: ${battleStatus.battle_id}) skipped â€” non-leviathan creature already handled by an ally`);
+    return;
+  }
+
+  // 3+ sides = flee immediately and hold until battle ends (prevent friendly fire on friendlies)
+  if (await checkAndFleeFromMultiSideBattle(ctx, battleStatus)) {
     return;
   }
 
@@ -7316,6 +7327,11 @@ async function stationProtectionFight(ctx: RoutineContext, settings: ReturnType<
   }
 
   ctx.log("combat", `âš ï¸ Station battle detected (ID: ${bot.currentBattle.battleId}) â€” defending as hunter!`);
+
+  const stationBattleStatus = await getBattleStatus(ctx);
+  if (stationBattleStatus && await checkAndFleeFromMultiSideBattle(ctx, stationBattleStatus)) {
+    return;
+  }
 
   const analysis = await analyzeExistingBattle(ctx, settings.maxAttackTier, settings.minPiratesToFlee);
   if (!analysis.shouldJoin) {

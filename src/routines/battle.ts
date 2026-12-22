@@ -933,6 +933,56 @@ export async function emergencyFleeSpam(ctx: RoutineContext, reason: string): Pr
   return false;
 }
 
+// ── Multi-side Battle Flee ──────────────────────────────────────────────
+
+/**
+ * If the current battle has 3 or more active sides (a 3rd faction joined
+ * mid-fight, or it started with 3), immediately switch to flee stance and
+ * HOLD it until the battle ends. This prevents us from slaughtering friendlies
+ * that attacked a player 1 tick after we did, creating a 3rd side.
+ *
+ * Returns true when the bot fled (battle is over), false when fewer than 3
+ * sides are active (keep fighting normally).
+ */
+export async function checkAndFleeFromMultiSideBattle(
+  ctx: RoutineContext,
+  status: BattleStatus,
+): Promise<boolean> {
+  const { bot } = ctx;
+
+  const activeSides = new Set<number>();
+  for (const p of status.participants || []) {
+    if (!p.is_destroyed && p.side_id !== undefined) {
+      activeSides.add(p.side_id);
+    }
+  }
+  if (activeSides.size < 3) return false;
+
+  ctx.log(
+    "combat",
+    `🚨 ${activeSides.size} sides in battle ${status.battle_id} — switching to flee stance and holding until battle ends (no friendly fire on friendlies)`,
+  );
+
+  await bot.exec("battle", { action: "stance", stance: "flee" });
+
+  const start = Date.now();
+  const MAX_HOLD_MS = 900000; // 15-minute safety cap so a stuck battle can't strand the bot
+
+  while (bot.state === "running" && Date.now() - start < MAX_HOLD_MS) {
+    await ctx.sleep(5000);
+    const current = await getBattleStatus(ctx);
+    if (!current) {
+      ctx.log("combat", "Battle ended — releasing flee stance");
+      return true;
+    }
+    // Re-issue flee each poll so it sticks across server ticks.
+    await bot.exec("battle", { action: "stance", stance: "flee" });
+  }
+
+  ctx.log("warn", `Flee hold ended (time cap reached) for battle ${status.battle_id}`);
+  return true;
+}
+
 // ── Battle Analysis ────────────────────────────────────────────
 
 export async function analyzeExistingBattle(
@@ -1407,6 +1457,10 @@ const originalTarget = target;
       await recloakAfterBattle(ctx, cloakOnStart);
       return true;
     }
+
+    // 3+ sides = flee immediately and hold until battle ends (prevent friendly fire on friendlies)
+    const multiSideFled = await checkAndFleeFromMultiSideBattle(ctx, status);
+    if (multiSideFled) return true;
 
     // Check if we're being boarded — if so, immediately switch target to the boarder
     const boarder = checkForBoardingAttempt(status, bot.username);
@@ -2387,6 +2441,10 @@ let lastBattleTickTime = 0;
       await recloakAfterBattle(ctx, cloakOnStart);
       return true;
     }
+
+    // 3+ sides = flee immediately and hold until battle ends (prevent friendly fire on friendlies)
+    const multiSideFled = await checkAndFleeFromMultiSideBattle(ctx, status);
+    if (multiSideFled) return true;
 
     // Check if we're being boarded — if so, immediately switch target to the boarder
     const boarder = checkForBoardingAttempt(status, bot.username);

@@ -5207,14 +5207,15 @@ async function* huntBigCreaturesRoutine(ctx: RoutineContext): AsyncGenerator<str
         continue;
       }
       ctx.log("travel", `Big creature hunt: heading to ${target.system}...`);
-      const safetyOpts = {
-        fuelThresholdPct: settings.refuelThreshold,
-        hullThresholdPct: settings.repairThreshold,
-        autoCloak: settings.autoCloak,
-        skipBlacklist: true,
-        isCombatBot: true,
-        joinBattles: true,
-      };
+    const safetyOpts = {
+      fuelThresholdPct: settings.refuelThreshold,
+      hullThresholdPct: settings.repairThreshold,
+      autoCloak: settings.autoCloak,
+      skipBlacklist: true,
+      isCombatBot: true,
+      joinBattles: true,
+      allowWormholes: true,
+    };
       const arrived = await navigateToSystem(ctx, target.system, safetyOpts);
       if (!arrived) {
         bigCreatureHuntInFlight.delete(targetKey);

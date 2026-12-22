@@ -2040,7 +2040,7 @@ async function acquireEnemyFromNearby(
   const resp = await bot.exec("get_nearby");
   if (resp.error || !resp.result) return null;
   const entities = parseNearby(resp.result);
-  const pirates = entities.filter(e => isPirateTarget(e, onlyNPCs, maxAttackTier));
+  const pirates = entities.filter(e => isPirateTarget(e, onlyNPCs, maxAttackTier) && (e.shipClass || "").toLowerCase() !== "station" && ((e as any).kind || "").toLowerCase() !== "station");
   if (pirates.length > 0) {
     if (preferName) {
       const hit = pirates.find(p =>

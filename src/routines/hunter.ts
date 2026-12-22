@@ -11089,8 +11089,27 @@ export async function boardingSubroutine(
         const ourStanceNow = status.your_stance || "";
         if (ourStanceNow === "board") {
           ctx.log("combat", `ðŸ›¸ Boarding: operation data not in status yet (stance=board) â€” continuing to monitor`);
-      } else if (boardStanceIssued) {
-          ctx.log("combat", `ðŸ›¸ Boarding: board stance not yet active (still ${ourStanceNow}) â€” re-issuing to ensure it takes effect`);
+        } else if (boardStanceIssued) {
+          // Transition period: board stance issued but not yet effective on the server.
+          // If shields regenerated above threshold during this window, boarding can't
+          // proceed — reset to fire stance to suppress shields again.
+          const shieldPctNow = getTargetShieldPct(status, target.id, target.name);
+          const effectiveShieldThresholdNow = clampInfo.hasClamp ? shieldThreshold : 0;
+          if (
+            shieldPctNow !== null &&
+            effectiveShieldThresholdNow > 0 &&
+            shieldPctNow > effectiveShieldThresholdNow &&
+            shieldPctNow > 10
+          ) {
+            ctx.log("combat", `âš ï¸ Boarding: ${target.name} shields regenerated to ${shieldPctNow}% (above ${effectiveShieldThresholdNow}% threshold) — resetting boarding attempt, switching to fire`);
+            await bot.exec("battle", { action: "stance", stance: "fire" });
+            boardingActive = false;
+            boardStanceIssued = false;
+            await ctx.sleep(BOARD_TICK_MS);
+            continue;
+          }
+
+          ctx.log("combat", `Boarding: board stance not yet active (still ${ourStanceNow}) — re-issuing to ensure it takes effect`);
           const targetGone = !targetParticipant || targetParticipant.is_destroyed;
           if (targetGone) {
              const nextEnemy = status.participants.find(p => {

@@ -2657,13 +2657,13 @@ async function ensureMinerResupply(ctx: RoutineContext): Promise<void> {
  * (2 space) → basic fuel_cell (1 space, withdraw extra to compensate).
  * No-op if already at/above the minimum or not docked.
  */
-async function ensureFuelCellsStocked(ctx: RoutineContext): Promise<void> {
+async function ensureFuelCellsStocked(ctx: RoutineContext): Promise<boolean> {
   const { bot } = ctx;
-  if (!bot.docked) return;
+  if (!bot.docked) return false;
 
   const settings = await getMinerSettings();
   const minFuel = settings.minimumFuelCells;
-  if (!minFuel || minFuel <= 0) return;
+  if (!minFuel || minFuel <= 0) return true;
 
   await bot.refreshCargo();
   // Count only REAL fuel cells. Do NOT sniff with itemId.includes("fuel") —
@@ -2674,7 +2674,7 @@ async function ensureFuelCellsStocked(ctx: RoutineContext): Promise<void> {
   for (const item of bot.inventory) {
     if (isFuelCellItem(item.itemId) && item.quantity > 0) fuelInCargo += item.quantity;
   }
-  if (fuelInCargo >= minFuel) return;
+  if (fuelInCargo >= minFuel) return true;
 
   const cellsNeeded = minFuel - fuelInCargo;
   const cargoMax = bot.cargoMax || 850;
@@ -2693,10 +2693,11 @@ async function ensureFuelCellsStocked(ctx: RoutineContext): Promise<void> {
     }
   };
 
-  if (await tryWithdraw("military_fuel_cell", 1)) return;
-  if (await tryWithdraw("premium_fuel_cell", 1)) return;
-  if (await tryWithdraw("fuel_cell", 2)) return;
+  if (await tryWithdraw("military_fuel_cell", 1)) return true;
+  if (await tryWithdraw("premium_fuel_cell", 1)) return true;
+  if (await tryWithdraw("fuel_cell", 2)) return true;
   ctx.log("warn", `Could not withdraw any fuel cells from faction storage (need ${cellsNeeded} more to reach ${minFuel})`);
+  return false;
 }
 
 // ── Deep core mining efficiency helpers ───────────────────────────────────
@@ -3136,7 +3137,10 @@ export const minerRoutine: Routine = async function* (ctx: RoutineContext) {
             }, startupFrontierCfg);
             if (docked) {
               ctx.log("mining", "Returned home and docked — running normal home-station startup routine");
-              await ensureFuelCellsStocked(ctx);
+              const stocked = await ensureFuelCellsStocked(ctx);
+              if (!stocked) {
+                ctx.log("warn", "Could not restock fuel cells at home station during startup — check faction storage / resupply settings");
+              }
             } else {
               ctx.log("error", "Failed to dock at home station for fuel cells — will continue and hope a rescue reaches us");
             }
@@ -3388,7 +3392,12 @@ export const minerRoutine: Routine = async function* (ctx: RoutineContext) {
           await ctx.sleep(30000);
           continue;
         }
-        await ensureFuelCellsStocked(ctx);
+        const stocked = await ensureFuelCellsStocked(ctx);
+        if (!stocked) {
+          ctx.log("error", "Could not restock fuel cells at home station — waiting before retry (check faction storage / resupply settings)");
+          await ctx.sleep(30000);
+          continue;
+        }
         ctx.log("mining", "Restocked fuel cells at home — restarting mining cycle");
         continue;
       }
@@ -5363,7 +5372,12 @@ const allLocations = mapStore.findOreLocations(effectiveTarget, blacklist, black
           await ctx.sleep(30000);
           continue;
         }
-        await ensureFuelCellsStocked(ctx);
+        const stocked = await ensureFuelCellsStocked(ctx);
+        if (!stocked) {
+          ctx.log("error", "Could not restock fuel cells at home station — waiting before retry (check faction storage / resupply settings)");
+          await ctx.sleep(30000);
+          continue;
+        }
         ctx.log("mining", "Restocked fuel cells at home — restarting mining cycle");
         continue;
       }

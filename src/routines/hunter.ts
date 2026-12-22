@@ -1430,6 +1430,8 @@ async function returnToHomeAndResupply(
     skipBlacklist: true,
     isCombatBot: true,
     joinBattles: true,
+    allowWormholes: true,
+    preferServerRoute: true,
   };
 
   ctx.log("system", `Returning to home base ${homeStation || homeSystem || "(default)"} — depositing loot + restocking...`);
@@ -2008,6 +2010,8 @@ async function* protectHereRoutine(ctx: RoutineContext): AsyncGenerator<string, 
           skipBlacklist: true,
           isCombatBot: true,
           joinBattles: true,
+          allowWormholes: true,
+          preferServerRoute: true,
         };
         const arrived = await navigateToSystem(ctx, originalSystem, safetyOpts);
         if (!arrived) {
@@ -2043,6 +2047,8 @@ async function* protectHereRoutine(ctx: RoutineContext): AsyncGenerator<string, 
         skipBlacklist: true,
         isCombatBot: true,
         joinBattles: true,
+        allowWormholes: true,
+        preferServerRoute: true,
       };
       const docked = await navigateToSafeStation(ctx, safetyOpts);
       if (docked) {
@@ -3067,6 +3073,8 @@ async function returnToCreatureFarmHome(
     skipBlacklist: true,
     isCombatBot: true,
     joinBattles: true,
+    allowWormholes: true,
+    preferServerRoute: true,
   };
 
   // Fight first: an in_battle jump rejection would otherwise turn this into an
@@ -3241,6 +3249,8 @@ async function* creatureFarmRoutine(ctx: RoutineContext): AsyncGenerator<string,
       skipBlacklist: true,
       isCombatBot: true,
       joinBattles: true,
+      allowWormholes: true,
+      preferServerRoute: true,
     };
 
     // â”€â”€ Death recovery â”€â”€
@@ -3937,6 +3947,8 @@ async function* repeaterHunterRoutine(ctx: RoutineContext): AsyncGenerator<strin
       skipBlacklist: true,
       isCombatBot: true,
       joinBattles: true,
+      allowWormholes: true,
+      preferServerRoute: true,
     };
 
     // ── Death recovery ──
@@ -4425,6 +4437,8 @@ async function navigateToSystemOrPathfinder(
     isCombatBot: true,
     joinBattles: true,
     blacklist: [] as string[],
+    allowWormholes: true,
+    preferServerRoute: true,
   };
 
   // Frontier-aware routing: normal jump-gates whenever possible, otherwise a
@@ -5564,6 +5578,8 @@ async function creatureFarmRandomFallbackCycle(
     skipBlacklist: true,
     isCombatBot: true,
     joinBattles: true,
+    allowWormholes: true,
+    preferServerRoute: true,
   };
 
   // â”€â”€ Pre-navigation survival checks â”€â”€
@@ -5744,6 +5760,8 @@ async function* roamSystemsRoutine(ctx: RoutineContext): AsyncGenerator<string, 
       skipBlacklist: true,
       isCombatBot: true,
       joinBattles: true,
+      allowWormholes: true,
+      preferServerRoute: true,
     };
     const patrolSystem = settings.system || "";
 
@@ -6841,6 +6859,8 @@ async function* stationaryRoutine(ctx: RoutineContext): AsyncGenerator<string, v
       autoCloak: settings.autoCloak,
       skipBlacklist: true,
       isCombatBot: true,
+      allowWormholes: true,
+      preferServerRoute: true,
     };
 
     // â”€â”€ Status â”€â”€
@@ -7427,6 +7447,8 @@ async function* stationProtectionRoutine(ctx: RoutineContext): AsyncGenerator<st
             skipBlacklist: true,
             isCombatBot: true,
             joinBattles: true,
+            allowWormholes: true,
+            preferServerRoute: true,
           };
           await navigateToSystem(ctx, hsys, safetyOpts);
         }
@@ -8483,6 +8505,8 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
     skipBlacklist: true,
     isCombatBot: true,
     joinBattles: true,
+    allowWormholes: true,
+    preferServerRoute: true,
   };
 
   const inAmbushSystem = () => (bot.system || "").toLowerCase() === ambushSystem.toLowerCase();
@@ -9257,6 +9281,8 @@ async function* patrolSystemsRoutine(ctx: RoutineContext): AsyncGenerator<string
       skipBlacklist: true,
       isCombatBot: true,
       joinBattles: true,
+      allowWormholes: true,
+      preferServerRoute: true,
     };
 
     // Navigate to the target system in the list
@@ -10091,6 +10117,8 @@ async function* cyclePatrolsRoutine(ctx: RoutineContext): AsyncGenerator<string,
       skipBlacklist: true,
       isCombatBot: true,
       joinBattles: true,
+      allowWormholes: true,
+      preferServerRoute: true,
     };
 
     for (const targetSystem of profile.patrolSystems) {
@@ -10229,6 +10257,8 @@ async function* patrolRadiusRoutine(ctx: RoutineContext): AsyncGenerator<string,
       skipBlacklist: true,
       isCombatBot: true,
       joinBattles: true,
+      allowWormholes: true,
+      preferServerRoute: true,
     };
     const arrived = await navigateToSystem(ctx, pirateBase, safetyOpts);
     if (!arrived) {
@@ -12360,9 +12390,11 @@ async function* boardingRoutine(ctx: RoutineContext): AsyncGenerator<string, voi
       skipBlacklist: true,
       isCombatBot: true,
       joinBattles: true,
+      allowWormholes: true,
+      preferServerRoute: true,
     };
 
-    // â”€â”€ Status â”€â”€
+    // Status
     yield "get_status";
     await bot.refreshLocation();
     logStatus(ctx);

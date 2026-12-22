@@ -9464,6 +9464,7 @@ async function* protectClaimsRoutine(ctx: RoutineContext): AsyncGenerator<string
     // hostile players only (creatures are never targeted here).
     ctx.log("info", `Starting Protect Claims sweep in ${targetSystem}`);
     let outOfFuel = false;
+    let lastSupplyCheck = 0;
     yield* (async function* singleSystemPatrol() {
       await fetchSecurityLevel(ctx, bot.system);
       const { pois } = await getSystemInfo(ctx);
@@ -9525,6 +9526,54 @@ async function* protectClaimsRoutine(ctx: RoutineContext): AsyncGenerator<string
               ctx.log("combat", "Low on repair kits or shield charges — stopping to resupply");
               break;
             }
+          }
+        }
+
+        // Consumable loadout check (poi_ambush parity): keep shields topped up,
+        // patch hull with repair kits, and return home when out of consumables
+        // or ammo so the bot stays well stocked and protected while patrolling.
+        if (Date.now() - lastSupplyCheck >= 15000) {
+          lastSupplyCheck = Date.now();
+          await bot.refreshShip();
+          await bot.refreshCargo();
+          const shieldPct = (settings.shieldRechargePct ?? 80) / 100;
+          if (bot.maxShield > 0 && bot.shield < Math.floor(bot.maxShield * shieldPct)) {
+            await topUpShields(ctx, shieldPct);
+          }
+          await useRepairKits(ctx);
+          await bot.refreshCargo();
+          const cargoPct = bot.cargoMax > 0 ? (bot.cargo / bot.cargoMax) * 100 : 0;
+          const hullPctNow = bot.maxHull > 0 ? Math.round((bot.hull / bot.maxHull) * 100) : 100;
+          const inv = bot.inventory || [];
+          const hasShieldCharges = inv.some((i) => {
+            const id = (i.itemId || "").toLowerCase();
+            return id.includes("shield") && id.includes("charge") && (i.quantity || 0) > 0;
+          });
+          const hasRepairKits = inv.some(
+            (i) => (i.itemId || "").toLowerCase().includes("repair_kit") && (i.quantity || 0) > 0,
+          );
+          const noConsumables = !hasShieldCharges && !hasRepairKits;
+          const hasAmmo = await ensureAmmoLoaded(ctx, settings.ammoThreshold, settings.maxReloadAttempts, settings.ammoReloadAbsoluteThreshold, settings.ammoReloadPercentThreshold);
+          const noAmmo = !hasAmmo && !settings.meatShield;
+          if (noAmmo) {
+            ctx.log("system", "Protect Claims: out of ammo — returning home to resupply");
+            await returnToHomeAndResupply(ctx, settings);
+            return;
+          }
+          if (noConsumables) {
+            ctx.log("system", "Protect Claims: no shield charges / repair kits aboard — returning home to resupply");
+            await returnToHomeAndResupply(ctx, settings);
+            return;
+          }
+          if (settings.ambushCargoFullPct > 0 && cargoPct >= settings.ambushCargoFullPct) {
+            ctx.log("system", `Protect Claims: cargo full (${Math.round(cargoPct)}%) — returning home to deposit + resupply`);
+            await returnToHomeAndResupply(ctx, settings);
+            return;
+          }
+          if (hullPctNow <= settings.repairThreshold) {
+            ctx.log("system", `Protect Claims: hull at ${hullPctNow}% — returning home to repair`);
+            await returnToHomeAndResupply(ctx, settings);
+            return;
           }
         }
       }
@@ -10701,6 +10750,7 @@ export async function boardingSubroutine(
      let boardingActive = false;
     let lastHull = bot.hull;
     let boardStanceIssued = false;
+    let lastBoardIssueTime = 0;
 
     while (bot.state === "running") {
       // Only stop boarding when we have no healthy marines left.
@@ -10943,23 +10993,26 @@ export async function boardingSubroutine(
                      msg2.includes("boarding stance transition queued") ||
                      msg2.includes("already")) {
                    ctx.log("combat", "ðŸ›¸ Boarding: transition already queued â€” switching to passive monitoring");
-                   boardingActive = true;
-                   boardStanceIssued = true;
-    } else {
+                    boardingActive = true;
+                    lastBoardIssueTime = Date.now();
+                    boardStanceIssued = true;
+     } else {
                    ctx.log("combat", `âš ï¸ Boarding: failed to issue board stance â€” ${boardRespName.error.message} (${boardResp.error.message}) â€” switching to fire to finish`);
                    await bot.exec("battle", { action: "stance", stance: "fire" });
                    boardingActive = false;
                  }
-               } else {
-                 ctx.log("combat", `ðŸ›¸ Boarding: board stance issued (via name)! Operation beginning.`);
-                 boardingActive = true;
-                 boardStanceIssued = true;
-               }
-             } else {
-               ctx.log("combat", `ðŸ›¸ Boarding: board stance issued! Operation beginning.`);
-               boardingActive = true;
-               boardStanceIssued = true;
-             }
+                } else {
+                  ctx.log("combat", `Boarding: board stance issued (via name)! Operation beginning.`);
+                  boardingActive = true;
+                  lastBoardIssueTime = Date.now();
+                  boardStanceIssued = true;
+                }
+              } else {
+                ctx.log("combat", `Boarding: board stance issued! Operation beginning.`);
+                boardingActive = true;
+                lastBoardIssueTime = Date.now();
+                boardStanceIssued = true;
+              }
          } else {
           // Shields still high â€” suppress with fire stance.
           // Use fire + advance to close distance and reduce shields.
@@ -10989,21 +11042,6 @@ export async function boardingSubroutine(
         if (!boardStanceIssued) {
           ctx.log("combat", `ðŸ›¸ Boarding: waiting for board stance to activate...`);
           await ctx.sleep(BOARD_TICK_MS);
-          continue;
-        }
-
-        const shieldPctNow = getTargetShieldPct(status, target.id, target.name);
-        const effectiveShieldThresholdNow = clampInfo.hasClamp ? shieldThreshold : 0;
-        if (
-          shieldPctNow !== null &&
-          effectiveShieldThresholdNow > 0 &&
-          shieldPctNow > effectiveShieldThresholdNow &&
-          shieldPctNow > 10
-        ) {
-          ctx.log("combat", `âš ï¸ Boarding: ${target.name} shields regenerated to ${shieldPctNow}% (above ${effectiveShieldThresholdNow}% threshold) â€” resetting boarding attempt, switching to fire`);
-          await bot.exec("battle", { action: "stance", stance: "fire" });
-          boardingActive = false;
-          boardStanceIssued = false;
           continue;
         }
 
@@ -11074,6 +11112,12 @@ export async function boardingSubroutine(
               return "captured";
             }
           } else {
+            const now = Date.now();
+            if (now - lastBoardIssueTime < BOARD_TICK_MS) {
+              ctx.log("combat", `Boarding: stance issued ${Math.round(now - lastBoardIssueTime)}ms ago, waiting for server tick before re-issuing`);
+              await ctx.sleep(500);
+              continue;
+            }
             const boardResp = await bot.exec("battle", {
               action: "stance",
               stance: "board",
@@ -11092,6 +11136,7 @@ export async function boardingSubroutine(
                   msg.includes("already")) {
                 ctx.log("combat", `ðŸ›¸ Boarding: transition already queued â€” continuing to monitor`);
                 boardingActive = true;
+                lastBoardIssueTime = Date.now();
                 boardStanceIssued = true;
               } else {
                 ctx.log("combat", `âš ï¸ Boarding: re-issue board failed â€” ${boardResp.error.message} â€” switching to fire to finish`);
@@ -11102,9 +11147,10 @@ export async function boardingSubroutine(
             } else {
               ctx.log("combat", `ðŸ›¸ Boarding: board stance re-issued! Continuing operation.`);
               boardingActive = true;
+              lastBoardIssueTime = Date.now();
               boardStanceIssued = true;
             }
-            await ctx.sleep(2000);
+            await ctx.sleep(500);
             continue;
           }
         } else {
@@ -11116,7 +11162,13 @@ export async function boardingSubroutine(
           const shieldPctNow = getTargetShieldPct(status, target.id, target.name);
           const effectiveShieldThresholdNow = clampInfo.hasClamp ? shieldThreshold : 0;
           if (shieldPctNow !== null && shieldPctNow <= effectiveShieldThresholdNow) {
-            ctx.log("combat", `â†©ï¸ Boarding: shields still low (${shieldPctNow}% â‰¤ ${effectiveShieldThresholdNow}%) â€” re-issuing board stance`);
+            const now = Date.now();
+            if (now - lastBoardIssueTime < BOARD_TICK_MS) {
+              ctx.log("combat", `Boarding: stance issued ${Math.round(now - lastBoardIssueTime)}ms ago, waiting for server tick before re-issuing`);
+              await ctx.sleep(500);
+              continue;
+            }
+            ctx.log("combat", `Boarding: shields still low (${shieldPctNow}% â‰¤ ${effectiveShieldThresholdNow}%) — re-issuing board stance`);
             const retryBoard = await bot.exec("battle", {
               action: "stance",
               stance: "board",
@@ -11133,6 +11185,7 @@ export async function boardingSubroutine(
               if (msg.includes("already") || msg.includes("queued")) {
                 ctx.log("combat", `ðŸ›¸ Boarding: board stance already queued â€” monitoring without further retries`);
                 boardingActive = true;
+                lastBoardIssueTime = Date.now();
                 boardStanceIssued = true;
               } else {
                 ctx.log("combat", `âš ï¸ Boarding: re-issue board failed â€” ${retryBoard.error.message}`);
@@ -11140,6 +11193,7 @@ export async function boardingSubroutine(
             } else {
               ctx.log("combat", `ðŸ›¸ Boarding: board stance re-issued! Continuing operation.`);
               boardingActive = true;
+              lastBoardIssueTime = Date.now();
               boardStanceIssued = true;
             }
           } else {
@@ -11152,7 +11206,7 @@ export async function boardingSubroutine(
       }
 
       // In-combat repair / shield top-up if needed
-      await ctx.sleep(BOARD_TICK_MS);
+      await ctx.sleep(boardStanceIssued ? 500 : BOARD_TICK_MS);
     }
   }
 

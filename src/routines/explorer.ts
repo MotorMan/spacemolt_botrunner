@@ -4814,7 +4814,7 @@ export async function* fixedRouteRoutine(ctx: RoutineContext): AsyncGenerator<st
       if (fuelCellCheck.totalFuelCells < 3) {
         ctx.log("system", `Fuel cells almost depleted (${fuelCellCheck.totalFuelCells} remaining) — returning to home base to restock`);
         yield "return_to_home_fuel_cells";
-        const returned = await returnToHomeBaseForFuelCells(ctx);
+        const returned = await returnToHomeBaseForFuelCells(ctx, true);
         if (returned) {
           await bot.refreshLocation();
           ctx.log("info", `Returned to home base — continuing fixed route`);
@@ -4954,7 +4954,7 @@ const homeSystem = fixed.homeSystem || getGlobalHomeBase().system || "sol";
       const lastEntry = fixed.route.length > 0 ? fixed.route[fixed.route.length - 1] : null;
       const lastLabel = lastEntry ? `${lastEntry.systemId} (#${fixed.route.length}/${fixed.route.length})` : `end of route`;
       ctx.log("system", `Fixed route complete — reached final system ${lastLabel}; returning home to restock fuel cells and restart the full cycle...`);
-      const homeOk = await returnToHomeBaseForFuelCells(ctx);
+      const homeOk = await returnToHomeBaseForFuelCells(ctx, true);
       if (!homeOk) {
         ctx.log("error", "Fixed route: could not reach home base to restock — waiting 30s");
         await ctx.sleep(30000);
@@ -5002,7 +5002,7 @@ const homeSystem = fixed.homeSystem || getGlobalHomeBase().system || "sol";
     if (!fueled) {
       ctx.log("system", `Fixed route: low fuel before ${target.systemId} — excursion to home base`);
       explorerFixedPathStore.flushSync();
-      await returnToHomeBaseForFuelCells(ctx);
+      await returnToHomeBaseForFuelCells(ctx, true);
       continue; // resume at same currentIndex
     }
 

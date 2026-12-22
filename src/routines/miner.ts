@@ -2886,6 +2886,21 @@ async function returnHomeAndDock(
     ctx.log("mining", `Returning home to first station in ${homeSystem}`);
   }
 
+  // If already docked at a station that is NOT the configured home station,
+  // undock first so ensureDocked actually travels to the correct station.
+  // ensureDocked short-circuits with `return true` when bot.docked is already
+  // true, which would leave us docked at the wrong station (e.g. Goldcrest Moon
+  // instead of The Obsidian Well).
+  if (bot.docked && targetStationId) {
+    const { pois: curPois } = await getSystemInfo(ctx);
+    const curPoi = curPois.find(p => p.id === bot.poi);
+    if (curPoi && curPoi.id !== targetStationId) {
+      ctx.log("mining", `Already docked at ${curPoi.name} (${curPoi.id}) — undocking to travel to configured home station`);
+      await bot.commands.spacemolt.undock();
+      await bot.refreshLocation();
+    }
+  }
+
   const dockOpts: Parameters<typeof ensureDocked>[3] = {};
   if (targetStationId) {
     dockOpts.targetStationId = targetStationId;

@@ -9443,6 +9443,8 @@ async function* protectClaimsRoutine(ctx: RoutineContext): AsyncGenerator<string
       skipBlacklist: true,
       isCombatBot: true,
       joinBattles: true,
+      allowWormholes: true,
+      preferServerRoute: true,
     };
 
     // Navigate to the target system in the list

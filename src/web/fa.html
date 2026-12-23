@@ -535,7 +535,7 @@
     }
 
     const startPage = Math.max(1, parseInt(document.getElementById('faStartPageInput').value) || 1);
-    const pageCount = Math.max(1, Math.min(10, parseInt(document.getElementById('faPageCountInput').value) || 1));
+    const pageCount = Math.max(1, Math.min(100, parseInt(document.getElementById('faPageCountInput').value) || 1));
     const params = {};
     if (useFactionId) {
       if (!singleBot) {
@@ -918,7 +918,7 @@
 
   document.getElementById('faPageCountInput').addEventListener('input', () => {
     const val = parseInt(document.getElementById('faPageCountInput').value) || 1;
-    document.getElementById('faPageCountInput').value = Math.max(1, Math.min(10, val));
+    document.getElementById('faPageCountInput').value = Math.max(1, Math.min(100, val));
   });
 
   document.getElementById('faShowBotSummary').addEventListener('change', () => {

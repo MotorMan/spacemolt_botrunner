@@ -1619,6 +1619,12 @@ const originalTarget = target;
         await bot.exec("battle", { action: "target", target_id: better.id });
         await ctx.sleep(300);
       } else {
+        if (hasAnyBattleEnemies(status, status!.your_side_id)) {
+          ctx.log("combat", `🚨 Only station/creature enemies remain in battle roster — fleeing battle to unlock prize claim`);
+          const fled = await emergencyFleeSpam(ctx, `only station/creature enemies remain`);
+          if (fled) await recloakAfterBattle(ctx, cloakOnStart);
+          return fled;
+        }
         const nearbyEnemy = await acquireEnemyFromNearby(ctx, target.name, maxAttackTier, true);
         if (nearbyEnemy) {
           ctx.log("combat", `🎯 Re-acquired ${nearbyEnemy.name} from nearby scan after target destroyed`);
@@ -1667,6 +1673,12 @@ const originalTarget = target;
         await bot.exec("battle", { action: "target", target_id: better.id });
         await ctx.sleep(300);
       } else if (!better) {
+        if (hasAnyBattleEnemies(status, status!.your_side_id)) {
+          ctx.log("combat", `🚨 Only station/creature enemies remain in battle roster — fleeing battle to unlock prize claim`);
+          const fled = await emergencyFleeSpam(ctx, `only station/creature enemies remain`);
+          if (fled) await recloakAfterBattle(ctx, cloakOnStart);
+          return fled;
+        }
         // Newer server combat code omits the enemy from participants, so pickRealBattleTarget
         // is almost always null. Re-acquire the attacker from the nearby scan and keep
         // fighting instead of falsely declaring victory while we're still being shot.
@@ -1759,6 +1771,12 @@ const originalTarget = target;
           if (errMsg.includes("not in battle") || errMsg.includes("no active battle")) {
             // Bot not registered as engaged - re-acquire enemy and attack
             ctx.log("combat", `⚠️ Advance failed - not registered as engaged, re-acquiring enemy...`);
+            if (hasAnyBattleEnemies(currentStatus, currentStatus.your_side_id)) {
+              ctx.log("combat", `🚨 Only station/creature enemies remain in battle roster — fleeing battle to unlock prize claim`);
+              const fled = await emergencyFleeSpam(ctx, `only station/creature enemies remain`);
+              if (fled) await recloakAfterBattle(ctx, cloakOnStart);
+              return fled;
+            }
             const nearbyEnemy = await acquireEnemyFromNearby(ctx, target.name, maxAttackTier, true);
             if (nearbyEnemy) {
               ctx.log("combat", `🎯 Re-acquired live enemy ${nearbyEnemy.name} - attacking...`);
@@ -2047,6 +2065,21 @@ function pickRealBattleTarget(
 }
 
 /**
+ * Returns true when the battle roster has at least one enemy (opposite side, not destroyed).
+ * Used to distinguish "server omitted enemies from participants" (roster empty → safe to
+ * fall back to get_nearby) from "only non-targetable enemies remain" (roster has stations/
+ * creatures → do NOT fall back to get_nearby, flee instead).
+ */
+function hasAnyBattleEnemies(status: BattleStatus | null | undefined, ourSideId?: number): boolean {
+  if (!status?.participants || status.participants.length === 0) return false;
+  const side = ourSideId !== undefined && status.sides?.some(s => s.side_id === ourSideId)
+    ? ourSideId
+    : status.your_side_id;
+  if (side === undefined || side === null) return false;
+  return status.participants.some(p => p.side_id !== side && !p.is_destroyed);
+}
+
+/**
  * If a Repeater Spool (high-value NPC that can flee) is present as an enemy in
  * the current battle and we are not already targeting it, switch targets to it
  * immediately — before it can escape. Returns the (possibly new) target.
@@ -2277,6 +2310,8 @@ export async function fightJoinedBattle(
       if (better) {
         ctx.log("combat", `Original target ${currentTarget?.name ?? "none"} not in this battle — auto-targeting real enemy ${better.name}`);
         currentTarget = better;
+      } else {
+        currentTarget = null;
       }
     }
   }
@@ -2288,12 +2323,21 @@ export async function fightJoinedBattle(
   // attacking with it silently fails: the bot ends up "in" the battle but never
   // registered as engaged, the server never auto-fires, and the hunter just sits in
   // the outer ring and dies (most visible after a client restart mid-battle).
-  // Always re-acquire the real enemy from get_nearby — preferName keeps the correct
-  // target, and we only switch when a matching live entity is actually visible.
-  const nearbyEnemy = await acquireEnemyFromNearby(ctx, currentTarget?.name, maxAttackTier, onlyNPCs);
-  if (nearbyEnemy) {
-    ctx.log("combat", `Re-acquired enemy from nearby scan: ${nearbyEnemy.name} (id ${nearbyEnemy.id})`);
-    currentTarget = nearbyEnemy;
+  //
+  // Only re-acquire from get_nearby when the roster has NO enemies at all — the
+  // newer server combat code sometimes omits enemies from participants. NEVER pull
+  // a target from outside the battle when the roster already lists enemies: that
+  // target is not an enemy in this battle and the server rejects it with
+  // "Target is not an enemy in this battle."
+  if (!currentTarget) {
+    const hasAnyEnemies = hasAnyBattleEnemies(status, status!.your_side_id);
+    if (!hasAnyEnemies) {
+      const nearbyEnemy = await acquireEnemyFromNearby(ctx, undefined, maxAttackTier, onlyNPCs);
+      if (nearbyEnemy) {
+        ctx.log("combat", `Re-acquired enemy from nearby scan: ${nearbyEnemy.name} (id ${nearbyEnemy.id})`);
+        currentTarget = nearbyEnemy;
+      }
+    }
   }
 
   // How we "engage" depends on whether we're already a battle participant:
@@ -2586,6 +2630,14 @@ let lastBattleTickTime = 0;
           continue;
         }
         if (rosterEnemiesJoined.length === 0) {
+          // rosterEnemiesJoined excludes stations, so length 0 could mean only stations
+          // remain. Do NOT fall back to get_nearby for an out-of-battle target — flee instead.
+          if (hasAnyBattleEnemies(status, status!.your_side_id)) {
+            ctx.log("combat", `🚨 Only station/creature enemies remain in battle roster — fleeing battle to unlock prize claim`);
+            const fled = await emergencyFleeSpam(ctx, `only station/creature enemies remain`);
+            if (fled) await recloakAfterBattle(ctx, cloakOnStart);
+            return fled;
+          }
           const nearbyBraceJoined2 = await acquireEnemyFromNearby(ctx, undefined, maxAttackTier, onlyNPCs);
           if (nearbyBraceJoined2 && nearbyBraceJoined2.id !== currentTarget.id) {
             currentTarget = nearbyBraceJoined2;
@@ -2662,6 +2714,17 @@ let lastBattleTickTime = 0;
           }
         }
       } else if (!better) {
+        // The roster has enemies but they're all non-targetable (stations/creatures).
+        // Do NOT fall back to get_nearby to find a target outside this battle — that
+        // target is not an enemy in this battle and the server rejects it. Flee instead.
+        // Only fall back to get_nearby when the roster is truly empty (server omitted
+        // enemies from participants).
+        if (hasAnyBattleEnemies(status, status!.your_side_id)) {
+          ctx.log("combat", `🚨 Only station/creature enemies remain in battle roster — fleeing battle to unlock prize claim`);
+          const fled = await emergencyFleeSpam(ctx, `only station/creature enemies remain`);
+          if (fled) await recloakAfterBattle(ctx, cloakOnStart);
+          return fled;
+        }
         // Newer server combat code omits enemies from participants, so pickRealBattleTarget
         // is almost always null. Re-acquire the attacker from the nearby scan and actually
         // attack it instead of falsely declaring victory while we're still being shot.
@@ -2702,6 +2765,12 @@ let lastBattleTickTime = 0;
         await bot.exec("battle", { action: "target", target_id: better.id });
         await ctx.sleep(300);
       } else {
+        if (hasAnyBattleEnemies(status, status!.your_side_id)) {
+          ctx.log("combat", `🚨 Only station/creature enemies remain in battle roster — fleeing battle to unlock prize claim`);
+          const fled = await emergencyFleeSpam(ctx, `only station/creature enemies remain`);
+          if (fled) await recloakAfterBattle(ctx, cloakOnStart);
+          return fled;
+        }
         const nearbyEnemy = await acquireEnemyFromNearby(ctx, currentTarget?.name, maxAttackTier, onlyNPCs);
         if (nearbyEnemy) {
           ctx.log("combat", `🎯 Re-acquired ${nearbyEnemy.name} from nearby scan after target destroyed`);

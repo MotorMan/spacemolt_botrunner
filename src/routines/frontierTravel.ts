@@ -442,35 +442,78 @@ export async function travelToSystemSmart(
   if (plan.kind === "normal") {
     const ok = await navigateToSystem(ctx, target, opts);
     if (ok) return true;
-    // Normal navigation failed (no jump-gate route). Fall back to a direct
-    // Pathfinder jump toward the target, then navigate from the landing
-    // system. This handles cases where both systems are classified as
-    // same-side but no jump-gate route actually exists between them.
-    ctx.log("warn", `[frontier] No normal route to ${target} — attempting direct Pathfinder crossing`);
+    // Normal navigation failed — no jump-gate route exists between these
+    // same-side systems. Do NOT blind pathfinder from the current position.
+    // Instead, navigate to the nearest main-network staging hub first, then
+    // pathfinder-jump from there toward the target. Jumping from the wrong
+    // origin strands the ship in the void.
+    ctx.log("warn", `[frontier] No normal route to ${target} — attempting Pathfinder crossing via staging hub`);
+
     await bot.refreshLocation();
     const current = bot.system || from;
+    const currentSys = mapStore.getSystem(current);
+    if (!currentSys?.position) {
+      ctx.log("error", `[frontier] Cannot determine current position — cannot stage Pathfinder crossing`);
+      return false;
+    }
     if (!bot.hasPathfinderDrive) {
       ctx.log("error", `[frontier] Cannot pathfind to ${target} — no Pathfinder Drive fitted`);
       return false;
     }
-    const bearing = mapStore.calculatePathfinderBearing(current, target);
-    if (bearing === null) {
-      ctx.log("error", `[frontier] Cannot calculate pathfinder bearing from ${current} to ${target}`);
+
+    // Find the nearest main-network system to use as the staging hub.
+    const mainHubs = mapStore.getMainNetworkSystems();
+    let nearestHubId: string | null = null;
+    let nearestHubDist = Infinity;
+    for (const hubId of mainHubs) {
+      const hub = mapStore.getSystem(hubId);
+      if (!hub?.position) continue;
+      const dx = hub.position.x - currentSys.position.x;
+      const dy = hub.position.y - currentSys.position.y;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist < nearestHubDist) {
+        nearestHubDist = dist;
+        nearestHubId = hubId;
+      }
+    }
+
+    if (!nearestHubId) {
+      ctx.log("error", `[frontier] No main-network staging hub found — cannot reach ${target}`);
       return false;
     }
-    const originSys = mapStore.getSystem(current);
-    const originPos = originSys?.position ? { x: originSys.position.x, y: originSys.position.y } : null;
+
+    // Navigate normally to the staging hub (this is the correct launch point).
+    const hubReached = await navigateToSystem(ctx, nearestHubId, opts);
+    if (!hubReached) {
+      ctx.log("error", `[frontier] Could not reach staging hub ${nearestHubId} — cannot reach ${target}`);
+      return false;
+    }
+
+    // Pathfinder jump from the staging hub toward the target.
+    await bot.refreshLocation();
+    await bot.refreshShipMods();
+    if (!bot.hasPathfinderDrive) {
+      ctx.log("error", `[frontier] Pathfinder Drive no longer fitted — cannot reach ${target}`);
+      return false;
+    }
+    const bearing = mapStore.calculatePathfinderBearing(nearestHubId, target);
+    if (bearing === null) {
+      ctx.log("error", `[frontier] Cannot calculate Pathfinder bearing from ${nearestHubId} to ${target}`);
+      return false;
+    }
+    const hubSys = mapStore.getSystem(nearestHubId);
+    const originPos = hubSys?.position ? { x: hubSys.position.x, y: hubSys.position.y } : null;
     const jump = await executePathfinderJumpToBearing(ctx, bearing, originPos, {
       waitForCompletion: true,
       targetSystemId: target,
     });
     if (!jump.success) {
-      ctx.log("error", `[frontier] Direct pathfinder jump to ${target} failed`);
+      ctx.log("error", `[frontier] Pathfinder jump from ${nearestHubId} toward ${target} failed`);
       return false;
     }
     await bot.refreshLocation();
     if ((bot.system || "").toLowerCase() === target.toLowerCase()) return true;
-    // Try normal navigation from the landing system
+    // Try normal navigation from the landing system.
     return navigateToSystem(ctx, target, opts);
   }
 

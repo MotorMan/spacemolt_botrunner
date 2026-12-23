@@ -508,33 +508,57 @@ export async function travelToSystemSmart(
 
   if (pfPlan.kind === "normal") {
     // Same-side systems with no normal route between them (e.g. two Frontier
-    // systems in different pockets). Chain two independent Pathfinder crossings
-    // via the main network: current -> exit hub (return mode), then entry hub
-    // -> target (outbound mode). Each leg uses planFrontierRoute's own safe
-    // bearing selection so the exit hub and entry hub are chosen independently
-    // based on what is actually safe and cheap — never a raw "nearest by
-    // distance" pick that could strand the ship.
+    // systems in different pockets). If we have a Pathfinder Drive, navigate
+    // normally within our frontier pocket to the best exit point, then
+    // pathfinder-jump directly to the target — no main-network hub needed.
     if (cfg.enabled && fromFrontier && toFrontier) {
-      ctx.log("warn", `[frontier] Same-side frontier systems with no normal route — chaining Pathfinder crossings via main network`);
+      ctx.log("warn", `[frontier] Same-side frontier systems with no normal route — navigating to Pathfinder exit point, then jumping to ${target}`);
 
       await bot.refreshLocation();
       const currentSysId = bot.system || from;
       const currentSys = mapStore.getSystem(currentSysId);
       if (!currentSys?.position) {
-        ctx.log("error", `[frontier] Cannot determine current position — cannot chain Pathfinder crossings`);
+        ctx.log("error", `[frontier] Cannot determine current position`);
         return false;
       }
 
-      // ── Crossing 1: exit current's frontier pocket → main hub ──
-      const exit = findBestPathfinderExit(currentSysId, blacklist);
-      if (!exit) {
-        ctx.log("error", `[frontier] No safe Pathfinder exit from ${currentSysId} — cannot reach ${target}`);
+      // Collect all frontier systems reachable by normal jumps from current.
+      const component = getFrontierComponent(currentSysId);
+      const targetSys = mapStore.getSystem(target);
+      if (!targetSys?.position) {
+        ctx.log("error", `[frontier] Target ${target} has no position`);
         return false;
       }
 
-      const exitReached = await navigateToSystem(ctx, exit.entry, opts);
+      let bestExit: { systemId: string; bearing: number; cost: number } | null = null;
+      for (const exitSysId of component) {
+        const exitSys = mapStore.getSystem(exitSysId);
+        if (!exitSys?.position) continue;
+        // Normal jumps within frontier pocket to reach this exit point.
+        const frontierPath = mapStore.findRoute(currentSysId, exitSysId, blacklist);
+        if (!frontierPath) continue;
+        const frontierJumps = Math.max(0, frontierPath.length - 1);
+        // Safe pathfinder bearing from this exit point to the target.
+        const safe = mapStore.computeSafePathfinderBearing(exitSysId, target);
+        if (!safe || !safe.safe) continue;
+        const jumpTicks = safe.landing?.ticks ?? Math.ceil(
+          Math.hypot(exitSys.position.x - targetSys.position.x, exitSys.position.y - targetSys.position.y) / 10
+        );
+        const cost = frontierJumps * 60 + jumpTicks * 10;
+        if (!bestExit || cost < bestExit.cost) {
+          bestExit = { systemId: exitSysId, bearing: safe.bearing, cost };
+        }
+      }
+
+      if (!bestExit) {
+        ctx.log("error", `[frontier] No safe Pathfinder exit from ${currentSysId} to ${target}`);
+        return false;
+      }
+
+      // Navigate normally to the exit point within our frontier pocket.
+      const exitReached = await navigateToSystem(ctx, bestExit.systemId, opts);
       if (!exitReached) {
-        ctx.log("error", `[frontier] Could not reach exit POI ${exit.entry} — cannot reach ${target}`);
+        ctx.log("error", `[frontier] Could not reach Pathfinder exit ${bestExit.systemId}`);
         return false;
       }
 
@@ -544,51 +568,20 @@ export async function travelToSystemSmart(
         ctx.log("error", `[frontier] Pathfinder Drive no longer fitted`);
         return false;
       }
-      const exitSys = mapStore.getSystem(exit.entry);
-      const exitJump = await executePathfinderJumpToBearing(ctx, exit.bearing, exitSys?.position ?? null, {
+
+      const exitSys = mapStore.getSystem(bestExit.systemId);
+      const jump = await executePathfinderJumpToBearing(ctx, bestExit.bearing, exitSys?.position ?? null, {
         waitForCompletion: true,
-        targetSystemId: exit.hub,
+        targetSystemId: target,
       });
-      if (!exitJump.success) {
-        ctx.log("error", `[frontier] Pathfinder exit jump from ${exit.entry} to ${exit.hub} failed`);
+      if (!jump.success) {
+        ctx.log("error", `[frontier] Pathfinder jump from ${bestExit.systemId} toward ${target} failed`);
         return false;
       }
       await bot.refreshLocation();
       if ((bot.system || "").toLowerCase() === target.toLowerCase()) return true;
 
-      // ── Crossing 2: main hub → enter target's frontier pocket ──
-      const entry = findBestPathfinderEntry(target, blacklist);
-      if (!entry) {
-        ctx.log("error", `[frontier] No safe Pathfinder entry to ${target} — cannot reach`);
-        return false;
-      }
-
-      if ((bot.system || "").toLowerCase() !== entry.hub.toLowerCase()) {
-        const hubReached = await navigateToSystem(ctx, entry.hub, { ...opts, allowWormholes: true });
-        if (!hubReached) {
-          ctx.log("error", `[frontier] Could not reach entry hub ${entry.hub} — cannot reach ${target}`);
-          return false;
-        }
-      }
-
-      await bot.refreshLocation();
-      await bot.refreshShipMods();
-      if (!bot.hasPathfinderDrive) {
-        ctx.log("error", `[frontier] Pathfinder Drive no longer fitted`);
-        return false;
-      }
-      const entryHubSys = mapStore.getSystem(entry.hub);
-      const entryJump = await executePathfinderJumpToBearing(ctx, entry.bearing, entryHubSys?.position ?? null, {
-        waitForCompletion: true,
-        targetSystemId: entry.entry,
-      });
-      if (!entryJump.success) {
-        ctx.log("error", `[frontier] Pathfinder entry jump from ${entry.hub} to ${entry.entry} failed`);
-        return false;
-      }
-      await bot.refreshLocation();
-
-      // Navigate normally within frontier from entry POI to target.
+      // Navigate normally from landing system to target.
       return navigateToSystem(ctx, target, opts);
     }
     return navigateToSystem(ctx, target, opts);
@@ -602,60 +595,6 @@ export async function travelToSystemSmart(
 
   ctx.log("error", `[frontier] ${pfPlan.kind === "unreachable" ? pfPlan.reason : "route changed"} — aborting frontier travel`);
   return false;
-}
-
-/** Best (entry POI, main hub, bearing) for pathfinder-exiting a frontier system's pocket. */
-function findBestPathfinderExit(
-  systemId: string,
-  blacklist: string[],
-): { entry: string; hub: string; bearing: number; cost: number } | null {
-  const component = getFrontierComponent(systemId);
-  let best: { entry: string; hub: string; bearing: number; cost: number } | null = null;
-  for (const entryId of component) {
-    const entrySys = mapStore.getSystem(entryId);
-    if (!entrySys?.position) continue;
-    const frontierPath = mapStore.findRoute(systemId, entryId, blacklist);
-    if (!frontierPath) continue;
-    const frontierJumps = Math.max(0, frontierPath.length - 1);
-    const hubs = getNearestMainHubs(entrySys.position.x, entrySys.position.y, blacklist, 80);
-    for (const hub of hubs) {
-      const safe = mapStore.computeSafePathfinderBearing(entryId, hub.id);
-      if (!safe || !safe.safe) continue;
-      const jumpTicks = safe.landing?.ticks ?? Math.ceil(hub.distance / 10);
-      const cost = frontierJumps * 60 + jumpTicks * 10;
-      if (!best || cost < best.cost) {
-        best = { entry: entryId, hub: hub.id, bearing: safe.bearing, cost };
-      }
-    }
-  }
-  return best;
-}
-
-/** Best (main hub, entry POI, bearing) for pathfinder-entering a frontier system's pocket. */
-function findBestPathfinderEntry(
-  targetSystemId: string,
-  blacklist: string[],
-): { entry: string; hub: string; bearing: number; cost: number } | null {
-  const component = getFrontierComponent(targetSystemId);
-  let best: { entry: string; hub: string; bearing: number; cost: number } | null = null;
-  for (const entryId of component) {
-    const entrySys = mapStore.getSystem(entryId);
-    if (!entrySys?.position) continue;
-    const frontierPath = mapStore.findRoute(entryId, targetSystemId, blacklist);
-    if (!frontierPath) continue;
-    const frontierJumps = Math.max(0, frontierPath.length - 1);
-    const hubs = getNearestMainHubs(entrySys.position.x, entrySys.position.y, blacklist, 80);
-    for (const hub of hubs) {
-      const safe = mapStore.computeSafePathfinderBearing(hub.id, entryId);
-      if (!safe || !safe.safe) continue;
-      const jumpTicks = safe.landing?.ticks ?? Math.ceil(hub.distance / 10);
-      const cost = frontierJumps * 60 + jumpTicks * 10;
-      if (!best || cost < best.cost) {
-        best = { entry: entryId, hub: hub.id, bearing: safe.bearing, cost };
-      }
-    }
-  }
-  return best;
 }
 
 /** Collect the frontier component (regular-connection reachable) containing `start`. */
@@ -676,25 +615,4 @@ function getFrontierComponent(start: string): string[] {
     }
   }
   return out;
-}
-
-/** Nearest main-network systems to a point, closest first. */
-function getNearestMainHubs(
-  x: number,
-  y: number,
-  blacklist: string[],
-  limit: number,
-): { id: string; name: string; x: number; y: number; distance: number }[] {
-  const bl = new Set(blacklist.map((s) => s.toLowerCase()));
-  const out: { id: string; name: string; x: number; y: number; distance: number }[] = [];
-  for (const sys of mapStore.getSystems()) {
-    if (!sys.position || typeof sys.position.x !== "number" || typeof sys.position.y !== "number") continue;
-    if (mapStore.isFrontierSystem(sys.id) && !mapStore.isFrontierSystemJumpGateReachable?.(sys.id)) continue;
-    if (bl.has(sys.id.toLowerCase())) continue;
-    const dx = sys.position.x - x;
-    const dy = sys.position.y - y;
-    out.push({ id: sys.id, name: sys.name || sys.id, x: sys.position.x, y: sys.position.y, distance: Math.sqrt(dx * dx + dy * dy) });
-  }
-  out.sort((a, b) => a.distance - b.distance);
-  return out.slice(0, limit);
 }

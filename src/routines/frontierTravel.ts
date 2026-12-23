@@ -6,6 +6,7 @@ import {
   type FrontierTravelConfig,
   type FrontierRoutePlan,
 } from "./frontierPlanner.js";
+import { executePathfinderJumpToBearing } from "./pathfinder.js";
 
 export {
   planFrontierRoute,
@@ -439,6 +440,37 @@ export async function travelToSystemSmart(
   const plan = planFrontierRoute(from, target, blacklist, cfg);
 
   if (plan.kind === "normal") {
+    const ok = await navigateToSystem(ctx, target, opts);
+    if (ok) return true;
+    // Normal navigation failed (no jump-gate route). Fall back to a direct
+    // Pathfinder jump toward the target, then navigate from the landing
+    // system. This handles cases where both systems are classified as
+    // same-side but no jump-gate route actually exists between them.
+    ctx.log("warn", `[frontier] No normal route to ${target} — attempting direct Pathfinder crossing`);
+    await bot.refreshLocation();
+    const current = bot.system || from;
+    if (!bot.hasPathfinderDrive) {
+      ctx.log("error", `[frontier] Cannot pathfind to ${target} — no Pathfinder Drive fitted`);
+      return false;
+    }
+    const bearing = mapStore.calculatePathfinderBearing(current, target);
+    if (bearing === null) {
+      ctx.log("error", `[frontier] Cannot calculate pathfinder bearing from ${current} to ${target}`);
+      return false;
+    }
+    const originSys = mapStore.getSystem(current);
+    const originPos = originSys?.position ? { x: originSys.position.x, y: originSys.position.y } : null;
+    const jump = await executePathfinderJumpToBearing(ctx, bearing, originPos, {
+      waitForCompletion: true,
+      targetSystemId: target,
+    });
+    if (!jump.success) {
+      ctx.log("error", `[frontier] Direct pathfinder jump to ${target} failed`);
+      return false;
+    }
+    await bot.refreshLocation();
+    if ((bot.system || "").toLowerCase() === target.toLowerCase()) return true;
+    // Try normal navigation from the landing system
     return navigateToSystem(ctx, target, opts);
   }
 

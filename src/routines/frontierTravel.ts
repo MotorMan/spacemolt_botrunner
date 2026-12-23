@@ -467,10 +467,9 @@ export async function travelToSystemSmart(
   const pfCfg: FrontierTravelConfig = { ...cfg, jumpThreshold: -1 };
   let pfPlan = planFrontierRoute(current, target, blacklist, pfCfg);
 
-  // If nothing is reachable within the configured limits, relax them so we can
-  // always find a crossing home instead of getting stranded in the frontier.
-  // Also relax when crossing TO a frontier system (e.g. POI ambush) if the
-  // initial plan failed due to limits — the map may not be fully loaded yet.
+  // If nothing is reachable within the configured limits, relax jump count so
+  // we can still find a crossing home — but keep a hard jump-time ceiling so we
+  // never accept a 30+ minute Pathfinder hop that will strand the ship mid-void.
   const fromFrontier = mapStore.isFrontierSystem(from);
   const toFrontier = mapStore.isFrontierSystem(target);
   const crossingFrontierGap = fromFrontier !== toFrontier;
@@ -478,7 +477,7 @@ export async function travelToSystemSmart(
     const relaxed = planFrontierRoute(current, target, blacklist, {
       ...pfCfg,
       maxJumps: Number.MAX_SAFE_INTEGER,
-      maxJumpMinutes: Number.MAX_SAFE_INTEGER,
+      maxJumpMinutes: 45, // hard ceiling: no Pathfinder hop over 45 minutes
     });
     if (relaxed.kind === "pathfinder") {
       ctx.log("warn", "[frontier] No route within limits — using a relaxed (longer) crossing to avoid being stranded");
@@ -510,18 +509,21 @@ export async function travelToSystemSmart(
     // Same-side systems with no normal route between them (e.g. two Frontier
     // systems in different pockets). Follow the exact pathfinder procedure:
     //
-    // 1. Look up target system position from map.json.
-    // 2. Find all systems within ~150 tick pathfinder range of the target.
-    // 3. Sort by distance to target (closest first).
-    // 4. For each candidate, check if reachable by normal jumps (find_route).
-    // 5. Navigate to the first reachable candidate, then pathfinder-jump to target.
+    // Outbound (current -> target):
+    //   1. Look up target system position from map.json.
+    //   2. Find all systems within ~150 tick pathfinder range of the target.
+    //   3. Sort by distance to target (closest first).
+    //   4. For each candidate, check if reachable by normal jumps (find_route).
+    //   5. Navigate to the first reachable candidate, then pathfinder-jump to target.
     //
-    // Return home is the same procedure with home as the "target" — find a
-    // system within pathfinder range of home that is reachable by normal jumps
-    // (including faction jump gate links), pathfinder-jump there, then normal
-    // jump home.
+    // Return home (target -> current, reversed):
+    //   1. Look up current system position from map.json.
+    //   2. Find all systems within ~150 tick pathfinder range of current.
+    //   3. Sort by distance to current (closest first).
+    //   4. For each candidate, check if it can reach target by normal jumps.
+    //   5. Pathfinder-jump from current to candidate, then navigate to target.
     if (cfg.enabled && fromFrontier && toFrontier) {
-      ctx.log("warn", `[frontier] Same-side frontier systems with no normal route — finding Pathfinder exit point near ${target}`);
+      ctx.log("warn", `[frontier] Same-side frontier systems with no normal route — finding Pathfinder jump point`);
 
       await bot.refreshLocation();
       const currentSysId = bot.system || from;
@@ -540,73 +542,81 @@ export async function travelToSystemSmart(
       // Max pathfinder distance: ~150 ticks * 10 GU/tick = ~1500 GU.
       const MAX_PF_DISTANCE = 1500;
 
-      // Collect all systems within pathfinder range of the target.
-      const candidates: { systemId: string; distance: number }[] = [];
-      const allSystems = mapStore.getSystems();
-      for (const sys of allSystems) {
-        if (!sys.position || typeof sys.position.x !== "number" || typeof sys.position.y !== "number") continue;
-        if (sys.id.toLowerCase() === targetSys.id.toLowerCase()) continue;
-        const dx = sys.position.x - targetSys.position.x;
-        const dy = sys.position.y - targetSys.position.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist > MAX_PF_DISTANCE) continue;
-        candidates.push({ systemId: sys.id, distance: dist });
+      // ── Helper: collect systems within pathfinder range of an anchor ──
+      const collectCandidates = (anchorSysId: string): { systemId: string; distance: number }[] => {
+        const anchor = mapStore.getSystem(anchorSysId);
+        if (!anchor?.position) return [];
+        const out: { systemId: string; distance: number }[] = [];
+        for (const sys of mapStore.getSystems()) {
+          if (!sys.position || typeof sys.position.x !== "number" || typeof sys.position.y !== "number") continue;
+          if (sys.id.toLowerCase() === anchorSysId.toLowerCase()) continue;
+          const dist = Math.hypot(sys.position.x - anchor.position.x, sys.position.y - anchor.position.y);
+          if (dist > MAX_PF_DISTANCE) continue;
+          out.push({ systemId: sys.id, distance: dist });
+        }
+        out.sort((a, b) => a.distance - b.distance);
+        return out;
+      };
+
+      // ── Helper: try a single candidate — navigate to it, then pathfinder jump ──
+      const tryCandidate = async (
+        candidate: string,
+        fromSysId: string,
+        toSysId: string,
+      ): Promise<boolean> => {
+        const route = mapStore.findRoute(fromSysId, candidate, blacklist);
+        if (!route || route.length < 2) return false;
+        const reached = await navigateToSystem(ctx, candidate, opts);
+        if (!reached) return false;
+        await bot.refreshLocation();
+        await bot.refreshShipMods();
+        if (!bot.hasPathfinderDrive) return false;
+        const candSys = mapStore.getSystem(candidate);
+        const bearing = mapStore.calculatePathfinderBearing(candidate, toSysId);
+        if (bearing === null) return false;
+        ctx.log("travel", `[frontier] Pathfinder jump at bearing ${bearing.toFixed(2)}° from ${candidate} toward ${toSysId}`);
+        const jump = await executePathfinderJumpToBearing(ctx, bearing, candSys?.position ?? null, {
+          waitForCompletion: true,
+          targetSystemId: toSysId,
+        });
+        if (!jump.success) return false;
+        await bot.refreshLocation();
+        if ((bot.system || "").toLowerCase() === toSysId.toLowerCase()) return true;
+        return navigateToSystem(ctx, toSysId, opts);
+      };
+
+      // ── Pattern 1 (outbound): exit point near target ──
+      // Navigate current → exit point (near target), then pathfinder jump exit point → target.
+      const targetCandidates = collectCandidates(target);
+      for (const cand of targetCandidates) {
+        const ok = await tryCandidate(cand.systemId, currentSysId, target);
+        if (ok) return true;
       }
 
-      // Sort closest first.
-      candidates.sort((a, b) => a.distance - b.distance);
-
-      let exitSystem: string | null = null;
-      for (const cand of candidates) {
-        // Check if this candidate is reachable by normal jumps (find_route).
-        const route = mapStore.findRoute(currentSysId, cand.systemId, blacklist);
+      // ── Pattern 2 (return): entry point near current ──
+      // Pathfinder jump current → entry point (near current), then navigate entry point → target.
+      const currentCandidates = collectCandidates(currentSysId);
+      for (const cand of currentCandidates) {
+        const route = mapStore.findRoute(cand.systemId, target, blacklist);
         if (!route || route.length < 2) continue;
-        exitSystem = cand.systemId;
-        break;
+        await bot.refreshLocation();
+        await bot.refreshShipMods();
+        if (!bot.hasPathfinderDrive) return false;
+        const bearing = mapStore.calculatePathfinderBearing(currentSysId, cand.systemId);
+        if (bearing === null) continue;
+        ctx.log("travel", `[frontier] Pathfinder jump at bearing ${bearing.toFixed(2)}° from ${currentSysId} toward ${cand.systemId}`);
+        const jump = await executePathfinderJumpToBearing(ctx, bearing, currentSys?.position ?? null, {
+          waitForCompletion: true,
+          targetSystemId: cand.systemId,
+        });
+        if (!jump.success) continue;
+        await bot.refreshLocation();
+        if ((bot.system || "").toLowerCase() === target.toLowerCase()) return true;
+        return navigateToSystem(ctx, target, opts);
       }
 
-      if (!exitSystem) {
-        ctx.log("error", `[frontier] No Pathfinder exit system near ${target} reachable by normal jumps`);
-        return false;
-      }
-
-      ctx.log("warn", `[frontier] Pathfinder exit point: ${exitSystem} (${candidates.find(c => c.systemId === exitSystem)?.distance.toFixed(0)} GU from ${target})`);
-
-      // Navigate normally to the exit system.
-      const exitReached = await navigateToSystem(ctx, exitSystem, opts);
-      if (!exitReached) {
-        ctx.log("error", `[frontier] Could not reach Pathfinder exit ${exitSystem}`);
-        return false;
-      }
-
-      await bot.refreshLocation();
-      await bot.refreshShipMods();
-      if (!bot.hasPathfinderDrive) {
-        ctx.log("error", `[frontier] Pathfinder Drive no longer fitted`);
-        return false;
-      }
-
-      const exitSys = mapStore.getSystem(exitSystem);
-      const bearing = mapStore.calculatePathfinderBearing(exitSystem, target);
-      if (bearing === null) {
-        ctx.log("error", `[frontier] Cannot calculate Pathfinder bearing from ${exitSystem} to ${target}`);
-        return false;
-      }
-
-      ctx.log("travel", `[frontier] Pathfinder jump at bearing ${bearing.toFixed(2)}° from ${exitSystem} toward ${target}`);
-      const jump = await executePathfinderJumpToBearing(ctx, bearing, exitSys?.position ?? null, {
-        waitForCompletion: true,
-        targetSystemId: target,
-      });
-      if (!jump.success) {
-        ctx.log("error", `[frontier] Pathfinder jump from ${exitSystem} toward ${target} failed`);
-        return false;
-      }
-      await bot.refreshLocation();
-      if ((bot.system || "").toLowerCase() === target.toLowerCase()) return true;
-
-      // Navigate normally from landing system to target.
-      return navigateToSystem(ctx, target, opts);
+      ctx.log("error", `[frontier] No Pathfinder jump point found between ${currentSysId} and ${target}`);
+      return false;
     }
     return navigateToSystem(ctx, target, opts);
   }

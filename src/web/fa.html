@@ -122,7 +122,7 @@
       <option value="">event type</option>
     </select>
     <input type="number" id="faStartPageInput" value="1" min="1" style="width:50px;background:#000;color:#fff;border:1px solid var(--border);padding:6px 6px;border-radius:4px;font-size:13px;text-align:center;" title="Start page">
-    <input type="number" id="faPageCountInput" value="1" min="1" max="10" style="width:50px;background:#000;color:#fff;border:1px solid var(--border);padding:6px 6px;border-radius:4px;font-size:13px;text-align:center;" title="Number of pages">
+    <input type="number" id="faPageCountInput" value="1" min="1" max="100" style="width:50px;background:#000;color:#fff;border:1px solid var(--border);padding:6px 6px;border-radius:4px;font-size:13px;text-align:center;" title="Number of pages">
     <button id="faLoadBtn" onclick="loadActionLog()">Load Log</button>
     <button id="faLoadPagesBtn" onclick="loadMultiplePages()">Load Pages</button>
     <label style="font-size:12px;color:var(--text-dim);display:flex;align-items:center;gap:4px;"><input type="checkbox" id="faLoadAllBots" style="width:14px;height:14px;">Load all bots</label>
@@ -655,10 +655,10 @@
         if (/(^|[^a-z])(sell|sold|received|earned|reward|income|gain)/i.test(text)) {
           return amt;
         }
-        if (/(maintenance_paid|listing_fee_earned|station_revenue|rent_received|facility_rented|deposit)$/i.test(ev) || /(revenue|deposit|rented)$/i.test(ev)) {
+        if (/(listing_fee_earned|station_revenue|rent_received|facility_rented|deposit)$/i.test(ev) || /(revenue|deposit|rented)$/i.test(ev)) {
           return amt;
         }
-        if (/(^|[^a-z])(buy|bought|purchase|purchased|spent|withdraw|cost|fee)/i.test(text) || /(paid|withdraw|cost|fee|refuel)$/i.test(ev)) {
+        if (/(^|[^a-z])(buy|bought|purchase|purchased|spent|withdraw|cost|fee)/i.test(text) || /(paid|withdraw|cost|fee|maintenance|refuel|upkeep)$/i.test(ev)) {
           return -amt;
         }
       }

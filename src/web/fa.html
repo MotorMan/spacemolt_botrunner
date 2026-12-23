@@ -645,11 +645,6 @@
     });
   }
 
-  // Pull credits from summary text first, since it explicitly states
-  // direction ("Earned 9753 credits" vs "Facility rent: 58 credits"). The
-  // structured d.credits field is unreliable for faction events (stored with
-  // the opposite sign from what the summary says), so only use it as a
-  // fallback when the summary gives no clear signal.
   function extractCredits(e, d, summary, eventType) {
     const text = String(summary || '');
     const ev = String(eventType || '').toLowerCase();
@@ -657,14 +652,15 @@
     if (m) {
       const amt = parseInt(m[1].replace(/,/g, ''), 10);
       if (!isNaN(amt) && amt > 0) {
-        if (/(^|[^a-z])(buy|bought|purchase|purchased|spent|withdraw|paid|cost|fee)/i.test(text) || /(paid|withdraw|cost|fee|maintenance|refuel)$/i.test(ev)) {
-          return -amt;
-        }
-        if (/(^|[^a-z])(sell|sold|received|earned|reward|income|gain)/i.test(text) || /(revenue|deposit|listing_fee|rented)$/i.test(ev)) {
+        if (/(^|[^a-z])(sell|sold|received|earned|reward|income|gain)/i.test(text)) {
           return amt;
         }
-        // Summary has an amount but no clear direction word — fall through
-        // to structured fields as a last resort.
+        if (/(maintenance_paid|listing_fee_earned|station_revenue|rent_received|facility_rented|deposit)$/i.test(ev) || /(revenue|deposit|rented)$/i.test(ev)) {
+          return amt;
+        }
+        if (/(^|[^a-z])(buy|bought|purchase|purchased|spent|withdraw|cost|fee)/i.test(text) || /(paid|withdraw|cost|fee|refuel)$/i.test(ev)) {
+          return -amt;
+        }
       }
     }
     if (typeof d.credits === 'number') return d.credits;

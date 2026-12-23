@@ -1717,18 +1717,32 @@
           </header>
 
           <form id="diplomacyAmendTermsForm" onsubmit="event.preventDefault(); amendTreatyTermsFromPanel()" style="display: flex; flex-direction: column; gap: 16px;">
-            <label style="display: flex; flex-direction: column; gap: 6px;">
-              <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Target Treaty UUID *</span>
-              <input type="text" id="dipAmendTermsUuid" placeholder="Treaty UUID (required)" style="
-                padding: 10px 14px;
+            <div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px;">
+              <label style="flex: 1; min-width: 220px; display: flex; flex-direction: column; gap: 4px;">
+                <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">Target Treaty UUID *</span>
+                <input type="text" id="dipAmendTermsUuid" placeholder="Enter 36-character treaty UUID..." style="
+                  width: 100%;
+                  padding: 10px 14px;
+                  border-radius: 8px;
+                  background: var(--bg-input);
+                  border: 1px solid var(--border);
+                  color: var(--text);
+                  font-family: monospace;
+                  font-size: 13px;
+                " required>
+              </label>
+              <button id="dipAmendTermsLoadBtn" onclick="loadExistingAmendTerms(document.getElementById('dipAmendTermsUuid').value.trim())" disabled style="
+                padding: 10px 18px;
                 border-radius: 8px;
-                background: var(--bg-input);
-                border: 1px solid var(--border);
-                color: var(--text);
-                font-family: monospace;
+                background: var(--accent);
+                border: none;
+                color: #fff;
                 font-size: 13px;
-              " required>
-            </label>
+                font-weight: 500;
+                cursor: pointer;
+                white-space: nowrap;
+              ">Load Existing Terms</button>
+            </div>
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px;">
               <label style="display: flex; flex-direction: column; gap: 6px;">
                 <span style="font-size: 12px; font-weight: 500; color: var(--text-bright);">New Name</span>
@@ -1788,7 +1802,7 @@
               </label>
             </div>
             <div style="font-size: 11px; color: var(--text-dim); padding: 8px; background: var(--bg-input); border-radius: 6px; border: 1px solid var(--border);">
-              Leave fields blank to keep current values. Select clauses to replace all current clauses.
+              Pre-load the treaty's existing terms with the button above, then change only what you need. Blank fields keep current values; selecting clauses replaces all current clauses with your selection.
             </div>
             <div id="dipAmendTermsClauses" style="display: flex; flex-direction: column; gap: 8px;">
               <!-- Clause builders will be inserted here by JS -->
@@ -3131,6 +3145,103 @@
       }
     }
 
+    function fillAmendClauseField(type, field, value) {
+      const prefix = 'dipAmendTerms';
+      if (value === undefined || value === null) return;
+      const id = prefix + '-' + type + '-' + field;
+      const el = document.getElementById(id);
+      if (!el) return;
+
+      if (field === 'services') {
+        const list = Array.isArray(value) ? value : [];
+        for (const s of DIPLOMACY_SERVICE_LIST) {
+          const cb = document.getElementById(prefix + '-' + type + '-svc-' + s);
+          if (cb) cb.checked = list.includes(s);
+        }
+        return;
+      }
+      if (field === 'right') {
+        const sel = el;
+        const list = Array.isArray(value) ? value : [value];
+        for (const o of sel.options) o.selected = list.includes(o.value);
+        return;
+      }
+      if (field === 'laws' || field === 'law_schedule') {
+        el.value = Array.isArray(value) ? JSON.stringify(value) : String(value);
+        return;
+      }
+      if (Array.isArray(value)) {
+        el.value = value.join(', ');
+        return;
+      }
+      el.value = value;
+    }
+
+    async function loadExistingAmendTerms(uuid) {
+      if (!uuid) return alert('Enter a treaty UUID');
+      if (!diplomacySelectedBot) return alert('Select a bot first');
+
+      const btn = document.getElementById('dipAmendTermsLoadBtn');
+      const orig = btn ? btn.textContent : '';
+      if (btn) { btn.disabled = true; btn.textContent = 'Loading…'; }
+
+      try {
+        const res = await fetch('/api/faction/diplomacy?view=1', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: diplomacySelectedBot, treaty_id: uuid })
+        });
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+        const t = data.treaty;
+        if (!t) throw new Error('Treaty not found');
+
+        // Rebuild clause UI so all field elements exist, then fill them.
+        buildClauseUI('dipAmendTerms', 'amend_terms');
+
+        // Simple scalar fields
+        const nameEl = document.getElementById('dipAmendTermsName');
+        if (nameEl) nameEl.value = t.name || '';
+
+        const durEl = document.getElementById('dipAmendTermsDuration');
+        if (durEl && Number.isInteger(t.duration_days) && t.duration_days > 0) {
+          durEl.value = t.duration_days;
+        }
+
+        const preEl = document.getElementById('dipAmendTermsPreamble');
+        if (preEl) preEl.value = t.preamble || '';
+
+        const cloEl = document.getElementById('dipAmendTermsClosing');
+        if (cloEl) cloEl.value = t.closing || '';
+
+        const pubEl = document.getElementById('dipAmendTermsPublic');
+        if (pubEl) pubEl.checked = !!t.public;
+
+        const keepEl = document.getElementById('dipAmendTermsKeepEnd');
+        if (keepEl) keepEl.checked = !!t.ends_at;
+
+        // Clauses: check boxes, show fields, and fill per-field values.
+        const clauses = Array.isArray(t.clauses) ? t.clauses : [];
+        for (const c of clauses) {
+          const type = c.type;
+          const cb = document.getElementById('dipAmendTerms-cb-' + type);
+          if (cb) {
+            cb.checked = true;
+            const div = document.getElementById('dipAmendTerms-fields-' + type);
+            if (div) div.style.display = 'block';
+          }
+          for (const f of (DIPLOMACY_CLAUSE_FIELD_MAP[type] || [])) {
+            fillAmendClauseField(type, f, c[f]);
+          }
+        }
+      } catch (e) {
+        console.error('Failed to load existing terms:', e);
+        alert('Failed to load existing terms: ' + e.message);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = orig; }
+      }
+    }
+
     async function amendTreatyTermsFromPanel() {
       if (!diplomacySelectedBot) return alert('Select a bot first');
       const clauses = collectClauses('dipAmendTerms');
@@ -3327,6 +3438,15 @@
       if (uuidInput) {
         uuidInput.addEventListener('keydown', (e) => {
           if (e.key === 'Enter') lookupTreatyByUuid();
+        });
+      }
+
+      // Enable load-existing-terms button only when a UUID is typed
+      const amendUuid = document.getElementById('dipAmendTermsUuid');
+      const amendLoad = document.getElementById('dipAmendTermsLoadBtn');
+      if (amendUuid && amendLoad) {
+        amendUuid.addEventListener('input', () => {
+          amendLoad.disabled = !amendUuid.value.trim();
         });
       }
 

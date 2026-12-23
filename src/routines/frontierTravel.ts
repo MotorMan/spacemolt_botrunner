@@ -7,6 +7,7 @@ import {
   type FrontierRoutePlan,
 } from "./frontierPlanner.js";
 import { executePathfinderJumpToBearing } from "./pathfinder.js";
+import { simulatePathfinderLanding, PATHFINDER_SPEED } from "../pathfinder.js";
 
 export {
   planFrontierRoute,
@@ -531,6 +532,7 @@ export async function travelToSystemSmart(
       }
 
       let bestExit: { systemId: string; bearing: number; cost: number } | null = null;
+      const allPositions = mapStore.getAllSystemPositions?.();
       for (const exitSysId of component) {
         const exitSys = mapStore.getSystem(exitSysId);
         if (!exitSys?.position) continue;
@@ -538,15 +540,24 @@ export async function travelToSystemSmart(
         const frontierPath = mapStore.findRoute(currentSysId, exitSysId, blacklist);
         if (!frontierPath) continue;
         const frontierJumps = Math.max(0, frontierPath.length - 1);
-        // Safe pathfinder bearing from this exit point to the target.
-        const safe = mapStore.computeSafePathfinderBearing(exitSysId, target);
-        if (!safe || !safe.safe) continue;
-        const jumpTicks = safe.landing?.ticks ?? Math.ceil(
-          Math.hypot(exitSys.position.x - targetSys.position.x, exitSys.position.y - targetSys.position.y) / 10
+        // Pathfinder bearing from this exit point toward the target (just the bearing,
+        // not requiring exact landing — pathfinder jumps land wherever they land).
+        const bearing = mapStore.calculatePathfinderBearing(exitSysId, target);
+        if (bearing === null) continue;
+        // Simulate landing to estimate flight time for cost ranking.
+        const landing = allPositions
+          ? simulatePathfinderLanding(
+              { id: exitSysId, x: exitSys.position.x, y: exitSys.position.y, name: exitSys.name },
+              bearing,
+              allPositions
+            )
+          : null;
+        const jumpTicks = landing?.ticks ?? Math.ceil(
+          Math.hypot(exitSys.position.x - targetSys.position.x, exitSys.position.y - targetSys.position.y) / PATHFINDER_SPEED
         );
         const cost = frontierJumps * 60 + jumpTicks * 10;
         if (!bestExit || cost < bestExit.cost) {
-          bestExit = { systemId: exitSysId, bearing: safe.bearing, cost };
+          bestExit = { systemId: exitSysId, bearing, cost };
         }
       }
 

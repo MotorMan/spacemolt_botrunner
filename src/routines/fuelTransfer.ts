@@ -184,6 +184,8 @@ interface FuelTransportSettings {
   pathfinderJumpTimeLimitMin?: number;
   homeSystem?: string;
   homeStation?: string;
+  /** Keep at least this much fuel (in tank-fuel points) in cargo cells for trips. 0 = disabled. */
+  fuelCellReserve: number;
 }
 
 function normalizeStationConfig(
@@ -271,6 +273,7 @@ function getFuelTransportSettings(username?: string): FuelTransportSettings {
     pathfinderJumpTimeLimitMin: (t.pathfinderJumpTimeLimitMin as number) ?? 15,
     homeSystem: (botOverrides.homeSystem as string) || (general.factionStorageSystem as string) || "",
     homeStation: (botOverrides.homeStation as string) || (general.factionStorageStation as string) || "",
+    fuelCellReserve: (t.fuelCellReserve as number) || 0,
   };
 }
 
@@ -886,7 +889,7 @@ export const fuelTransportRoutine: Routine = async function* (ctx: RoutineContex
             allAtTarget = false;
             deliveriesAttempted++;
 
-            const batchResult = await deliverBatchToStation(ctx, bot, loadoutNeeds, remoteStationId, destSystem, homeSystem, homeStation, safetyOpts, config);
+            const batchResult = await deliverBatchToStation(ctx, bot, loadoutNeeds, remoteStationId, destSystem, homeSystem, homeStation, safetyOpts, config, settings.fuelCellReserve);
             if (bot.state !== "running") { ctx.log("system", "Stopping"); return; }
             const deliveredAnything = batchResult.some(r => r.deposited && r.qty > 0);
             if (deliveredAnything) {
@@ -946,7 +949,7 @@ export const fuelTransportRoutine: Routine = async function* (ctx: RoutineContex
         if (neededItems.length > 0) {
           allAtTarget = false;
           deliveriesAttempted++;
-          const batchResult = await deliverBatchToStation(ctx, bot, neededItems, remoteStationId, destSystem, homeSystem, homeStation, safetyOpts, config);
+          const batchResult = await deliverBatchToStation(ctx, bot, neededItems, remoteStationId, destSystem, homeSystem, homeStation, safetyOpts, config, settings.fuelCellReserve);
           if (bot.state !== "running") { ctx.log("system", "Stopping"); return; }
           if (batchResult.some(r => r.deposited && r.qty > 0)) {
             lastTransferFailure.delete(remoteStationId);
@@ -988,7 +991,8 @@ async function deliverBatchToStation(
   homeSystem: string,
   homeStation: string,
   safetyOpts: SafetyOpts,
-  stationConfig: FuelTransportStationConfig
+  stationConfig: FuelTransportStationConfig,
+  fuelCellReserve: number
 ): Promise<Array<{ deposited: boolean; itemId: string; qty: number }>> {
   const results: Array<{ deposited: boolean; itemId: string; qty: number }> = [];
   const botUsername = bot.username;
@@ -1050,6 +1054,20 @@ async function deliverBatchToStation(
   // loading new items, so a full hold never blocks a fresh delivery.
   await depositCargoAtHome(ctx, bot, homeStation);
   await bot.refreshCargo();
+
+  // Reserve fuel cells for the trip before loading delivery cargo, so reserve
+  // cells take priority for cargo space and delivery cargo uses what remains.
+  if (fuelCellReserve && fuelCellReserve > 0) {
+    const reserve = await ensureFuelCellReserve(ctx, {
+      fuelNeeded: fuelCellReserve,
+      reason: `fuel transport trip to ${destSystem}`,
+      allowBuy: true,
+    });
+    if (reserve.ok) {
+      ctx.log("fuel", `Fuel reserve for trip to ${destSystem}: ${reserve.fuel} fuel in ${reserve.cells} cell(s), spent ${reserve.spent}cr`);
+    }
+    await bot.refreshCargo();
+  }
 
   const loadPlan: FtLoadPlanItem[] = [];
   let plannedUsage = 0;

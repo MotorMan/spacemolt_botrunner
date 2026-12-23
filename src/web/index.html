@@ -40267,6 +40267,7 @@ repeaterDesiredFuelCells:
         const pfJumpTimeLimitMin = ft.pathfinderJumpTimeLimitMin ?? 15;
         const ftHomeSystem = ft.homeSystem || "";
         const ftHomeStation = ft.homeStation || "";
+        const ftFuelCellReserve = ft.fuelCellReserve ?? 0;
 
         const general = settings.general || {};
         const generalSystem = general.factionStorageSystem || "";
@@ -40619,6 +40620,14 @@ repeaterDesiredFuelCells:
         <input type="number" id="set-ft-pfJumpTimeLimitMin" min="1" max="120" value="${pfJumpTimeLimitMin}">
       </div>
 
+      <div class="setting-row">
+        <div>
+          <div class="setting-label">Fuel Cell Reserve (fuel points)</div>
+          <div class="setting-hint">Keep at least this much fuel in cargo cells for each trip (e.g. 200 = 2 military cells). Sourced from home faction storage before departure. 0 = disabled.</div>
+        </div>
+        <input type="number" id="set-ft-fuelCellReserve" min="0" value="${ftFuelCellReserve}">
+      </div>
+
       <div class="settings-save-bar">
         <button class="sm" onclick="loadFuelTransferLoadouts(); rerenderCurrentSettings()">Refresh</button>
         <button class="primary" onclick="saveFuelTransportSettings()">Save Settings</button>
@@ -40806,6 +40815,8 @@ repeaterDesiredFuelCells:
           homeStation:
             (document.getElementById("set-ft-homeStation")?.value || "").trim() ||
             "",
+          fuelCellReserve:
+            parseInt(document.getElementById("set-ft-fuelCellReserve")?.value) || 0,
         };
         send({ type: "saveSettings", routine: "fuel_transport", settings: s });
         settings.fuel_transport = s;

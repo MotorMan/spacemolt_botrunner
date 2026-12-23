@@ -635,7 +635,12 @@
     return arr.map((e, i) => {
       const category = e.category || e.cat || e.type || 'unknown';
       const timestamp = e.created_at || e.timestamp || e.time || e.ts || '';
-      const eventType = e.event_type || e.action || e.subtype || e.event || '';
+      const eventTypeRaw = e.event_type || e.action || e.subtype || e.event || '';
+      // Server prefixes event types with the category (e.g. "faction.maintenance_paid").
+      // Strip the prefix so filtering/dropdowns match EVENT_TYPES (unprefixed names).
+      const eventType = eventTypeRaw && category !== 'unknown' && eventTypeRaw.startsWith(category + '.')
+        ? eventTypeRaw.slice(category.length + 1)
+        : eventTypeRaw;
       const summary = e.summary || e.message || e.msg || e.description || '';
       const d = e.data || {};
       const credits = extractCredits(e, d, summary, eventType);
@@ -649,24 +654,36 @@
     const text = String(summary || '');
     const ev = String(eventType || '').toLowerCase();
     const m = text.match(/\(([\d,]+)\s*credits?\)/i) || text.match(/([\d,]+)\s*credits?/i);
+    let amt = null;
     if (m) {
-      const amt = parseInt(m[1].replace(/,/g, ''), 10);
-      if (!isNaN(amt) && amt > 0) {
-        if (/(^|[^a-z])(sell|sold|received|earned|reward|income|gain)/i.test(text)) {
-          return amt;
-        }
-        if (/(listing_fee_earned|station_revenue|rent_received|facility_rented|deposit)$/i.test(ev) || /(revenue|deposit|rented)$/i.test(ev)) {
-          return amt;
-        }
-        if (/(^|[^a-z])(buy|bought|purchase|purchased|spent|withdraw|cost|fee)/i.test(text) || /(paid|withdraw|cost|fee|maintenance|refuel|upkeep)$/i.test(ev)) {
-          return -amt;
-        }
-      }
+      amt = parseInt(m[1].replace(/,/g, ''), 10);
     }
+    if (amt == null || isNaN(amt) || amt <= 0) {
+      if (typeof d.credits === 'number') amt = Math.abs(d.credits);
+      else if (typeof d.total_cost === 'number') amt = d.total_cost;
+      else if (typeof d.cost === 'number') amt = d.cost;
+      if (amt == null || isNaN(amt) || amt <= 0) return 0;
+    }
+
+    // Known income event types — always positive (money TO us)
+    if (/(listing_fee_earned|station_revenue|rent_received|facility_rented|deposit)$/i.test(ev) || /(revenue|deposit|rented)$/i.test(ev)) {
+      return amt;
+    }
+    // Known expense event types — always negative (money WE pay)
+    if (/(maintenance_paid|gate_upkeep|rent_paid|refuel|upkeep|withdraw)$/i.test(ev)) {
+      return -amt;
+    }
+    // Positive text words → positive
+    if (/(^|[^a-z])(sell|sold|received|earned|reward|income|gain)/i.test(text)) {
+      return amt;
+    }
+    // Negative text words → negative
+    if (/(^|[^a-z])(buy|bought|purchase|purchased|spent|withdraw|cost|fee)/i.test(text)) {
+      return -amt;
+    }
+    // Unknown — trust structured d.credits sign
     if (typeof d.credits === 'number') return d.credits;
-    if (typeof d.total_cost === 'number') return -d.total_cost;
-    if (typeof d.cost === 'number') return -d.cost;
-    return 0;
+    return amt;
   }
 
   function ingestEntries(entries, skipRender = false) {

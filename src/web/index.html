@@ -2673,8 +2673,13 @@
               }
               break;
              case "mapData":
-                 mapData = msg.data.systems || msg.data || {};
-                 mapDataLoaded = true;
+                 {
+                   const raw = msg.data.systems || msg.data || {};
+                   mapData = Array.isArray(raw)
+                     ? raw.reduce((acc, sys) => { if (sys && sys.id) acc[sys.id] = sys; return acc; }, {})
+                     : raw;
+                   mapDataLoaded = true;
+                 }
                  fetch("/api/market")
                    .then((r) => r.json())
                    .catch(() => fetch("/data/marketDetails.json").then((r) => r.json()).catch(() => ({ items: [] })))
@@ -2900,7 +2905,12 @@
               handleExecResult(msg);
               break;
              case "mapUpdate":
-                if (msg.mapData) mapData = msg.mapData;
+                 if (msg.mapData) {
+                   const raw = msg.mapData;
+                   mapData = Array.isArray(raw)
+                     ? raw.reduce((acc, sys) => { if (sys && sys.id) acc[sys.id] = sys; return acc; }, {})
+                     : raw;
+                 }
                 knownOres = msg.knownOres || knownOres;
                 // Refresh market details from disk so the market overview reflects
                 // the latest subscription / view_market snapshots.

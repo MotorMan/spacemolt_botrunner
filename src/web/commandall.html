@@ -335,9 +335,14 @@ let routines = [];
                  renderCommandAllControls();
                });
                break;
-            case 'mapData':
-              mapData = msg.data.systems || msg.data || {};
-              break;
+             case 'mapData':
+               {
+                 const raw = msg.data.systems || msg.data || {};
+                 mapData = Array.isArray(raw)
+                   ? raw.reduce((acc, sys) => { if (sys && sys.id) acc[sys.id] = sys; return acc; }, {})
+                   : raw;
+               }
+               break;
             case 'catalog':
               catalog = msg.data;
               break;

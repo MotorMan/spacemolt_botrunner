@@ -5998,6 +5998,45 @@
       <select id="profile-homeSystem" onchange="saveProfileHomeSystem()">${sysOpts.join("")}</select>`;
         }
 
+        // Per-bot go-to destination system + POI for goto routine
+        const isGoto =
+          (bot.state === "running" && bot.routine === "goto") ||
+          (bot.state !== "running" &&
+            bot.state !== "stopping" &&
+            getProfileSelectedRoutine() === "goto");
+        if (isGoto) {
+          const botSettings = settings[bot.username] || {};
+          const globalGoto = (settings.goto || {});
+          const globalDestSystem = globalGoto.destinationSystem || "";
+          const botDestSystem = botSettings.destinationSystem || "";
+          const botDestPoi = botSettings.destinationPoi || "";
+
+          let sysOpts = [
+            `<option value=""${!botDestSystem ? " selected" : ""}>(global: ${globalDestSystem ? esc(globalDestSystem) : "not set"})</option>`,
+          ];
+          for (const sys of [...knownSystems].sort((a, b) =>
+            (a.name || a.id || "").localeCompare(b.name || b.id || ""),
+          )) {
+            const sel = sys.id === botDestSystem ? " selected" : "";
+            sysOpts.push(
+              `<option value="${esc(sys.id)}"${sel}>${esc(sys.name || sys.id)}</option>`,
+            );
+          }
+          if (botDestSystem && !knownSystems.find((s) => s.id === botDestSystem)) {
+            sysOpts.push(
+              `<option value="${esc(botDestSystem)}" selected>${esc(botDestSystem)}</option>`,
+            );
+          }
+
+          const poiOpts = gotoProfileBuildPoiOptions(botDestSystem, botDestPoi);
+
+          actions += `
+      <span class="profile-ore-label" style="margin-left:8px">GoTo System:</span>
+      <select id="profile-goto-system" onchange="gotoProfileSystemChanged()">${sysOpts.join("")}</select>
+      <span class="profile-ore-label" style="margin-left:8px">GoTo POI:</span>
+      <select id="profile-goto-poi" onchange="saveProfileGoToPoi()">${poiOpts}</select>`;
+        }
+
         if (currentRoutine === "return_home") {
           actions += `
       <label class="profile-ore-label" style="cursor:pointer;display:inline-flex;align-items:center;gap:4px;margin-left:8px">
@@ -6717,6 +6756,63 @@
           settings: updated,
         });
         settings[bot.username] = updated;
+      }
+
+      function saveProfileGoToSystem() {
+        const bot = getProfileBot();
+        if (!bot) return;
+        const sel = document.getElementById("profile-goto-system");
+        if (!sel) return;
+        const existing = settings[bot.username] || {};
+        const updated = Object.assign({}, existing, { destinationSystem: sel.value });
+        send({
+          type: "saveSettings",
+          routine: bot.username,
+          settings: updated,
+        });
+        settings[bot.username] = updated;
+      }
+
+      function saveProfileGoToPoi() {
+        const bot = getProfileBot();
+        if (!bot) return;
+        const sel = document.getElementById("profile-goto-poi");
+        if (!sel) return;
+        const existing = settings[bot.username] || {};
+        const updated = Object.assign({}, existing, { destinationPoi: sel.value });
+        send({
+          type: "saveSettings",
+          routine: bot.username,
+          settings: updated,
+        });
+        settings[bot.username] = updated;
+      }
+
+      function gotoProfileSystemChanged() {
+        saveProfileGoToSystem();
+        const poiSel = document.getElementById("profile-goto-poi");
+        const sysSel = document.getElementById("profile-goto-system");
+        if (!poiSel || !sysSel) return;
+        poiSel.innerHTML = gotoProfileBuildPoiOptions(sysSel.value, "");
+      }
+
+      function gotoProfileBuildPoiOptions(sysId, selectedPoi) {
+        let opts = '<option value="">(any station)</option>';
+        const sys = mapData[sysId];
+        if (sys && sys.pois) {
+          const poiList = [...sys.pois].sort((a, b) =>
+            (a.base_name || a.name || a.id || "").localeCompare(b.base_name || b.name || b.id || ""),
+          );
+          for (const poi of poiList) {
+            const val = poi.id;
+            const label = poi.base_name || poi.name || poi.id;
+            const isStation = poi.has_base || poi.base_id;
+            const tag = isStation ? " [station]" : "";
+            const sel = val === selectedPoi ? " selected" : "";
+            opts += `<option value="${esc(val)}"${sel}>${esc(label)}${esc(tag)}</option>`;
+          }
+        }
+        return opts;
       }
 
       function saveProfileBlockFrontierSystems() {
@@ -12901,6 +12997,12 @@
         const params = {};
         if (routine === "return_home") {
           if (profileReturnHomeIgnoreBlacklist) params.ignoreBlacklist = true;
+        }
+        if (routine === "goto") {
+          const sysSel = document.getElementById("profile-goto-system");
+          const poiSel = document.getElementById("profile-goto-poi");
+          if (sysSel && sysSel.value) params.destinationSystem = sysSel.value;
+          if (poiSel && poiSel.value) params.destinationPoi = poiSel.value;
         }
         send({
           type: "start",

@@ -206,8 +206,12 @@ export const goToRoutine: Routine = async function* (ctx: RoutineContext) {
 
   // Read settings
   const settings = getGoToSettings(bot.username);
-  const destinationSystem = settings.destinationSystem;
-  const destinationPoi = settings.destinationPoi;
+  // Manually selected destination (from the manual control page) overrides saved
+  // settings so a GoTo started from the UI goes exactly where chosen.
+  const destinationSystem =
+    (routineParams?.destinationSystem as string | undefined) || settings.destinationSystem;
+  const destinationPoi =
+    (routineParams?.destinationPoi as string | undefined) || settings.destinationPoi;
   const refuelThreshold = settings.refuelThreshold;
   const enableCloak = settings.enableCloak;
   const decloakBeforeDock = settings.decloakBeforeDock;

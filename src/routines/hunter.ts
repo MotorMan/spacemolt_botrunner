@@ -2567,6 +2567,20 @@ function ensureHunterCoordListener(username: string): void {
       const existing = bigCreatureHuntAnnouncements.get(key);
       if (existing && existing.claimer === incomingClaimer) return;
       bigCreatureHuntAnnouncements.set(key, { claimer: incomingClaimer, expires: Date.now() + BIG_CREATURE_HUNT_TTL_MS });
+    } else if (meta.type === "help_request") {
+      const system = (meta.system as string) || "";
+      const poi = (meta.poi as string) || "";
+      if (!system || !poi) return;
+      const req: HunterCoordRequest = {
+        sender: msg.sender,
+        system,
+        poi,
+        targetName: "",
+        targetId: "",
+        creature: false,
+        timestamp: msg.timestamp,
+      };
+      coordRequests.get(username)!.push(req);
     }
   });
 }

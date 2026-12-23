@@ -5400,30 +5400,10 @@
             );
           }
 
-          const globalHome = (settings.miner || {}).homeSystem || "";
-          const botHome = botSettings.homeSystem || "";
           const botBlockFrontier = botSettings.blockFrontierSystems !== undefined ? botSettings.blockFrontierSystems : (settings.miner || {}).blockFrontierSystems !== false;
-          const sysOpts = [
-            `<option value=""${!botHome ? " selected" : ""}>(global: ${globalHome ? esc(globalHome) : "start system"})</option>`,
-          ];
-          for (const sys of [...knownSystems].sort((a, b) =>
-            (a.name || a.id || "").localeCompare(b.name || b.id || ""),
-          )) {
-            const sel = sys.id === botHome ? " selected" : "";
-            sysOpts.push(
-              `<option value="${esc(sys.id)}"${sel}>${esc(sys.name || sys.id)}</option>`,
-            );
-          }
-          if (botHome && !knownSystems.find((s) => s.id === botHome)) {
-            sysOpts.push(
-              `<option value="${esc(botHome)}" selected>${esc(botHome)}</option>`,
-            );
-          }
           actions += `
         <span class="profile-ore-label">Target:</span>
         <select id="profile-minerTarget" onchange="saveProfileMinerTarget()">${combinedOpts.join("")}</select>
-        <span class="profile-ore-label" style="margin-left:8px">Home:</span>
-        <select id="profile-homeSystem" onchange="saveProfileHomeSystem()">${sysOpts.join("")}</select>
         <label class="profile-ore-label" style="cursor:pointer;display:inline-flex;align-items:center;gap:4px;margin-left:8px">
           <input type="checkbox" id="profile-blockFrontierSystems" onchange="saveProfileBlockFrontierSystems()"${botBlockFrontier ? " checked" : ""}>
           Block Frontier
@@ -33166,39 +33146,25 @@ async function fetchPersonalFacilityTypes(username) {
           );
         }
 
-        const homeOpts = ['<option value="">(start system)</option>'];
+        // Build options for all home stations across all known systems
+        const homeStationOpts = [
+          '<option value="">(start system / first station)</option>',
+        ];
         for (const sys of [...knownSystems].sort((a, b) =>
           (a.name || a.id || "").localeCompare(b.name || b.id || ""),
         )) {
-          const sel = sys.id === homeSystem ? " selected" : "";
-          const label = sys.name ? `${sys.name} (${sys.id})` : sys.id;
-          homeOpts.push(
-            `<option value="${esc(sys.id)}"${sel}>${esc(label)}</option>`,
-          );
-        }
-        if (homeSystem && !knownSystems.find((s) => s.id === homeSystem)) {
-          homeOpts.push(
-            `<option value="${esc(homeSystem)}" selected>${esc(homeSystem)}</option>`,
-          );
-        }
-
-        // Build options for stations in the configured home system
-        const homeStationOpts = [
-          '<option value="">(auto — first station in home system)</option>',
-        ];
-        if (homeSystem && mapData[homeSystem]) {
-          for (const poi of mapData[homeSystem].pois || []) {
+          const sysData = mapData[sys.id];
+          if (!sysData?.pois) continue;
+          for (const poi of sysData.pois) {
             if (!(poi.has_base || poi.base_id)) continue;
             const sel = poi.id === homeStation ? " selected" : "";
-            const label = poi.base_name || poi.name || poi.id;
+            const label = `${poi.base_name || poi.name || poi.id} — ${sys.name || sys.id}`;
             homeStationOpts.push(
               `<option value="${esc(poi.id)}"${sel}>${esc(label)}</option>`,
             );
           }
         }
-        const homeStationInMap =
-          homeSystem && mapData[homeSystem] && mapData[homeSystem].pois.some((p) => p.id === homeStation);
-        if (homeStation && !homeStationInMap) {
+        if (homeStation && !homeStationOpts.some((o) => o.includes(`value="${esc(homeStation)}"`))) {
           homeStationOpts.push(
             `<option value="${esc(homeStation)}" selected>${esc(homeStation)}</option>`,
           );
@@ -33944,16 +33910,8 @@ async function fetchPersonalFacilityTypes(username) {
 
         <div class="setting-row">
           <div>
-            <div class="setting-label">Home System</div>
-            <div class="setting-hint">Station system the miner returns to for unloading. Per-bot override available in bot profile. Defaults to start system.</div>
-          </div>
-          <select id="set-miner-homeSystem" onchange="updateMinerHomeStations()">${homeOpts.join("")}</select>
-        </div>
-
-        <div class="setting-row">
-          <div>
             <div class="setting-label">Home Station</div>
-            <div class="setting-hint">Specific station in the home system the miner docks at when returning home. Leave empty to dock at the first station found.</div>
+            <div class="setting-hint">Exact station the miner docks at when returning home. The miner navigates to this station's system and docks here specifically — it will not fall back to any other station. Leave empty to use the start system's first station.</div>
           </div>
           <select id="set-miner-homeStation">${homeStationOpts.join("")}</select>
         </div>
@@ -34268,33 +34226,6 @@ async function fetchPersonalFacilityTypes(username) {
         oreSelect.value = "";
       }
 
-      function updateMinerHomeStations() {
-        const homeSystem = document.getElementById("set-miner-homeSystem").value;
-        const stationSelect = document.getElementById("set-miner-homeStation");
-        if (!stationSelect) return;
-
-        const currentValue = stationSelect.value;
-        const opts = [
-          '<option value="">(auto — first station in home system)</option>',
-        ];
-        if (homeSystem && mapData[homeSystem]) {
-          for (const poi of mapData[homeSystem].pois || []) {
-            if (!(poi.has_base || poi.base_id)) continue;
-            const sel = poi.id === currentValue ? " selected" : "";
-            const label = poi.base_name || poi.name || poi.id;
-            opts.push(
-              `<option value="${esc(poi.id)}"${sel}>${esc(label)}</option>`,
-            );
-          }
-        }
-        if (currentValue && !opts.some((o) => o.includes(`value="${esc(currentValue)}"`))) {
-          opts.push(
-            `<option value="${esc(currentValue)}" selected>${esc(currentValue)}</option>`,
-          );
-        }
-        stationSelect.innerHTML = opts.join("");
-      }
-
       function saveMinerSettings() {
         const collectJettisonOres = () => {
           const ores = [];
@@ -34370,7 +34301,6 @@ async function fetchPersonalFacilityTypes(username) {
           ).value,
           systemDeepCore: document.getElementById("set-miner-systemDeepCore")
             .value,
-          homeSystem: document.getElementById("set-miner-homeSystem").value,
           homeStation: document.getElementById("set-miner-homeStation").value,
           depositBot: (function () {
             const v = document.getElementById("set-miner-depositPrimary").value;

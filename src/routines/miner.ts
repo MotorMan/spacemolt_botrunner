@@ -701,9 +701,7 @@ async function getMinerSettings(username?: string): Promise<{
   cargoThreshold: number;
   refuelThreshold: number;
   repairThreshold: number;
-  homeSystem: string;
   homeStation: string;
-  system: string; // Legacy: fallback if type-specific systems not set
   systemOre: string; // Ore mining target system
   systemGas: string; // Gas mining target system
   systemIce: string; // Ice mining target system
@@ -832,9 +830,7 @@ stayOutUntilFull: boolean;
     cargoThreshold: (m.cargoThreshold as number) || 80,
     refuelThreshold: (m.refuelThreshold as number) || 50,
     repairThreshold: (m.repairThreshold as number) || 40,
-    homeSystem: (botOverrides.homeSystem as string) || (m.homeSystem as string) || "",
     homeStation: (botOverrides.homeStation as string) || (m.homeStation as string) || "",
-    system: (m.system as string) || "", // Legacy fallback
     systemOre: (botOverrides.systemOre as string) || (m.systemOre as string) || (m.system as string) || "",
     systemGas: (botOverrides.systemGas as string) || (m.systemGas as string) || (m.system as string) || "",
     systemIce: (botOverrides.systemIce as string) || (m.systemIce as string) || (m.system as string) || "",
@@ -2845,68 +2841,108 @@ function areAllHiddenPoisDepleted(
 
 // ── Home-station return helper ─────────────────────────────────
 /**
- * Travel to the configured home system and dock at the configured home station
- * (if `settings.homeStation` is set), otherwise the first usable station in the
- * home system. This prevents miners from docking at the first station listed in
- * a system when multiple stations/outposts exist there.
+ * Find which system a given POI belongs to by scanning the map store.
+ * Returns the system ID, or null if the POI is not in any known system.
+ */
+function findSystemContainingPoi(poiId: string): string | null {
+  if (!poiId) return null;
+  for (const sys of mapStore.getSystems()) {
+    if (sys.pois && sys.pois.some((p: { id?: string }) => p.id === poiId)) {
+      return sys.id;
+    }
+  }
+  return null;
+}
+
+/**
+ * Travel to the configured home station and dock there.
  *
- * Returns true when docked at home.
+ * Unlike the old behavior, this does NOT use homeSystem as a loose system
+ * specification and then fall back to "the first station in that system".
+ * Instead it relies entirely on the exact homeStation POI selected in the
+ * miner settings. It navigates to the system containing homeStation (derived
+ * from the map store, not a user-set system spec), then travels to the exact
+ * homeStation POI and docks — mirroring the GOTO routine's exact-destination
+ * approach. There is zero fallback to any other station.
+ *
+ * Returns true when docked at the configured home station.
  */
 async function returnHomeAndDock(
   ctx: RoutineContext,
   settings: Awaited<ReturnType<typeof getMinerSettings>>,
-  homeSystem: string,
+  homeStation: string,
+  homeSystem: string | null,
   navOpts: FrontierNavOpts & { blacklist: string[] },
   frontierCfg: FrontierTravelConfig,
 ): Promise<boolean> {
   const { bot } = ctx;
 
-  const homeArrived = await travelToSystemSmart(ctx, homeSystem, navOpts, frontierCfg);
+  if (!homeStation) {
+    ctx.log("error", "No home station configured — cannot return home");
+    return false;
+  }
+
+  // Resolve the system containing the home station from the map store.
+  // homeSystem is a derived navigation hint (from homeStation), not a user spec.
+  const resolvedHomeSystem = homeSystem || findSystemContainingPoi(homeStation);
+  if (!resolvedHomeSystem) {
+    ctx.log("error", `Home station "${homeStation}" not found in any known system — cannot return home`);
+    return false;
+  }
+
+  const homeArrived = await travelToSystemSmart(ctx, resolvedHomeSystem, navOpts, frontierCfg);
   if (!homeArrived) {
-    ctx.log("error", `Failed to return to home system ${homeSystem} — will retry next cycle`);
+    ctx.log("error", `Failed to return to home system ${resolvedHomeSystem} — will retry next cycle`);
     return false;
   }
   await bot.refreshLocation();
 
-  let targetStationId: string | undefined;
-  if (settings.homeStation) {
-    const { pois } = await getSystemInfo(ctx);
-    const want = settings.homeStation.toLowerCase();
-    const matched = pois.find((p) => isStationPoi(p) && p.id.toLowerCase() === want)
-      ?? pois.find((p) => isStationPoi(p) && (p.name || "").toLowerCase() === want);
-    if (matched) {
-      targetStationId = matched.id;
-      ctx.log("mining", `Returning home to configured station ${matched.name} (${matched.id}) in ${homeSystem}`);
-    } else {
-      ctx.log("error", `Configured home station "${settings.homeStation}" not found in ${homeSystem} — docking at first available station`);
-    }
+  // Travel to the exact home station POI (GOTO pattern — exact station, not first available)
+  const { pois } = await getSystemInfo(ctx);
+  const targetStation = pois.find((p) => isStationPoi(p) && p.id === homeStation);
+  if (!targetStation) {
+    ctx.log("error", `Configured home station "${homeStation}" not found in ${resolvedHomeSystem} — cannot return home`);
+    return false;
   }
 
-  if (!targetStationId) {
-    ctx.log("mining", `Returning home to first station in ${homeSystem}`);
-  }
+  ctx.log("mining", `Returning home to configured station ${targetStation.name} (${targetStation.id}) in ${resolvedHomeSystem}`);
 
   // If already docked at a station that is NOT the configured home station,
   // undock first so ensureDocked actually travels to the correct station.
-  // ensureDocked short-circuits with `return true` when bot.docked is already
-  // true, which would leave us docked at the wrong station (e.g. Goldcrest Moon
-  // instead of The Obsidian Well).
-  if (bot.docked && targetStationId) {
+  if (bot.docked) {
     const { pois: curPois } = await getSystemInfo(ctx);
-    const curPoi = curPois.find(p => p.id === bot.poi);
-    if (curPoi && curPoi.id !== targetStationId) {
+    const curPoi = curPois.find((p) => p.id === bot.poi);
+    if (curPoi && curPoi.id !== homeStation) {
       ctx.log("mining", `Already docked at ${curPoi.name} (${curPoi.id}) — undocking to travel to configured home station`);
       await bot.commands.spacemolt.undock();
       await bot.refreshLocation();
     }
   }
 
-  const dockOpts: Parameters<typeof ensureDocked>[3] = {};
-  if (targetStationId) {
-    dockOpts.targetStationId = targetStationId;
-    dockOpts.strictTarget = true;
+  // Travel to the exact home station
+  if (bot.poi !== homeStation) {
+    ctx.log("travel", `Traveling to ${targetStation.name}...`);
+    const travelResp = await bot.exec("travel", { target_poi: homeStation });
+    if (travelResp.error && !travelResp.error.message.includes("already")) {
+      ctx.log("error", `Travel to home station failed: ${travelResp.error.message}`);
+      return false;
+    }
+    // Verify travel succeeded by checking position
+    await bot.refreshLocation();
+    if (bot.poi !== homeStation) {
+      ctx.log("error", `Travel to home station failed: not at target ${homeStation} (currently at ${bot.poi})`);
+      return false;
+    }
   }
-  return await ensureDocked(ctx, true, 0, dockOpts);
+
+  // Dock at home station (strict target — must be the exact configured station)
+  const docked = await ensureDocked(ctx, true, 0, { targetStationId: homeStation, strictTarget: true });
+  if (!docked) {
+    ctx.log("error", "Failed to dock at home station — routine cancelled");
+    return false;
+  }
+
+  return true;
 }
 
 // ── Miner routine ────────────────────────────────────────────
@@ -2932,7 +2968,8 @@ export const minerRoutine: Routine = async function* (ctx: RoutineContext) {
   }
 
   const settings0 = await getMinerSettings(bot.username);
-  const homeSystem = settings0.homeSystem || bot.system;
+  const homeStation = settings0.homeStation;
+  const homeSystem = homeStation ? (findSystemContainingPoi(homeStation) || bot.system) : "";
   const cargoThresholdRatio = settings0.cargoThreshold / 100;
 
   // ── Combat-fleet escort check (once at startup) ──
@@ -2986,7 +3023,7 @@ export const minerRoutine: Routine = async function* (ctx: RoutineContext) {
       blacklist: startupBlacklist,
     }, startupFrontierCfg);
     if (homeArrived) {
-      const docked = await returnHomeAndDock(ctx, settings0, homeSystem, {
+      const docked = await returnHomeAndDock(ctx, settings0, homeStation, homeSystem, {
         fuelThresholdPct: settings0.refuelThreshold,
         hullThresholdPct: settings0.repairThreshold,
         blacklist: startupBlacklist,
@@ -3145,7 +3182,7 @@ export const minerRoutine: Routine = async function* (ctx: RoutineContext) {
             blacklist: startupBlacklist,
           }, startupFrontierCfg);
           if (wentHome) {
-            const docked = await returnHomeAndDock(ctx, settings0, homeSystem, {
+            const docked = await returnHomeAndDock(ctx, settings0, homeStation, homeSystem, {
               fuelThresholdPct: settings0.refuelThreshold,
               hullThresholdPct: settings0.repairThreshold,
               blacklist: startupBlacklist,
@@ -3366,7 +3403,7 @@ export const minerRoutine: Routine = async function* (ctx: RoutineContext) {
           await ctx.sleep(30000);
           continue;
         }
-        const docked = await returnHomeAndDock(ctx, settings, homeSystem, safetyOpts, frontierCfg);
+        const docked = await returnHomeAndDock(ctx, settings, settings.homeStation, homeSystem, safetyOpts, frontierCfg);
         if (!docked) {
           ctx.log("error", "Failed to dock at home station for hull repair — will retry next cycle");
           await ctx.sleep(30000);
@@ -3401,7 +3438,7 @@ export const minerRoutine: Routine = async function* (ctx: RoutineContext) {
           await ctx.sleep(30000);
           continue;
         }
-        const docked = await returnHomeAndDock(ctx, settings, homeSystem, safetyOpts, frontierCfg);
+        const docked = await returnHomeAndDock(ctx, settings, settings.homeStation, homeSystem, safetyOpts, frontierCfg);
         if (!docked) {
           ctx.log("error", "Failed to dock at home station to restock fuel cells — will retry next cycle");
           await ctx.sleep(30000);
@@ -3519,10 +3556,10 @@ export const minerRoutine: Routine = async function* (ctx: RoutineContext) {
 
         // CRITICAL FIX: Use type-specific system from flock group config if available
         const groupSystem: string = (() => {
-          if (actualMiningType === "ice") return (flockGroup?.systemIce || settings.systemIce || settings.system || "") as string;
-          if (actualMiningType === "ore") return (flockGroup?.systemOre || settings.systemOre || settings.system || "") as string;
-          if (actualMiningType === "radioactive") return (flockGroup?.systemRadioactive || settings.systemRadioactive || settings.system || "") as string;
-          return (flockGroup?.systemGas || settings.systemGas || settings.system || "") as string;
+          if (actualMiningType === "ice") return (flockGroup?.systemIce || settings.systemIce || "") as string;
+          if (actualMiningType === "ore") return (flockGroup?.systemOre || settings.systemOre || "") as string;
+          if (actualMiningType === "radioactive") return (flockGroup?.systemRadioactive || settings.systemRadioactive || "") as string;
+          return (flockGroup?.systemGas || settings.systemGas || "") as string;
         })();
 
         flockTargetResource = groupTarget || "";
@@ -4060,7 +4097,7 @@ if (shouldAbandon) {
         await ctx.sleep(30000);
         continue;
       }
-      const docked = await returnHomeAndDock(ctx, settings, homeSystem, safetyOpts, frontierCfg);
+      const docked = await returnHomeAndDock(ctx, settings, settings.homeStation, homeSystem, safetyOpts, frontierCfg);
       if (!docked) {
         ctx.log("error", "Failed to dock at home station to deposit cargo — will retry next cycle");
         await ctx.sleep(30000);
@@ -4391,7 +4428,7 @@ const scoredLocations = mapStore.findBestMiningLocation(deepCoreOre, bot.system,
     // to other fields for non-ice mining. Ice mining uses `system` as fallback for local mining.
     let configuredSystem = "";
     if (miningType === "ice") {
-      configuredSystem = settings.systemIce || settings.systemOre || settings.systemGas || settings.system || "";
+      configuredSystem = settings.systemIce || settings.systemOre || settings.systemGas || "";
     } else if (miningType === "ore") {
       // Check if mining deep core ore - use systemDeepCore if set
       if (effectiveTarget && isDeepCoreOre(effectiveTarget)) {
@@ -5381,7 +5418,7 @@ const allLocations = mapStore.findOreLocations(effectiveTarget, blacklist, black
           await ctx.sleep(30000);
           continue;
         }
-        const docked = await returnHomeAndDock(ctx, settings, homeSystem, safetyOpts, frontierCfg);
+        const docked = await returnHomeAndDock(ctx, settings, settings.homeStation, homeSystem, safetyOpts, frontierCfg);
         if (!docked) {
           ctx.log("error", "Failed to dock at home station to restock fuel cells — will retry next cycle");
           await ctx.sleep(30000);
@@ -5451,7 +5488,7 @@ const allLocations = mapStore.findOreLocations(effectiveTarget, blacklist, black
         if (!homeArrived) {
           ctx.log("error", "Failed to return to home system — will retry next cycle");
         }
-        const docked = await returnHomeAndDock(ctx, settings, homeSystem, safetyOpts, frontierCfg);
+        const docked = await returnHomeAndDock(ctx, settings, settings.homeStation, homeSystem, safetyOpts, frontierCfg);
         if (!docked) {
           ctx.log("error", "Failed to dock at home station to deposit cargo — will retry next cycle");
           await ctx.sleep(30000);
@@ -5908,7 +5945,7 @@ if (miningType === "gas") return isGasCloudPoi(poi?.type || "");
               if (!homeArrived) {
                 ctx.log("error", "Failed to return to home system — will retry next cycle");
               }
-              const docked = await returnHomeAndDock(ctx, settings, homeSystem, safetyOpts, frontierCfg);
+              const docked = await returnHomeAndDock(ctx, settings, settings.homeStation, homeSystem, safetyOpts, frontierCfg);
               if (!docked) {
                 ctx.log("error", "Failed to dock at home station to deposit cargo — will retry next cycle");
                 await ctx.sleep(30000);
@@ -5963,7 +6000,7 @@ if (miningType === "gas") return isGasCloudPoi(poi?.type || "");
               effectiveTarget = "";
               targetResource = "";
               await ensureUndocked(ctx);
-              const docked = await returnHomeAndDock(ctx, settings, homeSystem, safetyOpts, frontierCfg);
+              const docked = await returnHomeAndDock(ctx, settings, settings.homeStation, homeSystem, safetyOpts, frontierCfg);
               if (!docked) {
                 ctx.log("error", "Failed to dock at home station — will retry next cycle");
                 await ctx.sleep(30000);
@@ -6015,7 +6052,7 @@ if (miningType === "gas") return isGasCloudPoi(poi?.type || "");
                  effectiveTarget = "";
                  targetResource = "";
                  await ensureUndocked(ctx);
-                const docked = await returnHomeAndDock(ctx, settings, homeSystem, safetyOpts, frontierCfg);
+                const docked = await returnHomeAndDock(ctx, settings, settings.homeStation, homeSystem, safetyOpts, frontierCfg);
                 if (!docked) {
                   ctx.log("error", "Failed to dock at home station — will retry next cycle");
                   await ctx.sleep(30000);
@@ -6028,7 +6065,7 @@ if (miningType === "gas") return isGasCloudPoi(poi?.type || "");
             } else {
               ctx.log("error", "Failed to reach alternative system — returning home to retry next cycle");
               await ensureUndocked(ctx);
-              const docked = await returnHomeAndDock(ctx, settings, homeSystem, safetyOpts, frontierCfg);
+              const docked = await returnHomeAndDock(ctx, settings, settings.homeStation, homeSystem, safetyOpts, frontierCfg);
               if (!docked) {
                 ctx.log("error", "Failed to dock at home station — will retry next cycle");
                 await ctx.sleep(30000);
@@ -6049,7 +6086,7 @@ if (miningType === "gas") return isGasCloudPoi(poi?.type || "");
             targetResource = "";
             // Still need to return home to deposit cargo
             await ensureUndocked(ctx);
-             const docked = await returnHomeAndDock(ctx, settings, homeSystem, safetyOpts, frontierCfg);
+             const docked = await returnHomeAndDock(ctx, settings, settings.homeStation, homeSystem, safetyOpts, frontierCfg);
              if (!docked) {
                ctx.log("error", "Failed to dock at home station — will retry next cycle");
                await ctx.sleep(30000);
@@ -6070,7 +6107,7 @@ if (miningType === "gas") return isGasCloudPoi(poi?.type || "");
           targetResource = "";
           // Still need to return home to deposit cargo
           await ensureUndocked(ctx);
-           const docked = await returnHomeAndDock(ctx, settings, homeSystem, safetyOpts, frontierCfg);
+           const docked = await returnHomeAndDock(ctx, settings, settings.homeStation, homeSystem, safetyOpts, frontierCfg);
            if (!docked) {
              ctx.log("error", "Failed to dock at home station — will retry next cycle");
              await ctx.sleep(30000);
@@ -6118,7 +6155,7 @@ if (miningType === "gas") return isGasCloudPoi(poi?.type || "");
         ctx.log("error", "Failed to return to home system — will retry next cycle");
       }
       // Get station at home and deposit
-      const docked = await returnHomeAndDock(ctx, settings, homeSystem, safetyOpts, frontierCfg);
+      const docked = await returnHomeAndDock(ctx, settings, settings.homeStation, homeSystem, safetyOpts, frontierCfg);
       if (!docked) {
         ctx.log("error", "Failed to dock at home station to deposit cargo — will retry next cycle");
         await ctx.sleep(30000);
@@ -6933,7 +6970,7 @@ if (miningType === "gas") return isGasCloudPoi(poi?.type || "");
                     if (!homeArrived) {
                       ctx.log("error", "Failed to return to home system — will retry next cycle");
                     }
-                    const docked = await returnHomeAndDock(ctx, settings, homeSystem, safetyOpts, frontierCfg);
+                    const docked = await returnHomeAndDock(ctx, settings, settings.homeStation, homeSystem, safetyOpts, frontierCfg);
                     if (!docked) {
                       ctx.log("error", "Failed to dock at home station to deposit cargo — will retry next cycle");
                       await ctx.sleep(30000);
@@ -7167,7 +7204,7 @@ if (miningType === "ore") return isOreBeltPoi(poi?.type || "");
                           if (!homeArrived) {
                             ctx.log("error", "Failed to return to home system — will retry next cycle");
                           }
-                          const docked = await returnHomeAndDock(ctx, settings, homeSystem, safetyOpts, frontierCfg);
+                          const docked = await returnHomeAndDock(ctx, settings, settings.homeStation, homeSystem, safetyOpts, frontierCfg);
                           if (!docked) {
                             ctx.log("error", "Failed to dock at home station to deposit cargo — will retry next cycle");
                             await ctx.sleep(30000);

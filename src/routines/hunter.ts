@@ -11199,7 +11199,7 @@ export async function boardingSubroutine(
             const now = Date.now();
             if (now - lastBoardIssueTime < BOARD_TICK_MS) {
               ctx.log("combat", `Boarding: stance issued ${Math.round(now - lastBoardIssueTime)}ms ago, waiting for server tick before re-issuing`);
-              await ctx.sleep(500);
+              await ctx.sleep(5000);
               continue;
             }
             const boardResp = await bot.exec("battle", {
@@ -11234,7 +11234,7 @@ export async function boardingSubroutine(
               lastBoardIssueTime = Date.now();
               boardStanceIssued = true;
             }
-            await ctx.sleep(500);
+            await ctx.sleep(5000);
             continue;
           }
         } else {
@@ -11249,7 +11249,7 @@ export async function boardingSubroutine(
             const now = Date.now();
             if (now - lastBoardIssueTime < BOARD_TICK_MS) {
               ctx.log("combat", `Boarding: stance issued ${Math.round(now - lastBoardIssueTime)}ms ago, waiting for server tick before re-issuing`);
-              await ctx.sleep(500);
+              await ctx.sleep(5000);
               continue;
             }
             ctx.log("combat", `Boarding: shields still low (${shieldPctNow}% â‰¤ ${effectiveShieldThresholdNow}%) — re-issuing board stance`);
@@ -11290,7 +11290,7 @@ export async function boardingSubroutine(
       }
 
       // In-combat repair / shield top-up if needed
-      await ctx.sleep(boardStanceIssued ? 500 : BOARD_TICK_MS);
+      await ctx.sleep(boardStanceIssued ? 5000 : BOARD_TICK_MS);
     }
   }
 

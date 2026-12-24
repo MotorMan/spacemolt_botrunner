@@ -1,0 +1,162 @@
+import type { Bot } from "./bot.js";
+import { getEmpireForStation, getEmpireForSystem } from "./empireStations.js";
+
+export interface ShippingContract {
+  shipment_id: string;
+  package_id: string;
+  origin_base_id: string;
+  destination_base_id: string;
+  base_reward: number;
+  service_level: "standard" | "priority";
+  risk_band: "probationary" | "licensed" | "trusted" | "prime" | "unpriced";
+  status: string;
+  target_tick?: number;
+  deadline_tick?: number;
+  ticks_to_deadline?: number;
+  eligible?: boolean;
+  ineligible_reason?: string;
+  listing_expires_at: string;
+  posted_at?: string;
+  route_hops?: number;
+  max_speed_bonus?: number;
+}
+
+export interface ShippingListing {
+  contract: ShippingContract;
+  eligible: boolean;
+  ineligible_reason?: string;
+  target_ticks?: number;
+  deadline_ticks?: number;
+  recovery_ticks?: number;
+}
+
+interface ListAllPage {
+  action: string;
+  shipments: Array<ShippingListing>;
+  page: number;
+  per_page: number;
+  total: number;
+}
+
+const LIST_ALL_PER_PAGE = 50;
+
+/** Tier band for a contract, derived from service_level + risk_band. Higher = better pay. */
+export function contractTier(contract: ShippingContract): number {
+  const bandRank: Record<string, number> = {
+    probationary: 1,
+    licensed: 2,
+    trusted: 3,
+    prime: 4,
+    unpriced: 0,
+  };
+  const band = bandRank[contract.risk_band] ?? 0;
+  // Priority service bumps a contract up a tier within its band.
+  return contract.service_level === "priority" ? Math.min(4, band + 1) : band;
+}
+
+class ShippingStore {
+  private contracts = new Map<string, ShippingContract>();
+
+  /** Refresh the cache from the live board via paginated list_all. Returns stats. */
+  async refreshFromBot(bot: Bot): Promise<{ fetched: number; upserted: number; pruned: number }> {
+    let fetched = 0;
+    let upserted = 0;
+    const seen = new Set<string>();
+
+    for (let page = 1; ; page++) {
+      if (bot.state !== "running") break;
+      const resp = await bot.exec("spacemolt_shipping.list_all", {
+        page,
+        per_page: LIST_ALL_PER_PAGE,
+        sort: "reward",
+      });
+      if (resp.error) {
+        throw new Error(`list_all page ${page} failed: ${resp.error.message}`);
+      }
+      let pageData: ListAllPage;
+      if (resp.result && typeof resp.result === "object") {
+        pageData = resp.result as ListAllPage;
+      } else {
+        pageData = { action: "list_all", shipments: [], page, per_page: LIST_ALL_PER_PAGE, total: 0 };
+      }
+      const shipments = Array.isArray(pageData.shipments) ? pageData.shipments : [];
+      fetched += shipments.length;
+
+      for (const listing of shipments) {
+        const c = listing.contract;
+        if (!c || !c.shipment_id) continue;
+        seen.add(c.shipment_id);
+        const existing = this.contracts.get(c.shipment_id);
+        if (!existing || existing.status !== c.status || JSON.stringify(existing) !== JSON.stringify(c)) {
+          this.contracts.set(c.shipment_id, c);
+          upserted++;
+        }
+      }
+
+      // Stop when we've consumed every page (last page returns fewer than per_page or empty).
+      if (shipments.length === 0 || shipments.length < LIST_ALL_PER_PAGE) break;
+      if (pageData.total && page * LIST_ALL_PER_PAGE >= pageData.total) break;
+    }
+
+    // Prune: drop anything no longer on the posted board, plus anything already
+    // expired / no longer posted that is still lingering in the cache.
+    let pruned = 0;
+    const now = Date.now();
+    for (const [shipment_id, c] of this.contracts) {
+      const expired = c.status !== "posted" || (c.listing_expires_at && new Date(c.listing_expires_at).getTime() <= now);
+      if (!seen.has(shipment_id) || expired) {
+        this.contracts.delete(shipment_id);
+        pruned++;
+      }
+    }
+
+    return { fetched, upserted, pruned };
+  }
+
+  get(shipment_id: string): ShippingContract | undefined {
+    return this.contracts.get(shipment_id);
+  }
+
+  remove(shipment_id: string): boolean {
+    return this.contracts.delete(shipment_id);
+  }
+
+  /** Currently posted contracts visible on the board. */
+  getAvailable(): ShippingContract[] {
+    return [...this.contracts.values()].filter((c) => c.status === "posted");
+  }
+
+  size(): number {
+    return this.contracts.size;
+  }
+
+  /** Resolve a station id → empire id. Station POI id first, then system id fallback. */
+  resolveStationEmpire(stationId: string): string | null {
+    return getEmpireForStation(stationId) || getEmpireForSystem(stationId) || null;
+  }
+
+  /**
+   * True when the contract's origin or destination sits in an empire the bot is
+   * kill-on-sight with (negative reputation), or the station is a pirate station.
+   * When the empire can't be resolved at all we allow with a warning (not blocked).
+   */
+  reputationBlocks(
+    reputation: Record<string, number> | undefined | null,
+    contract: ShippingContract,
+  ): { blocked: boolean; empire?: string; station?: string; reason?: string } {
+    for (const station of [contract.origin_base_id, contract.destination_base_id]) {
+      const empire = this.resolveStationEmpire(station);
+      if (!empire) continue;
+      const rep = reputation && typeof reputation === "object" ? (reputation as Record<string, number>)[empire] : undefined;
+      if (typeof rep === "number" && rep < 0) {
+        return { blocked: true, empire, station, reason: `kill-on-sight with ${empire}` };
+      }
+      if (empire === "pirates") {
+        return { blocked: true, empire, station, reason: "pirate station" };
+      }
+    }
+    return { blocked: false };
+  }
+}
+
+export const shippingStore = new ShippingStore();

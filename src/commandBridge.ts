@@ -386,6 +386,18 @@ export function buildLibDispatch(
   command: string,
   payload?: Record<string, unknown>,
 ): LibDispatch {
+  // Dotted commands like "spacemolt_shipping.list_all" → tool=spacemolt_shipping, action=list_all.
+  // These bypass the flat COMMAND_TOOL_MAP/COMMAND_ACTION_MAP lookup entirely so
+  // bot.exec("spacemolt_shipping.<action>", ...) reaches tool=spacemolt_shipping.
+  const dot = command.indexOf(".");
+  if (dot !== -1) {
+    return {
+      tool: command.slice(0, dot),
+      action: command.slice(dot + 1),
+      body: payload ? { ...payload } : {},
+    };
+  }
+
   const tool = COMMAND_TOOL_MAP[command] || "spacemolt";
   let action = COMMAND_ACTION_MAP[command] || command;
   const body: Record<string, unknown> = payload ? { ...payload } : {};

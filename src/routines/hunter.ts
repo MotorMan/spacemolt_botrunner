@@ -1543,7 +1543,7 @@ const spoolEnemy = (battleStatus?.participants ?? []).find((p: any) => p.side_id
       return true;
     });
     const fakeTarget = enemy ? { id: enemy.player_id || enemy.username || "", name: enemy.username || enemy.player_id || "enemy" } as any : null;
-    await fightJoinedBattle(ctx, fakeTarget, settings.fleeThreshold, settings.fleeFromTier, settings.maxAttackTier, settings.repairThreshold, false, settings.shieldRechargePct / 100, settings.onlyNPCs, settings.cloakOnStart, true);
+    await fightJoinedBattle(ctx, fakeTarget, settings.fleeThreshold, settings.fleeFromTier, settings.maxAttackTier, settings.repairThreshold, false, settings.shieldRechargePct, settings.onlyNPCs, settings.cloakOnStart, true);
   }
 }
 
@@ -7247,7 +7247,7 @@ async function* pvpRoutine(ctx: RoutineContext): AsyncGenerator<string, void, vo
     const existingBattle = await getBattleStatus(ctx);
     if (existingBattle) {
       ctx.log("combat", `âš”ï¸ Already in battle â€” engaging ${targetPlayer}`);
-      await fightJoinedBattle(ctx, fakeTarget, settings.fleeThreshold, settings.fleeFromTier, settings.maxAttackTier, settings.repairThreshold, false, settings.shieldRechargePct / 100, settings.onlyNPCs, settings.cloakOnStart, true, settings.ammoThreshold, settings.maxReloadAttempts, settings.ammoReloadAbsoluteThreshold, settings.ammoReloadPercentThreshold);
+      await fightJoinedBattle(ctx, fakeTarget, settings.fleeThreshold, settings.fleeFromTier, settings.maxAttackTier, settings.repairThreshold, false, settings.shieldRechargePct, settings.onlyNPCs, settings.cloakOnStart, true, settings.ammoThreshold, settings.maxReloadAttempts, settings.ammoReloadAbsoluteThreshold, settings.ammoReloadPercentThreshold);
       continue;
     }
 
@@ -7265,13 +7265,13 @@ async function* pvpRoutine(ctx: RoutineContext): AsyncGenerator<string, void, vo
         ctx.log("combat", `âš”ï¸ Attack interrupted by combat â€” entering battle immediately`);
         const battleStatus = await getBattleStatus(ctx);
         if (battleStatus) {
-          await fightJoinedBattle(ctx, fakeTarget, settings.fleeThreshold, settings.fleeFromTier, settings.maxAttackTier, settings.repairThreshold, false, settings.shieldRechargePct / 100, settings.onlyNPCs, settings.cloakOnStart, true, settings.ammoThreshold, settings.maxReloadAttempts, settings.ammoReloadAbsoluteThreshold, settings.ammoReloadPercentThreshold);
+          await fightJoinedBattle(ctx, fakeTarget, settings.fleeThreshold, settings.fleeFromTier, settings.maxAttackTier, settings.repairThreshold, false, settings.shieldRechargePct, settings.onlyNPCs, settings.cloakOnStart, true, settings.ammoThreshold, settings.maxReloadAttempts, settings.ammoReloadAbsoluteThreshold, settings.ammoReloadPercentThreshold);
         }
       } else if (msg.includes("action is already pending") || msg.includes("already pending") || msg.includes("already in progress")) {
         const battleStatus = await getBattleStatus(ctx);
         if (battleStatus) {
           ctx.log("combat", `âš”ï¸ Attack blocked by pending action â€” battle is live, entering combat loop`);
-          await fightJoinedBattle(ctx, fakeTarget, settings.fleeThreshold, settings.fleeFromTier, settings.maxAttackTier, settings.repairThreshold, false, settings.shieldRechargePct / 100, settings.onlyNPCs, settings.cloakOnStart, true, settings.ammoThreshold, settings.maxReloadAttempts, settings.ammoReloadAbsoluteThreshold, settings.ammoReloadPercentThreshold);
+          await fightJoinedBattle(ctx, fakeTarget, settings.fleeThreshold, settings.fleeFromTier, settings.maxAttackTier, settings.repairThreshold, false, settings.shieldRechargePct, settings.onlyNPCs, settings.cloakOnStart, true, settings.ammoThreshold, settings.maxReloadAttempts, settings.ammoReloadAbsoluteThreshold, settings.ammoReloadPercentThreshold);
         } else {
           ctx.log("combat", `âš”ï¸ Attack on ${targetPlayer}: ${atk.error.message} â€” re-issuing next tick`);
         }
@@ -7281,7 +7281,7 @@ async function* pvpRoutine(ctx: RoutineContext): AsyncGenerator<string, void, vo
     } else {
       ctx.log("combat", `âš”ï¸ Attack command sent to ${targetPlayer}${targetEntity ? "" : " (not in range â€” re-issued next tick)"}`);
       await ctx.sleep(1000);
-      await fightJoinedBattle(ctx, fakeTarget, settings.fleeThreshold, settings.fleeFromTier, settings.maxAttackTier, settings.repairThreshold, false, settings.shieldRechargePct / 100, settings.onlyNPCs, settings.cloakOnStart, true, settings.ammoThreshold, settings.maxReloadAttempts, settings.ammoReloadAbsoluteThreshold, settings.ammoReloadPercentThreshold);
+      await fightJoinedBattle(ctx, fakeTarget, settings.fleeThreshold, settings.fleeFromTier, settings.maxAttackTier, settings.repairThreshold, false, settings.shieldRechargePct, settings.onlyNPCs, settings.cloakOnStart, true, settings.ammoThreshold, settings.maxReloadAttempts, settings.ammoReloadAbsoluteThreshold, settings.ammoReloadPercentThreshold);
     }
 
     // â”€â”€ Field repair (in place) â”€â”€
@@ -7390,7 +7390,7 @@ async function stationProtectionFight(ctx: RoutineContext, settings: ReturnType<
   if (fakeTarget) {
     broadcastHunterAssist(ctx, fakeTarget, fakeTargetIsCreature);
   }
-  await fightJoinedBattle(ctx, fakeTarget, settings.fleeThreshold, settings.fleeFromTier, settings.maxAttackTier, settings.repairThreshold, false, settings.shieldRechargePct / 100, settings.onlyNPCs,     settings.cloakOnStart, true);
+  await fightJoinedBattle(ctx, fakeTarget, settings.fleeThreshold, settings.fleeFromTier, settings.maxAttackTier, settings.repairThreshold, false, settings.shieldRechargePct, settings.onlyNPCs,     settings.cloakOnStart, true);
 }
 
 async function* stationProtectionRoutine(ctx: RoutineContext): AsyncGenerator<string, void, void> {

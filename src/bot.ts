@@ -1111,6 +1111,19 @@ docked = false;
 
   async triggerEmergencyWarpStabilizer(): Promise<void> {
     if (this._ewsFallbackTriggered) return;
+
+    // Verify before committing: the server can push battle_left/emergency_warp
+    // for OTHER players in the same battle, and get_ship may return opaque
+    // module UUIDs we can't classify. Triple-check across a tick or two:
+    //   1. get_ship — EWS module must no longer be installed
+    //   2. get_system / get_poi — position must have changed (ship warped away)
+    // If we can't confirm both, abort — treating a false detection as real
+    // would send us home mid-battle and get us killed.
+    if (!(await this.verifyEwsActivation())) {
+      this.log("debug", "EWS activation suspected but verification failed — EWS still installed or position unchanged; aborting (likely another player's EWS)");
+      return;
+    }
+
     this._ewsFallbackTriggered = true;
 
     const timestamp = new Date().toLocaleTimeString("en-US", { hour12: false });
@@ -1159,6 +1172,49 @@ docked = false;
     }
 
     this.scheduleEmergencyReturnHome();
+  }
+
+  /**
+   * Verify that an Emergency Warp Stabilizer actually fired for THIS bot.
+   *
+   * The server can push battle_left/emergency_warp notifications for OTHER
+   * players in the same battle, and get_ship may return opaque module UUIDs
+   * that we can't classify. So we triple-check across a tick or two:
+   *   1. get_ship — EWS module must no longer be installed (one-shot, consumed)
+   *   2. get_system / get_poi — position must have changed (ship warped away)
+   * Returns true only when both conditions are confirmed. If EWS is still
+   * installed or position never changes, it's a false detection — abort so
+   * the bot keeps fighting instead of fleeing home mid-battle.
+   */
+  private async verifyEwsActivation(): Promise<boolean> {
+    const beforeSystem = this.system;
+    const beforePoi = this.poi;
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) {
+        // Position/module state can lag by a tick or two after the push
+        // notification arrives, so retry before giving up.
+        await new Promise(resolve => setTimeout(resolve, 5000));
+      }
+
+      // 1. get_ship — EWS module must no longer be installed
+      const shipResp = await this.exec("get_ship");
+      if (!shipResp.error && shipResp.result) {
+        const { modules } = extractShipModules(shipResp.result);
+        if (this.hasEwsModule(modules) === true) {
+          return false; // EWS still installed — false detection
+        }
+      }
+
+      // 2. get_system + get_poi — position must have changed
+      await this.exec("get_system");
+      await this.exec("get_poi", {});
+      if (this.system !== beforeSystem || this.poi !== beforePoi) {
+        return true; // position changed — EWS fired for real
+      }
+    }
+
+    return false; // couldn't confirm EWS fired — abort
   }
 
   /**
@@ -4449,7 +4505,15 @@ return {
         continue;
       }
       if (msgType === "battle_left" && data && typeof data === "object" && (data as Record<string, unknown>).reason === "emergency_warp") {
-        this.triggerEmergencyWarpStabilizer();
+        // Only treat as our own EWS when the battle_left is for US. Another
+        // player in the same battle losing their EWS must not trigger ours —
+        // that false detection would send us home mid-fight and get us killed.
+        const leftId = (data.player_id as string) || "";
+        const leftName = (data.username as string) || "";
+        const isUs = leftName === this.username || leftId === this.shipId || (!leftId && !leftName);
+        if (isUs) {
+          this.triggerEmergencyWarpStabilizer();
+        }
         continue;
       }
 

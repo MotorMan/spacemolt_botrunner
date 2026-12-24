@@ -1160,6 +1160,13 @@ export async function engageTarget(
   const battleStatus = await getBattleStatus(ctx);
   if (battleStatus) {
     ctx.log("combat", `⚔️ Existing battle detected — analyzing...`);
+
+    // 3+ sides = flee immediately — do not join a multi-side battle (prevents
+    // friendly fire on friendlies / killing innocents).
+    if (await checkAndFleeFromMultiSideBattle(ctx, battleStatus)) {
+      return false;
+    }
+
     const analysis = await analyzeExistingBattle(ctx, maxAttackTier, minPiratesToFlee);
     if (!analysis.shouldJoin) {
       ctx.log("combat", `⏭️ Skipping battle: ${analysis.reason}`);
@@ -1387,6 +1394,15 @@ const originalTarget = target;
   } else {
     ctx.log("combat", `⚔️ Battle started with ${target.name} — closing to engaged`);
   }
+
+  // 3+ sides = flee immediately before advancing into the fight (prevents killing
+  // friendlies / innocents in a multi-side battle that already existed).
+  const freshStatus = await getBattleStatus(ctx);
+  if (freshStatus && await checkAndFleeFromMultiSideBattle(ctx, freshStatus)) {
+    await recloakAfterBattle(ctx, cloakOnStart);
+    return true;
+  }
+
   await waitForNextBattleTick(ctx, ctx.bot.currentBattle.lastTick);
 
   // Ensure we're at engaged zone before entering combat loop
@@ -2372,6 +2388,14 @@ export async function fightJoinedBattle(
     await doEngage(currentTarget);
   }
   await waitForNextBattleTick(ctx, ctx.bot.currentBattle.lastTick);
+
+  // 3+ sides = flee immediately before advancing into the fight (prevents killing
+  // friendlies / innocents in a multi-side battle that already existed).
+  const joinedStatus = await getBattleStatus(ctx);
+  if (joinedStatus && await checkAndFleeFromMultiSideBattle(ctx, joinedStatus)) {
+    await recloakAfterBattle(ctx, cloakOnStart);
+    return true;
+  }
 
   // Immediate readiness check after engaging — do not blindly advance if we're
   // already critically wounded or can top-up shields before moving into range.

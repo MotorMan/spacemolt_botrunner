@@ -732,6 +732,9 @@
             >
               Civilian Transport
             </div>
+            <div class="sidebar-item" onclick="switchSettingsTab('package_hauler')">
+              Package Hauler
+            </div>
             <div
               class="sidebar-item"
               onclick="switchSettingsTab('module_seller')"
@@ -14852,6 +14855,7 @@
           market: renderMarketSettings,
           glass_miner: renderGlassMinerSettings,
           missions: renderMissionsSettings,
+          package_hauler: renderPackageHaulerSettings,
         };
         const fn = dispatch[activeSettingsTab];
         if (!fn) return;
@@ -23578,6 +23582,9 @@ When responding:
           captureSettingsPanelSnapshot();
         }
       }
+      // Exposed for iframe settings pages (e.g. package_hauler-settings.html)
+      // to save routine settings via the parent's websocket connection.
+      window.__iframeSend = send;
 
       function showShutdownModal() {
         document.getElementById("shutdownModal").classList.add("active");
@@ -47263,6 +47270,14 @@ repeaterDesiredFuelCells:
     `;
         // Update validation icon after rendering
         setTimeout(() => updateFacilityValidation(), 0);
+      }
+
+      function renderPackageHaulerSettings(panel) {
+        if (panel.querySelector("iframe[data-package-hauler]")) return;
+        panel.style.position = "relative";
+        panel.innerHTML =
+          '<iframe data-package-hauler src="/package_hauler-settings.html" ' +
+          'style="position:absolute;inset:0;width:100%;height:100%;border:none"></iframe>';
       }
 
       function updateFacilityValidation() {

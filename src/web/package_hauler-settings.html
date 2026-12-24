@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Package Hauler Settings</title>
+<link rel="stylesheet" href="/index.css" />
+<style>
+  body { background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+  .page-wrap { max-width: 1100px; margin: 0 auto; padding: 24px; }
+  .page-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; gap: 12px; flex-wrap: wrap; }
+  .page-header h1 { margin: 0; font-size: 22px; }
+  .section { background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+  .section h2 { margin: 0 0 12px 0; font-size: 16px; color: var(--text-bright); }
+  .section h3 { margin: 0 0 8px 0; font-size: 14px; color: var(--text-bright); }
+  .row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+  select, input { padding: 6px 8px; border-radius: 4px; border: 1px solid var(--border); background: var(--bg-input); color: var(--text); font-size: 13px; }
+  input[type="number"] { width: 110px; }
+  input[type="checkbox"] { width: 16px; height: 16px; }
+  .btn { padding: 6px 12px; border-radius: 4px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text); cursor: pointer; font-size: 13px; }
+  .btn:hover { background: var(--bg-row-hover); }
+  .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn.danger { background: var(--red); color: #fff; border-color: var(--red); }
+  .btn.sm { padding: 4px 8px; font-size: 12px; }
+  .hint { font-size: 12px; color: var(--text-dim); margin-top: 4px; }
+  .empty { color: var(--text-dim); font-size: 13px; padding: 8px 0; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); font-size: 13px; vertical-align: middle; }
+  th { color: var(--text-dim); font-weight: 500; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+  .bot-select-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+  .bot-select-bar label { font-size: 13px; }
+  #botSelect { min-width: 220px; font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="page-wrap">
+  <div class="page-header">
+    <h1>Package Hauler Settings</h1>
+    <button class="btn primary" id="saveBtn">Save Settings</button>
+  </div>
+
+  <div class="bot-select-bar">
+    <label>Configure settings for:</label>
+    <select id="botSelect"><option value="">(Global default — all bots)</option></select>
+    <span class="hint">Bots without their own config use the global default.</span>
+  </div>
+
+  <div class="section">
+    <h2>Home Base</h2>
+    <div class="grid2">
+      <div>
+        <div class="row">
+          <label style="font-size:13px;min-width:160px">Home System</label>
+          <input type="text" id="homeSystem" placeholder="e.g. sol" />
+        </div>
+        <div class="hint">System the hauler returns to for fuel resupply between runs.</div>
+      </div>
+      <div>
+        <div class="row">
+          <label style="font-size:13px;min-width:160px">Home Station</label>
+          <input type="text" id="homeStation" placeholder="e.g. sol_central (leave blank for any)" />
+        </div>
+        <div class="hint">Specific station POI to dock at in the home system. Leave blank to use any station.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2>Fuel Model</h2>
+    <div class="grid2">
+      <div>
+        <div class="row">
+          <label style="font-size:13px;min-width:180px">Fuel Cells On Board</label>
+          <input type="number" id="fuelCellsOnBoard" min="0" step="1" />
+        </div>
+        <div class="hint">Target number of fuel cells to carry in cargo (default 20 plain cells).</div>
+      </div>
+      <div>
+        <div class="row">
+          <label style="font-size:13px;min-width:180px">Resupply Min (cells)</label>
+          <input type="number" id="fuelResupplyMin" min="0" step="1" />
+        </div>
+        <div class="hint">Detour home to restock when cargo fuel cells drop at or below this (default 2).</div>
+      </div>
+      <div>
+        <div class="row">
+          <label style="font-size:13px;min-width:180px">Post-Delivery Fuel Pct</label>
+          <input type="number" id="fuelResupplyPct" min="0" max="100" step="1" />
+        </div>
+        <div class="hint">After delivery, return home if tank is below this %% (default 50).</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2>Contract Filtering</h2>
+    <div class="grid2">
+      <div>
+        <div class="row">
+          <label style="font-size:13px;min-width:180px">Min Tier</label>
+          <select id="minTier">
+            <option value="1">1 — Probationary</option>
+            <option value="2">2 — Licensed</option>
+            <option value="3">3 — Trusted</option>
+            <option value="4">4 — Prime</option>
+          </select>
+        </div>
+        <div class="hint">Skip contracts below this risk tier. 4 = best pay.</div>
+      </div>
+      <div>
+        <div class="row">
+          <label style="font-size:13px;min-width:180px">Service Level</label>
+          <select id="serviceLevel">
+            <option value="any">Any</option>
+            <option value="standard">Standard</option>
+            <option value="priority">Priority</option>
+          </select>
+        </div>
+        <div class="hint">Only accept contracts of this service level.</div>
+      </div>
+      <div>
+        <div class="row">
+          <label style="font-size:13px;min-width:180px">Max Packages / Trip</label>
+          <input type="number" id="maxPackagesPerTrip" min="1" step="1" />
+        </div>
+        <div class="hint">One-trip cap per contract run (default 6).</div>
+      </div>
+      <div>
+        <div class="row">
+          <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer">
+            <input type="checkbox" id="requirePositiveRep" />
+            Require Positive Rep
+          </label>
+        </div>
+        <div class="hint">Skip contracts whose origin/destination is in an empire you are kill-on-sight with.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2>About</h2>
+    <div class="hint">Package Hauler queries the global <code>list_all</code> freight board directly, accepts the best eligible contract, hauls 1–N sealed packages in a single cargo trip, delivers, gets paid, and loops. Fuel cells are carried in cargo and used to refuel the tank en route.</div>
+  </div>
+</div>
+
+<script>
+  "use strict";
+
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  const DEFAULT = {
+    homeSystem: "sol",
+    homeStation: "",
+    fuelCellsOnBoard: 20,
+    fuelResupplyMin: 2,
+    fuelResupplyPct: 50,
+    maxPackagesPerTrip: 6,
+    minTier: 1,
+    serviceLevel: "any",
+    requirePositiveRep: true,
+  };
+
+  let allBots = [];
+  let perBot = {};
+  let globalCfg = { ...DEFAULT };
+  let currentBot = "";
+
+  function parentSettings() {
+    return window.parent && window.parent.currentSettings ? window.parent.currentSettings : {};
+  }
+
+  function loadSettings() {
+    const s = parentSettings();
+    globalCfg = { ...DEFAULT, ...((s.package_hauler || {})) };
+    perBot = {};
+    const all = s || {};
+    for (const [name, v] of Object.entries(all)) {
+      if (name === "package_hauler" || name === "general" || name === "clerk") continue;
+      const botObj = v || {};
+      if (botObj.package_hauler) perBot[name] = { ...DEFAULT, ...botObj.package_hauler };
+    }
+    renderBotSelect();
+    renderEditor();
+  }
+
+  function renderBotSelect() {
+    const sel = document.getElementById("botSelect");
+    let html = '<option value="">(Global default — all bots)</option>';
+    const names = [];
+    const seen = new Set();
+    for (const b of allBots) { if (b.username && !seen.has(b.username)) { seen.add(b.username); names.push(b.username); } }
+    for (const name of Object.keys(perBot)) { if (!seen.has(name)) { seen.add(name); names.push(name); } }
+    for (const name of names) {
+      const own = perBot[name] ? " (custom)" : "";
+      html += `<option value="${esc(name)}"${name === currentBot ? " selected" : ""}>${esc(name)}${own}</option>`;
+    }
+    sel.innerHTML = html;
+    sel.value = currentBot;
+  }
+
+  function getActiveCfg() {
+    if (currentBot && perBot[currentBot]) return perBot[currentBot];
+    return globalCfg;
+  }
+
+  function renderEditor() {
+    const c = getActiveCfg();
+    document.getElementById("homeSystem").value = c.homeSystem || "";
+    document.getElementById("homeStation").value = c.homeStation || "";
+    document.getElementById("fuelCellsOnBoard").value = c.fuelCellsOnBoard != null ? c.fuelCellsOnBoard : DEFAULT.fuelCellsOnBoard;
+    document.getElementById("fuelResupplyMin").value = c.fuelResupplyMin != null ? c.fuelResupplyMin : DEFAULT.fuelResupplyMin;
+    document.getElementById("fuelResupplyPct").value = c.fuelResupplyPct != null ? c.fuelResupplyPct : DEFAULT.fuelResupplyPct;
+    document.getElementById("maxPackagesPerTrip").value = c.maxPackagesPerTrip != null ? c.maxPackagesPerTrip : DEFAULT.maxPackagesPerTrip;
+    document.getElementById("minTier").value = c.minTier != null ? c.minTier : DEFAULT.minTier;
+    document.getElementById("serviceLevel").value = c.serviceLevel || DEFAULT.serviceLevel;
+    document.getElementById("requirePositiveRep").checked = c.requirePositiveRep !== false;
+    const isGlobal = !currentBot;
+    document.getElementById("botSelect").disabled = false;
+    document.querySelectorAll("input, select").forEach(el => { el.disabled = false; });
+  }
+
+  function readForm() {
+    return {
+      homeSystem: document.getElementById("homeSystem").value.trim(),
+      homeStation: document.getElementById("homeStation").value.trim(),
+      fuelCellsOnBoard: parseInt(document.getElementById("fuelCellsOnBoard").value) || DEFAULT.fuelCellsOnBoard,
+      fuelResupplyMin: parseInt(document.getElementById("fuelResupplyMin").value) || DEFAULT.fuelResupplyMin,
+      fuelResupplyPct: parseInt(document.getElementById("fuelResupplyPct").value) || DEFAULT.fuelResupplyPct,
+      maxPackagesPerTrip: parseInt(document.getElementById("maxPackagesPerTrip").value) || DEFAULT.maxPackagesPerTrip,
+      minTier: parseInt(document.getElementById("minTier").value) || DEFAULT.minTier,
+      serviceLevel: document.getElementById("serviceLevel").value,
+      requirePositiveRep: document.getElementById("requirePositiveRep").checked,
+    };
+  }
+
+  async function saveSettings() {
+    try {
+      const s = readForm();
+      if (currentBot) {
+        perBot[currentBot] = s;
+      } else {
+        globalCfg = s;
+      }
+      const settings = parentSettings();
+      const next = { ...settings };
+      next.package_hauler = currentBot ? {} : globalCfg;
+      if (currentBot) {
+        if (!next[currentBot]) next[currentBot] = {};
+        next[currentBot].package_hauler = perBot[currentBot];
+        next.package_hauler = globalCfg;
+      }
+      window.parent.__iframeSend({ type: "saveSettings", routine: "package_hauler", settings: next });
+      const btn = document.getElementById("saveBtn");
+      btn.textContent = "Saved!";
+      setTimeout(() => { btn.textContent = "Save Settings"; }, 1500);
+    } catch (e) {
+      console.error("Failed to save Package Hauler settings:", e);
+      const btn = document.getElementById("saveBtn");
+      btn.textContent = "Save Failed";
+      setTimeout(() => { btn.textContent = "Save Settings"; }, 1500);
+      alert("Failed to save settings: " + (e instanceof Error ? e.message : String(e)));
+    }
+  }
+
+  async function loadBots() {
+    try {
+      const res = await fetch("/api/bots");
+      const data = await res.json();
+      allBots = Array.isArray(data) ? data : [];
+    } catch { allBots = []; }
+    renderBotSelect();
+  }
+
+  document.getElementById("saveBtn").addEventListener("click", saveSettings);
+  document.getElementById("botSelect").addEventListener("change", (e) => {
+    currentBot = e.target.value || "";
+    renderEditor();
+  });
+
+  loadBots();
+  loadSettings();
+</script>
+</body>
+</html>

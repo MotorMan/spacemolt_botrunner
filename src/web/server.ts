@@ -4038,6 +4038,17 @@ if (!this.settings.fuel_service) {
           });
         }
 
+        // Serve package_hauler-settings.html for the Package Hauler settings route
+        if (url.pathname === "/package_hauler-settings.html") {
+          const phPath = join(import.meta.dir, "package_hauler-settings.html");
+          return new Response(readFileSync(phPath, "utf-8"), {
+            headers: {
+              "Content-Type": "text/html; charset=utf-8",
+              "Cache-Control": "no-store",
+            },
+          });
+        }
+
         // Serve lexSeller.html for the LEx Seller (Local Exchange Seller) UI
         if (url.pathname === "/lexSeller.html") {
           const lexPath = join(import.meta.dir, "lexSeller.html");

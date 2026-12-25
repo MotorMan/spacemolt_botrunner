@@ -446,14 +446,27 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
       }
       const destStation = contract.destination_base_id;
 
-      yield "traveling_to_destination";
-      const destArrived = await navigateToSystem(ctx, destSystem, {
-        fuelThresholdPct: 25,
-        hullThresholdPct: 40,
-        preferServerRoute: true,
-        allowWormholes: true,
-      });
-      if (!destArrived || bot.state !== "running") continue;
+      // Mobile capital (frontier_station) moves between systems — travel
+      // directly to its POI which travels with it.
+      if (destStation === "frontier_station") {
+        ctx.log("travel", `Destination ${destStation} is a mobile capital — traveling to mobile_capital POI...`);
+        const travelResp = await bot.exec("travel", { target_poi: "mobile_capital" });
+        if (travelResp.error) {
+          ctx.log("error", `Failed to travel to mobile_capital: ${travelResp.error.message}`);
+          continue;
+        }
+        bot.poi = "mobile_capital";
+        await bot.refreshLocation();
+      } else {
+        yield "traveling_to_destination";
+        const destArrived = await navigateToSystem(ctx, destSystem, {
+          fuelThresholdPct: 25,
+          hullThresholdPct: 40,
+          preferServerRoute: true,
+          allowWormholes: true,
+        });
+        if (!destArrived || bot.state !== "running") continue;
+      }
 
       // ── 10. Dock at destination ───────────────────────────────
       yield "docking_at_destination";

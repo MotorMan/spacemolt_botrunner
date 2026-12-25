@@ -798,49 +798,6 @@ export async function ensureDocked(
     const target = pois.find(p => p.id === opts.targetStationId && isStationPoi(p));
     if (target && !isStationDenied(target.id)) {
       station = target;
-    } else if (opts.targetStationId === "frontier_station") {
-      // frontier_station is a mobile capital that moves between systems.
-      // Try traveling directly to its POI across systems.
-      ctx.log("travel", `Target station frontier_station not found in current system — traveling to mobile_capital...`);
-      const travelResp = await bot.exec("travel", { target_poi: "mobile_capital" });
-      if (travelResp.error) {
-        ctx.log("error", `Direct travel to mobile_capital failed: ${travelResp.error.message}`);
-      } else {
-        bot.poi = "mobile_capital";
-        await bot.refreshLocation();
-        // Dock IMMEDIATELY at mobile_capital which IS frontier_station.
-        ctx.log("system", "Docking at mobile capital...");
-        const dockResp = await bot.exec("dock");
-        if (!dockResp.error || dockResp.error.message.includes("already")) {
-          bot.docked = true;
-          if (!skipStorageCollection) {
-            await collectFromStorage(ctx, minBalance);
-          }
-          await ensureInsured(ctx);
-          return true;
-        }
-        // Dock failed — fall through to search for station in current system
-      }
-    } else {
-      // Non-frontier_station target not in current system — navigate to where
-      // map data says it is.
-      const stationIdentity = mapStore.resolveStationIdentity(opts.targetStationId);
-      const targetSystem = stationIdentity?.systemId;
-      if (targetSystem && targetSystem !== bot.system) {
-        ctx.log("travel", `Target station ${opts.targetStationId} not in current system — traveling to ${targetSystem}...`);
-        await navigateToSystem(ctx, targetSystem, {
-          fuelThresholdPct: 25,
-          hullThresholdPct: 40,
-          preferServerRoute: true,
-          allowWormholes: true,
-        });
-        if (bot.state !== "running") return false;
-        const newInfo = await getSystemInfo(ctx);
-        const newTarget = newInfo.pois.find(p => p.id === opts.targetStationId && isStationPoi(p));
-        if (newTarget && !isStationDenied(newTarget.id)) {
-          station = newTarget;
-        }
-      }
     }
   }
 

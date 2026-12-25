@@ -813,7 +813,7 @@ export async function ensureDocked(
           await bot.refreshLocation();
           // Re-fetch pois for the new system
           const newInfo = await getSystemInfo(ctx);
-          const newTarget = newInfo.pois.find(p => p.id === opts.targetStationId && isStationPoi(p));
+          const newTarget = newInfo.pois.find(p => isStationPoi(p) && !isStationDenied(p.id));
           if (newTarget && !isStationDenied(newTarget.id)) {
             station = newTarget;
           }
@@ -823,7 +823,7 @@ export async function ensureDocked(
         await bot.refreshLocation();
         // Re-fetch pois for the new system
         const newInfo = await getSystemInfo(ctx);
-        const newTarget = newInfo.pois.find(p => p.id === opts.targetStationId && isStationPoi(p));
+        const newTarget = newInfo.pois.find(p => isStationPoi(p) && !isStationDenied(p.id));
         if (newTarget && !isStationDenied(newTarget.id)) {
           station = newTarget;
         }

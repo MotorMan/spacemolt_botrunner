@@ -53,10 +53,6 @@ function getSettings(bot: Bot): PackageHaulerSettings {
   const global = (ph.default as Record<string, unknown>) || {};
   const perBotMap = (ph.perBot as Record<string, Record<string, unknown>>) || {};
   const botHauler = bot.username ? perBotMap[bot.username] || {} : {};
-  // Default home base to the pre-set general home base (system|poiId) so
-  // hundreds of bots don't each need their own station entered.
-  // Per-bot > global > general.homeSystem/homeStation >
-  // general.factionStorageSystem/factionStorageStation > last resort.
   const generalHomeSystem = (general.homeSystem ?? general.factionStorageSystem ?? "") as string;
   const generalHomeStation = (general.homeStation ?? general.factionStorageStation ?? "") as string;
   const homeBaseRaw =
@@ -116,14 +112,10 @@ async function goHomeAndResupply(ctx: RoutineContext, settings: PackageHaulerSet
     ctx.log("error", `Package Hauler: failed to dock at home${settings.homeStation ? ` (${settings.homeStation})` : ""}`);
     return;
   }
-  // Top off the tank.
   await tryRefuel(ctx);
-  // Restock cargo fuel cells up to fuelCellsOnBoard.
   let need = settings.fuelCellsOnBoard - fuelCellCount(bot);
   if (need > 0) {
     try { await bot.refreshFactionStorage(false, undefined, true); } catch { /* faction storage unavailable */ }
-    // Pick ONE fuel cell type only (best available), withdraw direct to cargo.
-    // Verified working command: storage action=withdraw item_id=X quantity=Y target=faction
     for (const id of ["military_fuel_cell", "premium_fuel_cell", "fuel_cell"]) {
       if (need <= 0) break;
       const stock = bot.factionStorage.find((i: CargoItem) => i.itemId === id)?.quantity || 0;
@@ -168,17 +160,17 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
   // Readiness wait: wait until connected and running before doing anything.
   while (bot.state === "running") {
     if (bot.isConnected()) break;
+    ctx.log("hauler", `Package Hauler: waiting for connection (state=${bot.state})`);
     yield "waiting_for_connection";
     await ctx.sleep(2000);
   }
+  ctx.log("hauler", `Package Hauler: connected, starting routine loop`);
 
   while (bot.state === "running") {
     try {
       // Reset per-iteration state so recovery only affects one delivery cycle.
       let skipOrigin = false;
       settings = getSettings(bot);
-
-      // Declare at routine scope so it's accessible outside the discovery block
       let selectedContracts: ShippingContract[] = [];
 
       // ── 1. Active contract check FIRST ──
@@ -188,10 +180,16 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
       let contract: ShippingContract | null = null;
       let activeContracts: Array<{ contract: Record<string, unknown>; role?: string }> = [];
       let alreadyAccepted = false;
+
+      ctx.log("hauler", `Package Hauler: calling shipping/active API...`);
       try {
+        const start = Date.now();
         activeContracts = await shippingStore.fetchActiveContracts(bot);
+        const elapsed = Date.now() - start;
+        ctx.log("hauler", `Package Hauler: shipping/active returned ${activeContracts.length} contract(s) in ${elapsed}ms`);
       } catch (err) {
-        ctx.log("warn", `Package Hauler: failed to fetch active contracts: ${err instanceof Error ? err.message : String(err)}`);
+        ctx.log("error", `Package Hauler: shipping/active call FAILED: ${err instanceof Error ? err.message : String(err)}`);
+        activeContracts = [];
       }
 
       if (activeContracts.length > 0) {
@@ -239,11 +237,13 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
 
         alreadyAccepted = true;
         selectedContracts = [contract];
+        ctx.log("hauler", `Package Hauler: will resume delivery of contract ${shipmentId} to ${destBaseId}`);
       }
 
       // ── 2. Fuel / resupply check ──
       // Only check fuel if we don't have an active contract to deliver.
       if (!contract && fuelCellCount(bot) <= settings.fuelResupplyMin) {
+        ctx.log("hauler", `Package Hauler: fuel cells low (${fuelCellCount(bot)} <= ${settings.fuelResupplyMin}), going home to resupply`);
         yield "resupplying";
         await goHomeAndResupply(ctx, settings);
         continue;
@@ -258,6 +258,7 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
       // ── 3. Discover + filter ──
       if (!contract) {
         yield "discovering";
+        ctx.log("hauler", `Package Hauler: discovering contracts from live board...`);
 
         // Anti-hammering: fetch pages from the live board until we find a usable contract,
         // then stop. Page 1 is sorted by reward desc, so if it has anything usable we take it
@@ -277,17 +278,21 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
         let candidates: ShippingContract[] = [];
         for (let page = 1; ; page++) {
           if (bot.state !== "running") break;
+          const start = Date.now();
           const fresh = await shippingStore.fetchFreshBoard(bot, { page, per_page: LIST_ALL_PER_PAGE });
           const usable = fresh
             .map((s) => s.contract)
             .filter((c): c is ShippingContract => !!c && c.status === "posted" && isUsable(c));
           candidates.push(...usable);
+          const elapsed = Date.now() - start;
+          ctx.log("hauler", `Package Hauler: list_all page ${page} returned ${fresh.length} contracts (${usable.length} usable) in ${elapsed}ms`);
           // Anti-hammering: if page 1 already yielded usable contracts, stop paging.
           if (page === 1 && usable.length > 0) break;
           if (fresh.length < LIST_ALL_PER_PAGE) break;
         }
 
         if (candidates.length === 0) {
+          ctx.log("hauler", `Package Hauler: no usable contracts found on board, idling...`);
           yield "idle";
           await ctx.sleep(10000);
           continue;
@@ -317,17 +322,17 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
         // Take up to maxPackagesPerTrip from this group
         selectedContracts = groupContracts.slice(0, settings.maxPackagesPerTrip);
 
-        ctx.log("hauler", `Selected route ${routeKey}: ${selectedContracts.length} package(s)`);
+        ctx.log("hauler", `Package Hauler: selected route ${routeKey}: ${selectedContracts.length} package(s)`);
         for (const c of selectedContracts) {
           ctx.log("hauler", `  ${c.shipment_id}: ${c.base_reward}cr tier=${contractTier(c)}`);
         }
 
         contract = selectedContracts[0]; // primary contract for logging
 
-        ctx.log("hauler", `Primary contract ${contract.shipment_id}: ${contract.origin_base_id}→${contract.destination_base_id} ${contract.base_reward}cr tier=${contractTier(contract)} ${contract.service_level}`);
-        } // close if (!contract) discovery
+        ctx.log("hauler", `Package Hauler: primary contract ${contract.shipment_id}: ${contract.origin_base_id}→${contract.destination_base_id} ${contract.base_reward}cr tier=${contractTier(contract)} ${contract.service_level}`);
+      } // close if (!contract) discovery
 
-      // ── 4. One-trip gate ──────────────────────────────────────
+      // ── 4. One-trip gate ──
       // Skip when recovering from cargo (package already aboard).
       if (!skipOrigin) {
         const freeWeight = (bot.cargoMax || 0) - cargoUsedFromInventory(bot);
@@ -345,6 +350,7 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
         }
         // Trim selectedContracts to what fits
         selectedContracts.length = packageCount;
+        ctx.log("hauler", `Package Hauler: cargo gate: ${packageCount} package(s) will fit (free=${freeWeight}, reserve=${reserveSpace})`);
       }
 
       // ── 5. Travel to origin (skipped when resuming an interrupted contract) ─
@@ -356,6 +362,7 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
           continue;
         }
         yield "traveling_to_origin";
+        ctx.log("hauler", `Package Hauler: traveling to origin ${contract.origin_base_id} (system ${originSystem})`);
         const originArrived = await navigateToSystem(ctx, originSystem, {
           fuelThresholdPct: 25,
           hullThresholdPct: 40,
@@ -364,12 +371,13 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
         });
         if (!originArrived || bot.state !== "running") continue;
 
-        // ── 6. Dock at origin ─────────────────────────────────────
+        // ── 6. Dock at origin ──
         yield "docking_at_origin";
+        ctx.log("hauler", `Package Hauler: docking at origin ${contract.origin_base_id}`);
         const originDocked = await ensureDocked(ctx, true, 0, { targetStationId: contract.origin_base_id });
         if (!originDocked || bot.state !== "running") continue;
 
-        // ── 7. Accept ─────────────────────────────────────────────
+        // ── 7. Accept ──
         // Skip accept when resuming from shipping/active (contract already accepted).
         if (!alreadyAccepted) {
           yield "accepting";
@@ -396,12 +404,13 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
             // Wait for the accept action to settle on the server before withdrawing.
             // Server mutations need ~10s (1 tick) to settle — otherwise we get
             // "Another action is already pending (shipping)" or "insufficient_storage".
+            ctx.log("hauler", `Package Hauler: waiting 12s for accept to settle...`);
             await ctx.sleep(12000);
             await bot.refreshCargo();
           }
         }
 
-        // ── 8. Withdraw package(s) ────────────────────────────────
+        // ── 8. Withdraw package(s) ──
         yield "withdrawing";
         await bot.refreshCargo();
         for (const c of selectedContracts) {
@@ -435,7 +444,7 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
       }
       skipOrigin = false;
 
-      // ── 9. Travel to destination ──────────────────────────────
+      // ── 9. Travel to destination ──
       // Deliver to the contract's official destination — Santa already sets it
       // to the recipient's home station (if public) or nearest empire capital.
       // Never divert: that would be stealing presents.
@@ -459,6 +468,7 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
         await bot.refreshLocation();
       } else {
         yield "traveling_to_destination";
+        ctx.log("hauler", `Package Hauler: traveling to destination ${contract.destination_base_id} (system ${destSystem})`);
         const destArrived = await navigateToSystem(ctx, destSystem, {
           fuelThresholdPct: 25,
           hullThresholdPct: 40,
@@ -468,12 +478,13 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
         if (!destArrived || bot.state !== "running") continue;
       }
 
-      // ── 10. Dock at destination ───────────────────────────────
+      // ── 10. Dock at destination ──
       yield "docking_at_destination";
+      ctx.log("hauler", `Package Hauler: docking at destination ${contract.destination_base_id}`);
       const destDocked = await ensureDocked(ctx, true, 0, { targetStationId: destStation });
       if (!destDocked || bot.state !== "running") continue;
 
-      // ── 11. Deliver all packages ────────────────────────────────
+      // ── 11. Deliver all packages ──
       yield "delivering";
       for (const c of selectedContracts) {
         const packageItemId = `package:${c.package_id}`;
@@ -485,6 +496,7 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
         // Wait for delivery mutation to settle, then verify the package is actually gone from cargo.
         // Don't notify the recipient until we confirm the package left our hold — otherwise we might
         // send them a message for a package we still have.
+        ctx.log("hauler", `Package Hauler: waiting 12s for delivery to settle...`);
         await ctx.sleep(12000);
         await bot.refreshCargo();
         const stillHasPackage = bot.inventory.find((i: CargoItem) => i.itemId === packageItemId)?.quantity || 0;
@@ -538,12 +550,13 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
         }
       }
 
-      // ── 12. Post-delivery fuel check ──────────────────────────
+      // ── 12. Post-delivery fuel check ──
       // Resupply when fuel cells remaining is at or below fuelResupplyPct of the
       // target fuelCellsOnBoard (e.g. 50% of 20 cells = resupply at 10 or fewer).
       const cellsLeft = fuelCellCount(bot);
       const cellsPct = settings.fuelCellsOnBoard > 0 ? Math.round((cellsLeft / settings.fuelCellsOnBoard) * 100) : 100;
       if (cellsPct <= settings.fuelResupplyPct) {
+        ctx.log("hauler", `Package Hauler: fuel cells low (${cellsPct}% <= ${settings.fuelResupplyPct}%), going home to resupply`);
         yield "resupplying";
         await goHomeAndResupply(ctx, settings);
       }

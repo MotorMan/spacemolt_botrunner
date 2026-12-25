@@ -760,6 +760,24 @@ export async function ensureDocked(
     }
   }
 
+  // If a specific target station is requested but not in the current system,
+  // navigate to its system first. Mobile stations (e.g. empire capitals) move
+  // between systems — re-resolve here to get the current location.
+  if (opts?.targetStationId) {
+    const stationIdentity = mapStore.resolveStationIdentity(opts.targetStationId);
+    const targetSystem = stationIdentity?.systemId;
+    if (targetSystem && targetSystem !== bot.system) {
+      ctx.log("travel", `Target station ${opts.targetStationId} not in current system — traveling to ${targetSystem}...`);
+      await navigateToSystem(ctx, targetSystem, {
+        fuelThresholdPct: 25,
+        hullThresholdPct: 40,
+        preferServerRoute: true,
+        allowWormholes: true,
+      });
+      if (bot.state !== "running") return false;
+    }
+  }
+
   // Strict mode (home-base returns): the caller has already verified it is in
   // the home system. Docking at another station IN THIS SYSTEM is fine, but the
   // bot must never jump to some other system to dock — a "return home" that

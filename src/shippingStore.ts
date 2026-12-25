@@ -178,11 +178,32 @@ class ShippingStore {
   }
 
   /**
+   * Fetch a fresh page of contracts from the live board, bypassing any read-gate
+   * or in-memory cache. Returns raw shipment listings — does NOT touch this.contracts.
+   */
+  async fetchFreshBoard(
+    bot: Bot,
+    options?: { page?: number; per_page?: number; filterShipper?: string },
+  ): Promise<Array<{ contract: ShippingContract; eligible?: boolean }>> {
+    bot.invalidateReads();
+    const resp = await bot.exec("spacemolt_shipping.list_all", {
+      page: options?.page ?? 1,
+      per_page: options?.per_page ?? LIST_ALL_PER_PAGE,
+      sort: "reward",
+      ...(options?.filterShipper ? { filter_shipper: options.filterShipper } : {}),
+    });
+    if (resp.error) {
+      throw new Error(`list_all page ${options?.page ?? 1} failed: ${resp.error.message}`);
+    }
+    const page = resp.result as { shipments?: Array<{ contract: ShippingContract }> } | null;
+    return page?.shipments || [];
+  }
+
+  /**
    * Verify a specific contract is still posted on the board by calling list_all page 1.
    * Returns true if the shipment_id appears with status "posted", false otherwise.
    */
   async contractStillPosted(bot: Bot, shipment_id: string): Promise<boolean> {
-    // Bypass the read gate cache so we get live board data, not a stale cached page.
     bot.invalidateReads();
     const resp = await bot.exec("spacemolt_shipping.list_all", { page: 1, per_page: 1, sort: "reward" });
     if (resp.error) return false;

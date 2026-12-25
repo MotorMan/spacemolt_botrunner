@@ -15,6 +15,8 @@ import { mapStore } from "../mapstore.js";
 import { shippingStore, contractTier, type ShippingContract, shipperId, recipientName } from "../shippingStore.js";
 import { recordActiveContract, getActiveContract, clearActiveContract, type PackageHaulerActiveContract } from "../shippingStateStore.js";
 
+const LIST_ALL_PER_PAGE = 50;
+
 const DEFAULT_SETTINGS: PackageHaulerSettings = {
   homeBase: "",
   homeSystem: "",
@@ -297,10 +299,10 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
       if (!contract) {
         yield "discovering";
 
-      // A contract is "usable" if it passes all of the routine's filters.
-      // This is used both for early-termination anti-hammering (stop paging
-      // once page 1 already has a usable contract) and for the final candidate
-      // selection below.
+      // Anti-hammering: fetch pages from the live board until we find a usable contract,
+      // then stop. Page 1 is sorted by reward desc, so if it has anything usable we take it
+      // and don't hammer 300+ pages of board noise. Every call bypasses the read gate
+      // cache so we always see live data.
       const isUsable = (c: ShippingContract) => {
         if (settings.santaMode && shipperId(c) !== "santas_logistics_network") return false;
         if (contractTier(c) < settings.minTier) return false;
@@ -312,17 +314,18 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
         return true;
       };
 
-      // Anti-hammering: fetch pages until we find a usable contract, then stop.
-      // Page 1 is sorted by reward desc, so if it has anything usable we take it
-      // and don't hammer 300+ pages of board noise.
-      const refreshOpts = { isUsable, stopAfterUsablePage: true };
-      if (settings.santaMode) {
-        await shippingStore.refreshSantaContracts(bot, refreshOpts);
-      } else {
-        await shippingStore.refreshFromBot(bot, refreshOpts);
+      let candidates: ShippingContract[] = [];
+      for (let page = 1; ; page++) {
+        if (bot.state !== "running") break;
+        const fresh = await shippingStore.fetchFreshBoard(bot, { page, per_page: LIST_ALL_PER_PAGE });
+        const usable = fresh
+          .map((s) => s.contract)
+          .filter((c): c is ShippingContract => !!c && c.status === "posted" && isUsable(c));
+        candidates.push(...usable);
+        // Anti-hammering: if page 1 already yielded usable contracts, stop paging.
+        if (page === 1 && usable.length > 0) break;
+        if (fresh.length < LIST_ALL_PER_PAGE) break;
       }
-
-      const candidates = shippingStore.getAvailable().filter(isUsable);
 
       if (candidates.length === 0) {
         yield "idle";
@@ -339,7 +342,6 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
       const stillPosted = await shippingStore.contractStillPosted(bot, contract.shipment_id);
       if (!stillPosted) {
         ctx.log("warn", `Package Hauler: contract ${contract.shipment_id} no longer posted — picked up by another bot`);
-        shippingStore.remove(contract.shipment_id);
         continue;
       }
 

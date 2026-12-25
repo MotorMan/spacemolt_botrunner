@@ -10,6 +10,8 @@ export interface ShippingContract {
   service_level: "standard" | "priority";
   risk_band: "probationary" | "licensed" | "trusted" | "prime" | "unpriced";
   status: string;
+  shipper?: string;
+  recipient?: string;
   target_tick?: number;
   deadline_tick?: number;
   ticks_to_deadline?: number;
@@ -58,9 +60,13 @@ class ShippingStore {
   private contracts = new Map<string, ShippingContract>();
 
   /** Refresh the cache from the live board via paginated list_all. Returns stats. */
-  async refreshFromBot(bot: Bot): Promise<{ fetched: number; upserted: number; pruned: number }> {
+  async refreshFromBot(
+    bot: Bot,
+    options?: { filterShipper?: string; isUsable?: (c: ShippingContract) => boolean; stopAfterUsablePage?: boolean },
+  ): Promise<{ fetched: number; upserted: number; pruned: number; stoppedEarly: boolean }> {
     let fetched = 0;
     let upserted = 0;
+    let stoppedEarly = false;
     const seen = new Set<string>();
 
     for (let page = 1; ; page++) {
@@ -69,6 +75,7 @@ class ShippingStore {
         page,
         per_page: LIST_ALL_PER_PAGE,
         sort: "reward",
+        ...(options?.filterShipper ? { filter_shipper: options.filterShipper } : {}),
       });
       if (resp.error) {
         throw new Error(`list_all page ${page} failed: ${resp.error.message}`);
@@ -82,6 +89,7 @@ class ShippingStore {
       const shipments = Array.isArray(pageData.shipments) ? pageData.shipments : [];
       fetched += shipments.length;
 
+      let pageHasUsable = false;
       for (const listing of shipments) {
         const c = listing.contract;
         if (!c || !c.shipment_id) continue;
@@ -91,6 +99,14 @@ class ShippingStore {
           this.contracts.set(c.shipment_id, c);
           upserted++;
         }
+        if (options?.isUsable && options.isUsable(c)) pageHasUsable = true;
+      }
+
+      // Anti-hammering: if this page already yielded a usable contract, don't
+      // keep paging through 300+ pages of board noise.
+      if (options?.stopAfterUsablePage && pageHasUsable) {
+        stoppedEarly = true;
+        break;
       }
 
       // Stop when we've consumed every page (last page returns fewer than per_page or empty).
@@ -110,7 +126,15 @@ class ShippingStore {
       }
     }
 
-    return { fetched, upserted, pruned };
+    return { fetched, upserted, pruned, stoppedEarly };
+  }
+
+  /** Refresh only Santa's Logistics Network contracts from the board. */
+  async refreshSantaContracts(
+    bot: Bot,
+    options?: { isUsable?: (c: ShippingContract) => boolean; stopAfterUsablePage?: boolean },
+  ): Promise<{ fetched: number; upserted: number; pruned: number; stoppedEarly: boolean }> {
+    return this.refreshFromBot(bot, { filterShipper: "Santa's Logistics Network", ...options });
   }
 
   get(shipment_id: string): ShippingContract | undefined {
@@ -124,6 +148,11 @@ class ShippingStore {
   /** Currently posted contracts visible on the board. */
   getAvailable(): ShippingContract[] {
     return [...this.contracts.values()].filter((c) => c.status === "posted");
+  }
+
+  /** Posted Santa's Logistics Network contracts. */
+  getSantaContracts(): ShippingContract[] {
+    return this.getAvailable().filter((c) => c.shipper === "Santa's Logistics Network");
   }
 
   size(): number {

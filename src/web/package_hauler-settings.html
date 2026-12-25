@@ -135,12 +135,21 @@
         </div>
         <div class="hint">Skip contracts whose origin/destination is in an empire you are kill-on-sight with.</div>
       </div>
+      <div>
+        <div class="row">
+          <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer">
+            <input type="checkbox" id="santaMode" />
+            Santa's Logistics Network Mode
+          </label>
+        </div>
+        <div class="hint">Only haul Santa's Logistics Network presents. Delivers to your home station if public, else the nearest empire capital. Never opens presents.</div>
+      </div>
     </div>
   </div>
 
   <div class="section">
     <h2>About</h2>
-    <div class="hint">Package Hauler queries the global <code>list_all</code> freight board directly, accepts the best eligible contract, hauls 1–N sealed packages in a single cargo trip, delivers, gets paid, and loops. Fuel cells are carried in cargo and used to refuel the tank en route.</div>
+    <div class="hint">Package Hauler queries the global <code>list_all</code> freight board directly, accepts the best eligible contract, hauls 1–N sealed packages in a single cargo trip, delivers, gets paid, and loops. Fuel cells are carried in cargo and used to refuel the tank en route. In Santa mode, only Santa's Logistics Network contracts are hauled.</div>
   </div>
 </div>
 
@@ -150,7 +159,7 @@
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
   const DEFAULT = {
-    homeSystem: "sol",
+    homeSystem: "",
     homeStation: "",
     fuelCellsOnBoard: 20,
     fuelResupplyMin: 2,
@@ -159,6 +168,7 @@
     minTier: 1,
     serviceLevel: "any",
     requirePositiveRep: true,
+    santaMode: false,
   };
 
   let allBots = [];
@@ -215,6 +225,7 @@
     document.getElementById("minTier").value = c.minTier != null ? c.minTier : DEFAULT.minTier;
     document.getElementById("serviceLevel").value = c.serviceLevel || DEFAULT.serviceLevel;
     document.getElementById("requirePositiveRep").checked = c.requirePositiveRep !== false;
+    document.getElementById("santaMode").checked = !!c.santaMode;
     const isGlobal = !currentBot;
     document.getElementById("botSelect").disabled = false;
     document.querySelectorAll("input, select").forEach(el => { el.disabled = false; });
@@ -231,6 +242,7 @@
       minTier: parseInt(document.getElementById("minTier").value) || DEFAULT.minTier,
       serviceLevel: document.getElementById("serviceLevel").value,
       requirePositiveRep: document.getElementById("requirePositiveRep").checked,
+      santaMode: document.getElementById("santaMode").checked,
     };
   }
 

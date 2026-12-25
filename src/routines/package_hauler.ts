@@ -462,16 +462,25 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
       // ── 11. Deliver all packages ────────────────────────────────
       yield "delivering";
       for (const c of selectedContracts) {
+        const packageItemId = `package:${c.package_id}`;
         const deliverResp = await bot.exec("spacemolt_shipping.deliver", { package_id: c.package_id });
         if (deliverResp.error) {
           ctx.log("error", `Package Hauler: deliver failed for ${c.package_id}: ${deliverResp.error.message}`);
           continue;
         }
-        // Deliver returned success — consider it complete. Cargo display may lag
-        // behind the server; don't wait and re-check, that causes retry loops.
+        // Wait for delivery mutation to settle, then verify the package is actually gone from cargo.
+        // Don't notify the recipient until we confirm the package left our hold — otherwise we might
+        // send them a message for a package we still have.
+        await ctx.sleep(12000);
+        await bot.refreshCargo();
+        const stillHasPackage = bot.inventory.find((i: CargoItem) => i.itemId === packageItemId)?.quantity || 0;
+        if (stillHasPackage > 0) {
+          ctx.log("error", `Package Hauler: deliver reported success for ${c.package_id} but package still in cargo — delivery not confirmed`);
+          continue;
+        }
         ctx.log("trade", `Package Hauler: delivered ${c.package_id} — paid ${c.base_reward}cr`);
 
-        // Santa mode: notify the recipient their present has been delivered.
+        // Santa mode: notify the recipient their present has been delivered (only after confirming cargo is clear).
         if (settings.santaMode) {
           const rcpt = recipientName(c);
           if (rcpt) {

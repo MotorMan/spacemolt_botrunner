@@ -16,7 +16,7 @@ import { shippingStore, contractTier, type ShippingContract, shipperId, recipien
 import { recordActiveContract, clearActiveContract } from "../shippingStateStore.js";
 import { handleStart } from "../botmanager.js";
 
-const LIST_ALL_PER_PAGE = 50;
+const LIST_ALL_PER_PAGE = 100;
 
 const DEFAULT_SETTINGS: PackageHaulerSettings = {
   homeBase: "",

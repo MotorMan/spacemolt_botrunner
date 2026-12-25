@@ -193,6 +193,12 @@ class ShippingStore {
       ...(options?.filterShipper ? { filter_shipper: options.filterShipper } : {}),
     });
     if (resp.error) {
+      // not_docked means we're not at a station with mission-service facility;
+      // return empty rather than throwing so the routine can handle it gracefully.
+      const errMsg = resp.error.message || "";
+      if (errMsg.includes("not_docked") || errMsg.includes("not docked") || errMsg.includes("must be docked")) {
+        return [];
+      }
       throw new Error(`list_all page ${options?.page ?? 1} failed: ${resp.error.message}`);
     }
     const page = resp.result as { shipments?: Array<{ contract: ShippingContract }> } | null;

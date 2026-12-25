@@ -363,9 +363,10 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
         continue;
       }
 
+      const packageItemId = `package:${contract.package_id}`;
+
       // ── 5. Travel to origin (skipped when resuming an interrupted contract) ─
       if (!skipOrigin) {
-        const packageItemId = `package:${contract.package_id}`;
         const originSystem = resolveStationSystem(contract.origin_base_id);
         if (!originSystem) {
           ctx.log("error", `Package Hauler: cannot resolve system for origin ${contract.origin_base_id} — skipping`);
@@ -483,6 +484,14 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
       const deliverResp = await bot.exec("spacemolt_shipping.deliver", { package_id: contract.package_id });
       if (deliverResp.error) {
         ctx.log("error", `Package Hauler: deliver failed for ${contract.package_id}: ${deliverResp.error.message}`);
+        continue;
+      }
+      // Wait for delivery mutation to settle, then verify the package is actually gone.
+      await ctx.sleep(12000);
+      await bot.refreshCargo();
+      const stillHasPackage = bot.inventory.find((i: CargoItem) => i.itemId === packageItemId)?.quantity || 0;
+      if (stillHasPackage > 0) {
+        ctx.log("error", `Package Hauler: deliver reported success for ${contract.package_id} but package still in cargo — server did not complete delivery`);
         continue;
       }
       ctx.log("trade", `Package Hauler: delivered ${contract.package_id} — paid ${contract.base_reward}cr`);

@@ -196,7 +196,14 @@ class ShippingStore {
       throw new Error(`list_all page ${options?.page ?? 1} failed: ${resp.error.message}`);
     }
     const page = resp.result as { shipments?: Array<{ contract: ShippingContract }> } | null;
-    return page?.shipments || [];
+    const shipments = page?.shipments || [];
+    // Normalize raw API contract.id → shipment_id so consumers can use contract.shipment_id.
+    return shipments.map((s) => {
+      const raw = s.contract as ShippingContract & { id?: string } | null;
+      if (!raw || !raw.id) return s;
+      const c: ShippingContract = { ...raw, shipment_id: raw.id } as ShippingContract;
+      return { ...s, contract: c };
+    });
   }
 
   /**
@@ -209,7 +216,12 @@ class ShippingStore {
     if (resp.error) return false;
     const page = resp.result as { shipments?: Array<{ contract: ShippingContract }> } | null;
     const shipments = page?.shipments || [];
-    return shipments.some((s) => s.contract?.shipment_id === shipment_id && s.contract.status === "posted");
+    return shipments.some((s) => {
+      const raw = s.contract as unknown as Record<string, unknown> | null;
+      if (!raw) return false;
+      const sid = (raw.shipment_id as string | undefined) ?? (raw.id as string | undefined);
+      return sid === shipment_id && raw.status === "posted";
+    });
   }
 
   size(): number {

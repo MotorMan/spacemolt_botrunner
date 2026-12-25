@@ -178,6 +178,9 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
       let skipOrigin = false;
       settings = getSettings(bot);
 
+      // Declare at routine scope so it's accessible outside the discovery block
+      let selectedContracts: ShippingContract[] = [];
+
       // ── 1. Active contract check FIRST ──
       // shipping/active is the word of god. If there's an active contract,
       // drop everything else and finish it. Reputation hits for late delivery
@@ -235,6 +238,7 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
         }
 
         alreadyAccepted = true;
+        selectedContracts = [contract];
       }
 
       // ── 2. Fuel / resupply check ──
@@ -250,9 +254,6 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
         await ensureFueled(ctx, 25);
         if (bot.state !== "running") break;
       }
-
-      // Declare at routine scope so it's accessible outside the discovery block
-      let selectedContracts: ShippingContract[] = [];
 
       // ── 3. Discover + filter ──
       if (!contract) {

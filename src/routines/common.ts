@@ -794,10 +794,40 @@ export async function ensureDocked(
   // still be able to dock at a station the user told us to go to. We keep
   // respecting the runtime "access denied" set, since an explicitly-denied
   // station can never be docked at this session.
-  if (opts?.targetStationId) {
+      if (opts?.targetStationId) {
     const target = pois.find(p => p.id === opts.targetStationId && isStationPoi(p));
     if (target && !isStationDenied(target.id)) {
       station = target;
+    } else {
+      // Target station not in current system's pois — it may have moved (mobile
+      // capital). Try traveling directly to the station POI across systems.
+      ctx.log("travel", `Target station ${opts.targetStationId} not found in current system — traveling directly to station POI...`);
+      const travelResp = await bot.exec("travel", { target_poi: opts.targetStationId });
+      if (travelResp.error) {
+        ctx.log("warn", `Direct travel to ${opts.targetStationId} failed: ${travelResp.error.message}. Trying mobile_capital...`);
+        const travelResp2 = await bot.exec("travel", { target_poi: "mobile_capital" });
+        if (travelResp2.error) {
+          ctx.log("error", `Direct travel to mobile_capital also failed: ${travelResp2.error.message}`);
+        } else {
+          bot.poi = "mobile_capital";
+          await bot.refreshLocation();
+          // Re-fetch pois for the new system
+          const newInfo = await getSystemInfo(ctx);
+          const newTarget = newInfo.pois.find(p => p.id === opts.targetStationId && isStationPoi(p));
+          if (newTarget && !isStationDenied(newTarget.id)) {
+            station = newTarget;
+          }
+        }
+      } else {
+        bot.poi = opts.targetStationId;
+        await bot.refreshLocation();
+        // Re-fetch pois for the new system
+        const newInfo = await getSystemInfo(ctx);
+        const newTarget = newInfo.pois.find(p => p.id === opts.targetStationId && isStationPoi(p));
+        if (newTarget && !isStationDenied(newTarget.id)) {
+          station = newTarget;
+        }
+      }
     }
   }
 

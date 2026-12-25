@@ -48,22 +48,11 @@
 
   <div class="section">
     <h2>Home Base</h2>
-    <div class="grid2">
-      <div>
-        <div class="row">
-          <label style="font-size:13px;min-width:160px">Home System</label>
-          <input type="text" id="homeSystem" placeholder="e.g. sol" />
-        </div>
-        <div class="hint">System the hauler returns to for fuel resupply between runs.</div>
-      </div>
-      <div>
-        <div class="row">
-          <label style="font-size:13px;min-width:160px">Home Station</label>
-          <input type="text" id="homeStation" placeholder="e.g. sol_central (leave blank for any)" />
-        </div>
-        <div class="hint">Specific station POI to dock at in the home system. Leave blank to use any station.</div>
-      </div>
+    <div class="row">
+      <label style="font-size:13px;min-width:160px">Home Station</label>
+      <select id="homeBaseSelect" style="flex:1;min-width:250px"></select>
     </div>
+    <div class="hint">Station the hauler returns to for fuel resupply between runs. Defaults to the general home base setting. The station's system is resolved automatically.</div>
   </div>
 
   <div class="section">
@@ -159,8 +148,7 @@
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
   const DEFAULT = {
-    homeSystem: "",
-    homeStation: "",
+    homeBase: "",
     fuelCellsOnBoard: 20,
     fuelResupplyMin: 2,
     fuelResupplyPct: 50,
@@ -192,6 +180,7 @@
     }
     renderBotSelect();
     renderEditor();
+    buildStationDropdown();
   }
 
   function renderBotSelect() {
@@ -209,6 +198,35 @@
     sel.value = currentBot;
   }
 
+  function buildStationDropdown() {
+    const sel = document.getElementById("homeBaseSelect");
+    const mapData = window.parent && window.parent.__iframeMapData ? window.parent.__iframeMapData : {};
+    const s = parentSettings();
+    const general = (s.general || {}) as Record<string, unknown>;
+    const generalHomeBase = `${general.homeSystem ?? ""}|${general.homeStation ?? ""}`;
+
+    const stationList = [];
+    for (const [sysId, sys] of Object.entries(mapData)) {
+      const sysName = (sys as any).name || sysId;
+      for (const poi of [...(((sys as any).pois || []) as any[])].sort((a: any, b: any) =>
+        (a.base_name || a.name || a.id || "").localeCompare(b.base_name || b.name || b.id || ""),
+      )) {
+        if (!(poi.has_base || poi.base_id)) continue;
+        const val = sysId + "|" + poi.id;
+        const label = poi.base_name || poi.name || poi.id;
+        stationList.push({ val, label, sysName });
+      }
+    }
+    stationList.sort((a, b) => (a.label + " " + a.sysName).localeCompare(b.label + " " + b.sysName));
+
+    let html = '<option value="">(use general home base)</option>';
+    for (const { val, label, sysName } of stationList) {
+      const selAttr = val === generalHomeBase ? " selected" : "";
+      html += `<option value="${esc(val)}"${selAttr}>${esc(label)} (${esc(sysName)})</option>`;
+    }
+    sel.innerHTML = html;
+  }
+
   function getActiveCfg() {
     if (currentBot && perBot[currentBot]) return perBot[currentBot];
     return globalCfg;
@@ -216,8 +234,7 @@
 
   function renderEditor() {
     const c = getActiveCfg();
-    document.getElementById("homeSystem").value = c.homeSystem || "";
-    document.getElementById("homeStation").value = c.homeStation || "";
+    document.getElementById("homeBaseSelect").value = c.homeBase || "";
     document.getElementById("fuelCellsOnBoard").value = c.fuelCellsOnBoard != null ? c.fuelCellsOnBoard : DEFAULT.fuelCellsOnBoard;
     document.getElementById("fuelResupplyMin").value = c.fuelResupplyMin != null ? c.fuelResupplyMin : DEFAULT.fuelResupplyMin;
     document.getElementById("fuelResupplyPct").value = c.fuelResupplyPct != null ? c.fuelResupplyPct : DEFAULT.fuelResupplyPct;
@@ -233,8 +250,7 @@
 
   function readForm() {
     return {
-      homeSystem: document.getElementById("homeSystem").value.trim(),
-      homeStation: document.getElementById("homeStation").value.trim(),
+      homeBase: document.getElementById("homeBaseSelect").value.trim(),
       fuelCellsOnBoard: parseInt(document.getElementById("fuelCellsOnBoard").value) || DEFAULT.fuelCellsOnBoard,
       fuelResupplyMin: parseInt(document.getElementById("fuelResupplyMin").value) || DEFAULT.fuelResupplyMin,
       fuelResupplyPct: parseInt(document.getElementById("fuelResupplyPct").value) || DEFAULT.fuelResupplyPct,

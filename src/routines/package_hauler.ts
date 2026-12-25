@@ -13,9 +13,9 @@ import {
 } from "./common.js";
 import { mapStore } from "../mapstore.js";
 import { shippingStore, contractTier, type ShippingContract } from "../shippingStore.js";
-import { EMPIRE_STATIONS } from "../empireStations.js";
 
 const DEFAULT_SETTINGS: PackageHaulerSettings = {
+  homeBase: "",
   homeSystem: "",
   homeStation: "",
   fuelCellsOnBoard: 20,
@@ -29,6 +29,7 @@ const DEFAULT_SETTINGS: PackageHaulerSettings = {
 };
 
 export interface PackageHaulerSettings {
+  homeBase: string;
   homeSystem: string;
   homeStation: string;
   fuelCellsOnBoard: number;
@@ -47,11 +48,16 @@ function getSettings(bot: Bot): PackageHaulerSettings {
   const global = (settings.package_hauler as Record<string, unknown>) || {};
   const perBot = bot.username ? (settings[bot.username] as Record<string, unknown>) || {} : {};
   const botHauler = (perBot.package_hauler as Record<string, unknown>) || {};
-  // Default home base to the pre-set global home base so hundreds of bots don't
-  // each need their own home system/station entered. Per-bot > global > general > last resort.
+  // Default home base to the pre-set general home base (system|poiId) so
+  // hundreds of bots don't each need their own station entered.
+  // Per-bot > global > general > last resort.
+  const homeBaseRaw =
+    (botHauler.homeBase || global.homeBase || `${general.homeSystem ?? ""}|${general.homeStation ?? ""}`) as string;
+  const [homeBaseSystem, homeBaseStation] = homeBaseRaw.split("|", 2);
   return {
-    homeSystem: (botHauler.homeSystem ?? global.homeSystem ?? general.homeSystem ?? DEFAULT_SETTINGS.homeSystem) as string,
-    homeStation: (botHauler.homeStation ?? global.homeStation ?? general.homeStation ?? DEFAULT_SETTINGS.homeStation) as string,
+    homeBase: homeBaseRaw,
+    homeSystem: homeBaseSystem ?? "",
+    homeStation: homeBaseStation ?? "",
     fuelCellsOnBoard: Number(botHauler.fuelCellsOnBoard ?? global.fuelCellsOnBoard ?? DEFAULT_SETTINGS.fuelCellsOnBoard),
     fuelResupplyMin: Number(botHauler.fuelResupplyMin ?? global.fuelResupplyMin ?? DEFAULT_SETTINGS.fuelResupplyMin),
     fuelResupplyPct: Number(botHauler.fuelResupplyPct ?? global.fuelResupplyPct ?? DEFAULT_SETTINGS.fuelResupplyPct),
@@ -60,7 +66,7 @@ function getSettings(bot: Bot): PackageHaulerSettings {
     serviceLevel: (botHauler.serviceLevel ?? global.serviceLevel ?? DEFAULT_SETTINGS.serviceLevel) as PackageHaulerSettings["serviceLevel"],
     requirePositiveRep: botHauler.requirePositiveRep ?? global.requirePositiveRep ?? DEFAULT_SETTINGS.requirePositiveRep,
     santaMode: botHauler.santaMode ?? global.santaMode ?? DEFAULT_SETTINGS.santaMode,
-  } as PackageHaulerSettings;
+  } as unknown as PackageHaulerSettings;
 }
 
 function fuelCellCount(bot: Bot): number {
@@ -73,43 +79,6 @@ function fuelCellCount(bot: Bot): number {
 
 function resolveStationSystem(stationId: string): string | null {
   return mapStore.resolveStationIdentity(stationId).systemId || null;
-}
-
-/** Resolve Santa delivery destination: home station if public, else nearest empire capital. */
-async function resolveSantaDestination(ctx: RoutineContext, settings: PackageHaulerSettings): Promise<{ systemId: string; stationId: string } | null> {
-  const { bot } = ctx;
-
-  // 1. Try home station if public.
-  if (settings.homeStation) {
-    try {
-      const baseResp = await bot.exec("get_base", { base_id: settings.homeStation });
-      if (!baseResp.error && baseResp.result) {
-        const base = baseResp.result as { public_access?: boolean; system_id?: string };
-        if (base.public_access) {
-          const systemId = base.system_id || resolveStationSystem(settings.homeStation);
-          if (systemId) return { systemId, stationId: settings.homeStation };
-        }
-      }
-    } catch { /* get_base failed — fall through to empire capital */ }
-  }
-
-  // 2. Fall back to nearest empire capital by system distance.
-  const candidates: Array<{ systemId: string; stationId: string; empire: string }> = [];
-  for (const [empire, stations] of Object.entries(EMPIRE_STATIONS)) {
-    for (const s of stations) {
-      candidates.push({ systemId: s.systemId, stationId: s.poiId, empire });
-    }
-  }
-
-  // Sort by route distance from current system.
-  const currentSystem = bot.system;
-  candidates.sort((a, b) => {
-    const da = currentSystem && mapStore.findRoute ? mapStore.findRoute(currentSystem, a.systemId)?.length ?? 999 : 999;
-    const db = currentSystem && mapStore.findRoute ? mapStore.findRoute(currentSystem, b.systemId)?.length ?? 999 : 999;
-    return da - db;
-  });
-
-  return candidates[0] ?? null;
 }
 
 async function goHomeAndResupply(ctx: RoutineContext, settings: PackageHaulerSettings): Promise<void> {
@@ -317,25 +286,17 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
       }
       ctx.log("trade", `Package Hauler: withdrew ${actualCount}x ${packageItemId}`);
 
-      // ── 9. Resolve destination (Santa mode overrides contract destination) ─────
-      let destSystem: string | null;
-      let destStation: string;
-      if (settings.santaMode) {
-        const santaDest = await resolveSantaDestination(ctx, settings);
-        if (!santaDest || bot.state !== "running") continue;
-        destSystem = santaDest.systemId;
-        destStation = santaDest.stationId;
-        ctx.log("hauler", `Santa mode: delivering to ${destStation} (${destSystem})`);
-      } else {
-        destSystem = resolveStationSystem(contract.destination_base_id);
-        destStation = contract.destination_base_id;
-        if (!destSystem) {
-          ctx.log("error", `Package Hauler: cannot resolve system for destination ${contract.destination_base_id} — skipping`);
-          continue;
-        }
+      // ── 9. Travel to destination ──────────────────────────────
+      // Deliver to the contract's official destination — Santa already sets it
+      // to the recipient's home station (if public) or nearest empire capital.
+      // Never divert: that would be stealing presents.
+      const destSystem = resolveStationSystem(contract.destination_base_id);
+      if (!destSystem) {
+        ctx.log("error", `Package Hauler: cannot resolve system for destination ${contract.destination_base_id} — skipping`);
+        continue;
       }
+      const destStation = contract.destination_base_id;
 
-      // ── 10. Travel to destination ──────────────────────────────
       yield "traveling_to_destination";
       const destArrived = await navigateToSystem(ctx, destSystem, {
         fuelThresholdPct: 25,
@@ -345,7 +306,7 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
       });
       if (!destArrived || bot.state !== "running") continue;
 
-      // ── 11. Dock at destination ───────────────────────────────
+      // ── 10. Dock at destination ───────────────────────────────
       yield "docking_at_destination";
       const destDocked = await ensureDocked(ctx, true, 0, { targetStationId: destStation });
       if (!destDocked || bot.state !== "running") continue;

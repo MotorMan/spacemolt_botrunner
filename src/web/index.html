@@ -23585,6 +23585,8 @@ When responding:
       // Exposed for iframe settings pages (e.g. package_hauler-settings.html)
       // to save routine settings via the parent's websocket connection.
       window.__iframeSend = send;
+      // Expose mapData so iframe settings pages can build station dropdowns.
+      window.__iframeMapData = mapData;
 
       function showShutdownModal() {
         document.getElementById("shutdownModal").classList.add("active");

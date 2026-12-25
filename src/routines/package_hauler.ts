@@ -258,20 +258,9 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
       let skipOrigin = false;
       settings = getSettings(bot);
 
-      // ── 1. Fuel / resupply check ──────────────────────────────
-      if (fuelCellCount(bot) <= settings.fuelResupplyMin) {
-        yield "resupplying";
-        await goHomeAndResupply(ctx, settings);
-        continue;
-      }
-
-      // Ensure the tank has enough reserve to move; if not, detour to refuel.
-      await ensureFueled(ctx, 25);
-      if (bot.state !== "running") break;
-
-      // ── 2. Discover + filter ──────────────────────────────────
-      // Always check active contracts first — if one exists, resume it
-      // instead of picking up a new package. One contract per bot.
+      // ── 1. Active contract check FIRST ──
+      // Always resume an interrupted delivery before anything else. One contract
+      // per bot — never start a new pickup while a delivery is in progress.
       let contract: ShippingContract | null = null;
       const saved = getActiveContract(bot.username || "");
       if (saved) {
@@ -296,6 +285,22 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
           ctx.log("hauler", "Package Hauler: no recoverable contract — starting fresh");
         }
       }
+
+      // ── 2. Fuel / resupply check ──
+      // Only check fuel if we don't have an active contract to deliver.
+      if (!contract && fuelCellCount(bot) <= settings.fuelResupplyMin) {
+        yield "resupplying";
+        await goHomeAndResupply(ctx, settings);
+        continue;
+      }
+
+      if (!contract) {
+        // Ensure the tank has enough reserve to move; if not, detour to refuel.
+        await ensureFueled(ctx, 25);
+        if (bot.state !== "running") break;
+      }
+
+      // ── 3. Discover + filter ──
       if (!contract) {
         yield "discovering";
 
@@ -338,7 +343,7 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
       contract = candidates[0];
 
       ctx.log("hauler", `Selected contract ${contract.shipment_id}: ${contract.origin_base_id}→${contract.destination_base_id} ${contract.base_reward}cr tier=${contractTier(contract)} ${contract.service_level}`);
-      } // close else (discovery)
+      } // close if (!contract) discovery
 
       // ── 4. One-trip gate ──────────────────────────────────────
       const freeWeight = (bot.cargoMax || 0) - cargoUsedFromInventory(bot);

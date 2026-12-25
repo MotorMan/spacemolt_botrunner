@@ -123,17 +123,18 @@ async function goHomeAndResupply(ctx: RoutineContext, settings: PackageHaulerSet
       const stock = bot.factionStorage.find((i: CargoItem) => i.itemId === id)?.quantity || 0;
       const qty = Math.min(stock, need);
       if (qty <= 0) continue;
+      // Step 1: move faction storage → station storage (storage deposit target=self source=faction).
+      // Items land in station storage, NOT cargo yet. Step 2 pulls them into cargo.
       const resp = await bot.exec("storage", {
-        action: "withdraw",
+        action: "deposit",
         target: "self",
         item_id: id,
         quantity: qty,
         source: "faction",
       });
       if (!resp.error) {
-        need -= qty;
         await bot.refreshCargo();
-        ctx.log("system", `Package Hauler: pulled ${qty}x ${id} from faction storage`);
+        ctx.log("system", `Package Hauler: moved ${qty}x ${id} from faction to station storage`);
       }
     }
   }
@@ -144,11 +145,12 @@ async function goHomeAndResupply(ctx: RoutineContext, settings: PackageHaulerSet
       const stock = bot.storage.find((i: CargoItem) => i.itemId === id)?.quantity || 0;
       const qty = Math.min(stock, need);
       if (qty <= 0) continue;
+      // Step 2: move station storage → cargo (withdraw_items API v1).
       const resp = await bot.exec("withdraw_items", { item_id: id, quantity: qty });
       if (!resp.error) {
         need -= qty;
         await bot.refreshCargo();
-        ctx.log("system", `Package Hauler: pulled ${qty}x ${id} from station storage`);
+        ctx.log("system", `Package Hauler: pulled ${qty}x ${id} from station storage to cargo`);
       }
     }
   }

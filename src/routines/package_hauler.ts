@@ -14,6 +14,7 @@ import {
 import { mapStore } from "../mapstore.js";
 import { shippingStore, contractTier, type ShippingContract, shipperId, recipientName } from "../shippingStore.js";
 import { recordActiveContract, clearActiveContract } from "../shippingStateStore.js";
+import { handleStart } from "../botmanager.js";
 
 const LIST_ALL_PER_PAGE = 50;
 
@@ -452,6 +453,28 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
           } catch (err) {
             ctx.log("error", `Package Hauler: error notifying ${rcpt}: ${err instanceof Error ? err.message : String(err)}`);
           }
+        }
+      }
+
+      // Santa mode: check if "Santa's Little Helper" achievement is complete.
+      // shipping/active is the word of god — if the achievement is earned,
+      // stop the routine and return home so others get a chance at presents.
+      if (settings.santaMode) {
+        try {
+          const achResp = await bot.exec("get_achievements");
+          if (!achResp.error && achResp.result) {
+            const result = achResp.result as { achievements?: Array<{ id: string; unlocked?: boolean; earned?: boolean; progress?: { current?: number; target?: number } }> };
+            const achievements = result.achievements || [];
+            const santaAch = achievements.find((a) => a.id === "santas_little_helper");
+            if (santaAch && (santaAch.unlocked === true || santaAch.earned === true || (santaAch.progress?.current ?? 0) >= (santaAch.progress?.target ?? 0))) {
+              ctx.log("hauler", "Santa's Little Helper achievement complete — stopping Package Hauler and returning home");
+              ctx.bot.stop();
+              await handleStart({ type: "start", bot: ctx.bot.username, routine: "return_home" });
+              return;
+            }
+          }
+        } catch (err) {
+          ctx.log("warn", `Package Hauler: failed to check achievements: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
 

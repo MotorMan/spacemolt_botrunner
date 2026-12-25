@@ -337,14 +337,6 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
       candidates.sort((a, b) => contractTier(b) - contractTier(a) || (b.base_reward || 0) - (a.base_reward || 0));
       contract = candidates[0];
 
-      // Pre-flight availability check: make sure the contract is still posted
-      // before wasting travel time to origin. Other bots steal contracts fast.
-      const stillPosted = await shippingStore.contractStillPosted(bot, contract.shipment_id);
-      if (!stillPosted) {
-        ctx.log("warn", `Package Hauler: contract ${contract.shipment_id} no longer posted — picked up by another bot`);
-        continue;
-      }
-
       ctx.log("hauler", `Selected contract ${contract.shipment_id}: ${contract.origin_base_id}→${contract.destination_base_id} ${contract.base_reward}cr tier=${contractTier(contract)} ${contract.service_level}`);
       } // close else (discovery)
 
@@ -386,15 +378,6 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
         yield "docking_at_origin";
         const originDocked = await ensureDocked(ctx, true, 0, { targetStationId: contract.origin_base_id });
         if (!originDocked || bot.state !== "running") continue;
-
-        // Verify the contract is still posted — another bot may have taken it
-        // while we were traveling. Only proceed if still available.
-        const stillPosted = await shippingStore.contractStillPosted(bot, contract.shipment_id);
-        if (!stillPosted) {
-          ctx.log("warn", `Package Hauler: contract ${contract.shipment_id} no longer posted — picked up by another bot`);
-          shippingStore.remove(contract.shipment_id);
-          continue;
-        }
 
         // ── 7. Accept ─────────────────────────────────────────────
         yield "accepting";

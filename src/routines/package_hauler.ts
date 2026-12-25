@@ -393,7 +393,8 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
       yield "withdrawing";
       await bot.refreshCargo();
       const beforeQty = bot.inventory.find((i: CargoItem) => i.itemId === packageItemId)?.quantity || 0;
-      const withdrawResp = await bot.exec("withdraw_items", { item_id: packageItemId, quantity: packageCount });
+      // Packages are unique instances — withdraw exactly 1 per contract.
+      const withdrawResp = await bot.exec("withdraw_items", { item_id: packageItemId, quantity: 1 });
       if (withdrawResp.error) {
         ctx.log("error", `Package Hauler: withdraw failed for ${packageItemId}: ${withdrawResp.error.message}`);
         continue;

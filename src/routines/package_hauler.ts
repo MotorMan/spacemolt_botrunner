@@ -13,6 +13,7 @@ import {
 } from "./common.js";
 import { mapStore } from "../mapstore.js";
 import { shippingStore, contractTier, type ShippingContract, shipperId, recipientName } from "../shippingStore.js";
+import { recordActiveContract, getActiveContract, clearActiveContract, type PackageHaulerActiveContract } from "../shippingStateStore.js";
 
 const DEFAULT_SETTINGS: PackageHaulerSettings = {
   homeBase: "",
@@ -156,6 +157,75 @@ async function goHomeAndResupply(ctx: RoutineContext, settings: PackageHaulerSet
   ctx.log("system", `Package Hauler: home resupply complete (fuel cells aboard: ${fuelCellCount(bot)}/${settings.fuelCellsOnBoard})`);
 }
 
+/** Recover from an interrupted delivery: check cargo then origin station storage.
+ * Returns the contract to resume with, or null if nothing recoverable. */
+async function recoverFromInterruption(
+  ctx: RoutineContext,
+  bot: Bot,
+  settings: PackageHaulerSettings,
+  saved: PackageHaulerActiveContract,
+): Promise<PackageHaulerActiveContract | null> {
+  const { package_id, origin_base_id, destination_base_id } = saved;
+  const packageItemId = `package:${package_id}`;
+
+  // 1. Check if we still have the package in cargo.
+  await bot.refreshCargo();
+  const inCargo = bot.inventory.find((i: CargoItem) => i.itemId === packageItemId)?.quantity || 0;
+  if (inCargo > 0) {
+    ctx.log("hauler", `Package Hauler: recovered package ${package_id} in cargo — resuming delivery to ${destination_base_id}`);
+    recordActiveContract(bot.username || "", saved);
+    return saved;
+  }
+
+  // 2. Package not in cargo — check origin station storage remotely.
+  ctx.log("hauler", `Package Hauler: package not in cargo — checking origin storage at ${origin_base_id}`);
+  try {
+    const storage = await bot.viewStorage(origin_base_id);
+    const rawItems = (storage as Record<string, unknown>).items;
+    const items = Array.isArray(rawItems) ? (rawItems as Record<string, unknown>[]) : [];
+    const atOrigin = items.find((it: Record<string, unknown>) => it.item_id === packageItemId);
+    if (atOrigin) {
+      ctx.log("hauler", `Package Hauler: package ${package_id} found in origin station storage — returning to origin to retrieve`);
+      recordActiveContract(bot.username || "", saved);
+      // Travel to origin, dock, withdraw, then continue to destination.
+      const originSystem = resolveStationSystem(origin_base_id);
+      if (!originSystem) {
+        ctx.log("error", `Package Hauler: cannot resolve origin system ${origin_base_id} — clearing contract`);
+        clearActiveContract(bot.username || "");
+        return null;
+      }
+      const arrived = await navigateToSystem(ctx, originSystem, { fuelThresholdPct: 25, hullThresholdPct: 40, preferServerRoute: true, allowWormholes: true });
+      if (!arrived || bot.state !== "running") return null;
+      const docked = await ensureDocked(ctx, true, 0, { targetStationId: origin_base_id });
+      if (!docked || bot.state !== "running") return null;
+      const beforeQty = bot.inventory.find((i: CargoItem) => i.itemId === packageItemId)?.quantity || 0;
+      const withdrawResp = await bot.exec("withdraw_items", { item_id: packageItemId, quantity: 1 });
+      if (withdrawResp.error) {
+        ctx.log("error", `Package Hauler: failed to withdraw package ${package_id} from origin storage: ${withdrawResp.error.message}`);
+        clearActiveContract(bot.username || "");
+        return null;
+      }
+      await ctx.sleep(2000);
+      await bot.refreshCargo();
+      const afterQty = bot.inventory.find((i: CargoItem) => i.itemId === packageItemId)?.quantity || 0;
+      if (afterQty <= beforeQty) {
+        ctx.log("error", `Package Hauler: did not receive package ${package_id} after withdraw — clearing contract`);
+        clearActiveContract(bot.username || "");
+        return null;
+      }
+      ctx.log("trade", `Package Hauler: recovered package ${package_id} from origin storage`);
+      return saved;
+    }
+  } catch (err) {
+    ctx.log("warn", `Package Hauler: failed to check origin storage: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  // 3. Package nowhere to be found — clear the saved contract.
+  ctx.log("warn", `Package Hauler: package ${package_id} not in cargo or origin storage — clearing interrupted contract`);
+  clearActiveContract(bot.username || "");
+  return null;
+}
+
 export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContext) {
   const { bot } = ctx;
   let settings = getSettings(bot);
@@ -166,6 +236,19 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
     if (bot.isConnected()) break;
     yield "waiting_for_connection";
     await ctx.sleep(2000);
+  }
+
+  // ── Recovery: resume an interrupted delivery ─────────────────────
+  const saved = getActiveContract(bot.username || "");
+  let recoveredContract: PackageHaulerActiveContract | null = null;
+  if (saved) {
+    yield "recovering";
+    recoveredContract = await recoverFromInterruption(ctx, bot, settings, saved);
+    if (recoveredContract) {
+      ctx.log("hauler", "Package Hauler: recovered interrupted contract — resuming delivery");
+    } else {
+      ctx.log("hauler", "Package Hauler: no recoverable contract — starting fresh");
+    }
   }
 
   while (bot.state === "running") {
@@ -184,7 +267,24 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
       if (bot.state !== "running") break;
 
       // ── 2. Discover + filter ──────────────────────────────────
-      yield "discovering";
+      // Skip discovery when resuming an interrupted contract.
+      let contract: ShippingContract | null = null;
+      if (recoveredContract) {
+        contract = {
+          shipment_id: recoveredContract.shipment_id,
+          package_id: recoveredContract.package_id,
+          origin_base_id: recoveredContract.origin_base_id,
+          destination_base_id: recoveredContract.destination_base_id,
+          base_reward: 0,
+          service_level: "standard",
+          risk_band: "probationary",
+          status: "accepted",
+          listing_expires_at: "",
+        } as ShippingContract;
+        recoveredContract = null; // only use once
+        ctx.log("hauler", `Package Hauler: resuming recovered contract ${contract.shipment_id}`);
+      } else {
+        yield "discovering";
 
       // A contract is "usable" if it passes all of the routine's filters.
       // This is used both for early-termination anti-hammering (stop paging
@@ -221,8 +321,9 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
 
       // ── 3. Pick best: highest tier, then highest base_reward ────
       candidates.sort((a, b) => contractTier(b) - contractTier(a) || (b.base_reward || 0) - (a.base_reward || 0));
-      const contract = candidates[0];
+      contract = candidates[0];
       ctx.log("hauler", `Selected contract ${contract.shipment_id}: ${contract.origin_base_id}→${contract.destination_base_id} ${contract.base_reward}cr tier=${contractTier(contract)} ${contract.service_level}`);
+      } // close else (discovery)
 
       // ── 4. One-trip gate ──────────────────────────────────────
       const freeWeight = (bot.cargoMax || 0) - cargoUsedFromInventory(bot);
@@ -239,7 +340,7 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
         continue;
       }
 
-      const packageItemId = `package_${contract.package_id}`;
+      const packageItemId = `package:${contract.package_id}`;
 
       // ── 5. Travel to origin ───────────────────────────────────
       const originSystem = resolveStationSystem(contract.origin_base_id);
@@ -271,6 +372,22 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
         continue;
       }
       ctx.log("trade", `Package Hauler: accepted ${contract.shipment_id}`);
+
+      // Persist active contract state for crash/interruption recovery.
+      recordActiveContract(bot.username || "", {
+        shipment_id: contract.shipment_id,
+        package_id: contract.package_id,
+        origin_base_id: contract.origin_base_id,
+        destination_base_id: contract.destination_base_id,
+        status: "accepted",
+        saved_at: Date.now(),
+        deadline_tick: contract.deadline_tick,
+      });
+
+      // Wait for the accept action to settle on the server before withdrawing,
+      // otherwise withdraw_items hits "Another action is already pending (shipping)".
+      await ctx.sleep(2000);
+      await bot.refreshCargo();
 
       // ── 8. Withdraw package(s) ────────────────────────────────
       yield "withdrawing";
@@ -357,6 +474,7 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
       }
 
       shippingStore.remove(contract.shipment_id);
+      clearActiveContract(bot.username || "");
       ctx.log("hauler", `Package Hauler: contract ${contract.shipment_id} complete — looping`);
     } catch (err) {
       ctx.log("error", `Package Hauler: unexpected error: ${err instanceof Error ? err.message : String(err)}`);

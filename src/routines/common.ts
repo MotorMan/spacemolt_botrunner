@@ -741,7 +741,23 @@ export async function ensureDocked(
 
   if (bot.docked) {
     await bot.refreshStatus();
-    if (bot.docked) return true;
+    if (bot.docked) {
+      // If a specific target station is required (e.g. home base return), verify
+      // we're actually docked there. If not, undock so we can travel to the
+      // correct station below instead of silently returning at the wrong one.
+      if (opts?.targetStationId && bot.poi !== opts.targetStationId) {
+        const undockResp = await bot.exec("undock");
+        if (!undockResp.error) {
+          bot.docked = false;
+          await bot.refreshLocation();
+        } else {
+          ctx.log("warn", `Already docked but not at target station ${opts.targetStationId}, and undock failed: ${undockResp.error?.message}`);
+          return true;
+        }
+      } else {
+        return true;
+      }
+    }
   }
 
   // Strict mode (home-base returns): the caller has already verified it is in

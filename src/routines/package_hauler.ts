@@ -251,50 +251,80 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
         if (bot.state !== "running") break;
       }
 
+      // Declare at routine scope so it's accessible outside the discovery block
+      let selectedContracts: ShippingContract[] = [];
+
       // ── 3. Discover + filter ──
       if (!contract) {
         yield "discovering";
 
-      // Anti-hammering: fetch pages from the live board until we find a usable contract,
-      // then stop. Page 1 is sorted by reward desc, so if it has anything usable we take it
-      // and don't hammer 300+ pages of board noise. Every call bypasses the read gate
-      // cache so we always see live data.
-      const isUsable = (c: ShippingContract) => {
-        if (settings.santaMode && shipperId(c) !== "santas_logistics_network") return false;
-        if (contractTier(c) < settings.minTier) return false;
-        if (settings.serviceLevel !== "any" && c.service_level !== settings.serviceLevel) return false;
-        if (settings.requirePositiveRep) {
-          const block = shippingStore.reputationBlocks(bot.reputation, c);
-          if (block.blocked) return false;
+        // Anti-hammering: fetch pages from the live board until we find a usable contract,
+        // then stop. Page 1 is sorted by reward desc, so if it has anything usable we take it
+        // and don't hammer 300+ pages of board noise. Every call bypasses the read gate
+        // cache so we always see live data.
+        const isUsable = (c: ShippingContract) => {
+          if (settings.santaMode && shipperId(c) !== "santas_logistics_network") return false;
+          if (contractTier(c) < settings.minTier) return false;
+          if (settings.serviceLevel !== "any" && c.service_level !== settings.serviceLevel) return false;
+          if (settings.requirePositiveRep) {
+            const block = shippingStore.reputationBlocks(bot.reputation, c);
+            if (block.blocked) return false;
+          }
+          return true;
+        };
+
+        let candidates: ShippingContract[] = [];
+        for (let page = 1; ; page++) {
+          if (bot.state !== "running") break;
+          const fresh = await shippingStore.fetchFreshBoard(bot, { page, per_page: LIST_ALL_PER_PAGE });
+          const usable = fresh
+            .map((s) => s.contract)
+            .filter((c): c is ShippingContract => !!c && c.status === "posted" && isUsable(c));
+          candidates.push(...usable);
+          // Anti-hammering: if page 1 already yielded usable contracts, stop paging.
+          if (page === 1 && usable.length > 0) break;
+          if (fresh.length < LIST_ALL_PER_PAGE) break;
         }
-        return true;
-      };
 
-      let candidates: ShippingContract[] = [];
-      for (let page = 1; ; page++) {
-        if (bot.state !== "running") break;
-        const fresh = await shippingStore.fetchFreshBoard(bot, { page, per_page: LIST_ALL_PER_PAGE });
-        const usable = fresh
-          .map((s) => s.contract)
-          .filter((c): c is ShippingContract => !!c && c.status === "posted" && isUsable(c));
-        candidates.push(...usable);
-        // Anti-hammering: if page 1 already yielded usable contracts, stop paging.
-        if (page === 1 && usable.length > 0) break;
-        if (fresh.length < LIST_ALL_PER_PAGE) break;
-      }
+        if (candidates.length === 0) {
+          yield "idle";
+          await ctx.sleep(10000);
+          continue;
+        }
 
-      if (candidates.length === 0) {
-        yield "idle";
-        await ctx.sleep(10000);
-        continue;
-      }
+        // ── 3b. Group by origin→destination, pick the group with most packages ────
+        // This lets us haul multiple packages to the same destination in one trip.
+        const groups = new Map<string, ShippingContract[]>();
+        for (const c of candidates) {
+          const key = `${c.origin_base_id}→${c.destination_base_id}`;
+          const existing = groups.get(key) || [];
+          existing.push(c);
+          groups.set(key, existing);
+        }
 
-      // ── 3. Pick best: highest tier, then highest base_reward ────
-      candidates.sort((a, b) => contractTier(b) - contractTier(a) || (b.base_reward || 0) - (a.base_reward || 0));
-      contract = candidates[0];
+        // Sort groups by count desc, then by best reward desc
+        const groupList = Array.from(groups.entries()).sort((a, b) => {
+          const countDiff = b[1].length - a[1].length;
+          if (countDiff !== 0) return countDiff;
+          const bestA = Math.max(...a[1].map((c) => c.base_reward || 0));
+          const bestB = Math.max(...b[1].map((c) => c.base_reward || 0));
+          return bestB - bestA;
+        });
 
-      ctx.log("hauler", `Selected contract ${contract.shipment_id}: ${contract.origin_base_id}→${contract.destination_base_id} ${contract.base_reward}cr tier=${contractTier(contract)} ${contract.service_level}`);
-      } // close if (!contract) discovery
+        const [routeKey, groupContracts] = groupList[0];
+
+        // Take up to maxPackagesPerTrip from this group
+        selectedContracts = groupContracts.slice(0, settings.maxPackagesPerTrip);
+
+        ctx.log("hauler", `Selected route ${routeKey}: ${selectedContracts.length} package(s)`);
+        for (const c of selectedContracts) {
+          ctx.log("hauler", `  ${c.shipment_id}: ${c.base_reward}cr tier=${contractTier(c)}`);
+        }
+
+        contract = selectedContracts[0]; // primary contract for logging
+
+        ctx.log("hauler", `Primary contract ${contract.shipment_id}: ${contract.origin_base_id}→${contract.destination_base_id} ${contract.base_reward}cr tier=${contractTier(contract)} ${contract.service_level}`);
+        } // close if (!contract) discovery
 
       // ── 4. One-trip gate ──────────────────────────────────────
       // Skip when recovering from cargo (package already aboard).
@@ -306,15 +336,15 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
         const reserveSpace = settings.fuelCellsOnBoard * fuelCellSize;
         const packagesSpace = Math.max(0, freeWeight - reserveSpace);
         const maxPackagesThatFit = Math.floor(packagesSpace / PACKAGE_CARGO_SIZE);
-        const packageCount = Math.min(settings.maxPackagesPerTrip, maxPackagesThatFit);
+        const packageCount = Math.min(selectedContracts.length, maxPackagesThatFit);
         if (packageCount <= 0) {
-          ctx.log("warn", `Package Hauler: contract ${contract.shipment_id} cannot fit (free=${freeWeight}, fuelCellReserve=${reserveSpace} for ${settings.fuelCellsOnBoard} cells, fit=${maxPackagesThatFit}, limit=${settings.maxPackagesPerTrip}) — skipping`);
-          shippingStore.remove(contract.shipment_id);
+          ctx.log("warn", `Package Hauler: route cannot fit (free=${freeWeight}, fuelCellReserve=${reserveSpace} for ${settings.fuelCellsOnBoard} cells, fit=${maxPackagesThatFit}, limit=${settings.maxPackagesPerTrip}) — skipping`);
+          for (const c of selectedContracts) shippingStore.remove(c.shipment_id);
           continue;
         }
+        // Trim selectedContracts to what fits
+        selectedContracts.length = packageCount;
       }
-
-      const packageItemId = `package:${contract.package_id}`;
 
       // ── 5. Travel to origin (skipped when resuming an interrupted contract) ─
       if (!skipOrigin) {
@@ -342,60 +372,65 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
         // Skip accept when resuming from shipping/active (contract already accepted).
         if (!alreadyAccepted) {
           yield "accepting";
-          const acceptResp = await bot.exec("spacemolt_shipping.accept", { shipment_id: contract.shipment_id });
-          if (acceptResp.error) {
-            ctx.log("error", `Package Hauler: accept failed for ${contract.shipment_id}: ${acceptResp.error.message}`);
-            shippingStore.remove(contract.shipment_id);
-            continue;
+          for (const c of selectedContracts) {
+            const acceptResp = await bot.exec("spacemolt_shipping.accept", { shipment_id: c.shipment_id });
+            if (acceptResp.error) {
+              ctx.log("error", `Package Hauler: accept failed for ${c.shipment_id}: ${acceptResp.error.message}`);
+              shippingStore.remove(c.shipment_id);
+              continue;
+            }
+            ctx.log("trade", `Package Hauler: accepted ${c.shipment_id}`);
+
+            // Persist active contract state for crash/interruption recovery.
+            recordActiveContract(bot.username || "", {
+              shipment_id: c.shipment_id,
+              package_id: c.package_id,
+              origin_base_id: c.origin_base_id,
+              destination_base_id: c.destination_base_id,
+              status: "accepted",
+              saved_at: Date.now(),
+              deadline_tick: c.deadline_tick,
+            });
+
+            // Wait for the accept action to settle on the server before withdrawing.
+            // Server mutations need ~10s (1 tick) to settle — otherwise we get
+            // "Another action is already pending (shipping)" or "insufficient_storage".
+            await ctx.sleep(12000);
+            await bot.refreshCargo();
           }
-          ctx.log("trade", `Package Hauler: accepted ${contract.shipment_id}`);
-
-          // Persist active contract state for crash/interruption recovery.
-          recordActiveContract(bot.username || "", {
-            shipment_id: contract.shipment_id,
-            package_id: contract.package_id,
-            origin_base_id: contract.origin_base_id,
-            destination_base_id: contract.destination_base_id,
-            status: "accepted",
-            saved_at: Date.now(),
-            deadline_tick: contract.deadline_tick,
-          });
-
-          // Wait for the accept action to settle on the server before withdrawing.
-          // Server mutations need ~10s (1 tick) to settle — otherwise we get
-          // "Another action is already pending (shipping)" or "insufficient_storage".
-          await ctx.sleep(12000);
-          await bot.refreshCargo();
         }
 
         // ── 8. Withdraw package(s) ────────────────────────────────
         yield "withdrawing";
         await bot.refreshCargo();
-        const beforeQty = bot.inventory.find((i: CargoItem) => i.itemId === packageItemId)?.quantity || 0;
-        // Packages are unique instances — withdraw exactly 1 per contract.
-        // Retry up to 3 times — mutations can take a full tick to settle.
-        let withdrawResp = await bot.exec("withdraw_items", { item_id: packageItemId, quantity: 1 });
-        let withdrawAttempts = 0;
-        while (withdrawResp.error && withdrawAttempts < 2) {
-          withdrawAttempts++;
-          ctx.log("warn", `Package Hauler: withdraw attempt ${withdrawAttempts} failed for ${packageItemId}: ${withdrawResp.error.message} — retrying...`);
-          await ctx.sleep(5000);
+        for (const c of selectedContracts) {
+          const packageItemId = `package:${c.package_id}`;
+          const beforeQty = bot.inventory.find((i: CargoItem) => i.itemId === packageItemId)?.quantity || 0;
+          // Packages are unique instances — withdraw exactly 1 per contract.
+          // Retry up to 3 times — mutations can take a full tick to settle.
+          let withdrawResp = await bot.exec("withdraw_items", { item_id: packageItemId, quantity: 1 });
+          let withdrawAttempts = 0;
+          while (withdrawResp.error && withdrawAttempts < 2) {
+            withdrawAttempts++;
+            ctx.log("warn", `Package Hauler: withdraw attempt ${withdrawAttempts} failed for ${packageItemId}: ${withdrawResp.error.message} — retrying...`);
+            await ctx.sleep(5000);
+            await bot.refreshCargo();
+            withdrawResp = await bot.exec("withdraw_items", { item_id: packageItemId, quantity: 1 });
+          }
+          if (withdrawResp.error) {
+            ctx.log("error", `Package Hauler: withdraw failed for ${packageItemId}: ${withdrawResp.error.message}`);
+            continue;
+          }
+          const settled = await verifyCargoDelta(ctx, bot, packageItemId, beforeQty, { maxTicks: 2 });
           await bot.refreshCargo();
-          withdrawResp = await bot.exec("withdraw_items", { item_id: packageItemId, quantity: 1 });
+          const afterQty = bot.inventory.find((i: CargoItem) => i.itemId === packageItemId)?.quantity || 0;
+          const actualCount = afterQty - beforeQty;
+          if (!settled.ok || actualCount <= 0) {
+            ctx.log("error", `Package Hauler: did not receive ${packageItemId} after withdraw (delta=${actualCount}) — skipping`);
+            continue;
+          }
+          ctx.log("trade", `Package Hauler: withdrew ${actualCount}x ${packageItemId}`);
         }
-        if (withdrawResp.error) {
-          ctx.log("error", `Package Hauler: withdraw failed for ${packageItemId}: ${withdrawResp.error.message}`);
-          continue;
-        }
-        const settled = await verifyCargoDelta(ctx, bot, packageItemId, beforeQty, { maxTicks: 2 });
-        await bot.refreshCargo();
-        const afterQty = bot.inventory.find((i: CargoItem) => i.itemId === packageItemId)?.quantity || 0;
-        const actualCount = afterQty - beforeQty;
-        if (!settled.ok || actualCount <= 0) {
-          ctx.log("error", `Package Hauler: did not receive ${packageItemId} after withdraw (delta=${actualCount}) — skipping`);
-          continue;
-        }
-        ctx.log("trade", `Package Hauler: withdrew ${actualCount}x ${packageItemId}`);
       }
       skipOrigin = false;
 
@@ -424,57 +459,59 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
       const destDocked = await ensureDocked(ctx, true, 0, { targetStationId: destStation });
       if (!destDocked || bot.state !== "running") continue;
 
-      // ── 11. Deliver ───────────────────────────────────────────
+      // ── 11. Deliver all packages ────────────────────────────────
       yield "delivering";
-      const deliverResp = await bot.exec("spacemolt_shipping.deliver", { package_id: contract.package_id });
-      if (deliverResp.error) {
-        ctx.log("error", `Package Hauler: deliver failed for ${contract.package_id}: ${deliverResp.error.message}`);
-        continue;
-      }
-      // Deliver returned success — consider it complete. Cargo display may lag
-      // behind the server; don't wait and re-check, that causes retry loops.
-      ctx.log("trade", `Package Hauler: delivered ${contract.package_id} — paid ${contract.base_reward}cr`);
+      for (const c of selectedContracts) {
+        const deliverResp = await bot.exec("spacemolt_shipping.deliver", { package_id: c.package_id });
+        if (deliverResp.error) {
+          ctx.log("error", `Package Hauler: deliver failed for ${c.package_id}: ${deliverResp.error.message}`);
+          continue;
+        }
+        // Deliver returned success — consider it complete. Cargo display may lag
+        // behind the server; don't wait and re-check, that causes retry loops.
+        ctx.log("trade", `Package Hauler: delivered ${c.package_id} — paid ${c.base_reward}cr`);
 
-      // Santa mode: notify the recipient their present has been delivered.
-      if (settings.santaMode) {
-        const rcpt = recipientName(contract);
-        if (rcpt) {
-          try {
-            const msgResp = await bot.exec("chat", {
-              channel: "private",
-              target_id: rcpt,
-              content: `Your Santa's Logistics Network present has been delivered to ${destStation}! It is waiting for you to open with the unpack_package recipe.`,
-            });
-            if (msgResp.error) {
-              ctx.log("warn", `Package Hauler: failed to notify ${rcpt}: ${msgResp.error.message}`);
-            } else {
-              ctx.log("trade", `Package Hauler: notified ${rcpt} of present delivery at ${destStation}`);
+        // Santa mode: notify the recipient their present has been delivered.
+        if (settings.santaMode) {
+          const rcpt = recipientName(c);
+          if (rcpt) {
+            try {
+              const msgResp = await bot.exec("chat", {
+                channel: "private",
+                target_id: rcpt,
+                content: `Your Santa's Logistics Network present has been delivered to ${destStation}! It is waiting for you to open with the unpack_package recipe.`,
+              });
+              if (msgResp.error) {
+                ctx.log("warn", `Package Hauler: failed to notify ${rcpt}: ${msgResp.error.message}`);
+              } else {
+                ctx.log("trade", `Package Hauler: notified ${rcpt} of present delivery at ${destStation}`);
+              }
+            } catch (err) {
+              ctx.log("error", `Package Hauler: error notifying ${rcpt}: ${err instanceof Error ? err.message : String(err)}`);
             }
-          } catch (err) {
-            ctx.log("error", `Package Hauler: error notifying ${rcpt}: ${err instanceof Error ? err.message : String(err)}`);
           }
         }
-      }
 
-      // Santa mode: check if "Santa's Little Helper" achievement is complete.
-      // shipping/active is the word of god — if the achievement is earned,
-      // stop the routine and return home so others get a chance at presents.
-      if (settings.santaMode) {
-        try {
-          const achResp = await bot.exec("get_achievements");
-          if (!achResp.error && achResp.result) {
-            const result = achResp.result as { achievements?: Array<{ id: string; unlocked?: boolean; earned?: boolean; progress?: { current?: number; target?: number } }> };
-            const achievements = result.achievements || [];
-            const santaAch = achievements.find((a) => a.id === "santas_little_helper");
-            if (santaAch && (santaAch.unlocked === true || santaAch.earned === true || (santaAch.progress?.current ?? 0) >= (santaAch.progress?.target ?? 0))) {
-              ctx.log("hauler", "Santa's Little Helper achievement complete — stopping Package Hauler and returning home");
-              ctx.bot.stop();
-              await handleStart({ type: "start", bot: ctx.bot.username, routine: "return_home" });
-              return;
+        // Santa mode: check if "Santa's Little Helper" achievement is complete.
+        // shipping/active is the word of god — if the achievement is earned,
+        // stop the routine and return home so others get a chance at presents.
+        if (settings.santaMode) {
+          try {
+            const achResp = await bot.exec("get_achievements");
+            if (!achResp.error && achResp.result) {
+              const result = achResp.result as { achievements?: Array<{ id: string; unlocked?: boolean; earned?: boolean; progress?: { current?: number; target?: number } }> };
+              const achievements = result.achievements || [];
+              const santaAch = achievements.find((a) => a.id === "santas_little_helper");
+              if (santaAch && (santaAch.unlocked === true || santaAch.earned === true || (santaAch.progress?.current ?? 0) >= (santaAch.progress?.target ?? 0))) {
+                ctx.log("hauler", "Santa's Little Helper achievement complete — stopping Package Hauler and returning home");
+                ctx.bot.stop();
+                await handleStart({ type: "start", bot: ctx.bot.username, routine: "return_home" });
+                return;
+              }
             }
+          } catch (err) {
+            ctx.log("warn", `Package Hauler: failed to check achievements: ${err instanceof Error ? err.message : String(err)}`);
           }
-        } catch (err) {
-          ctx.log("warn", `Package Hauler: failed to check achievements: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
 
@@ -488,9 +525,12 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
         await goHomeAndResupply(ctx, settings);
       }
 
-      shippingStore.remove(contract.shipment_id);
-      clearActiveContract(bot.username || "");
-      ctx.log("hauler", `Package Hauler: contract ${contract.shipment_id} complete — looping`);
+      // Clear all completed contracts from tracking
+      for (const c of selectedContracts) {
+        shippingStore.remove(c.shipment_id);
+        clearActiveContract(bot.username || "");
+      }
+      ctx.log("hauler", `Package Hauler: route complete — looping`);
     } catch (err) {
       ctx.log("error", `Package Hauler: unexpected error: ${err instanceof Error ? err.message : String(err)}`);
       await ctx.sleep(5000);

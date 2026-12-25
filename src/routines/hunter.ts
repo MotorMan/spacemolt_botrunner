@@ -11022,10 +11022,10 @@ export async function boardingSubroutine(
          // If shields are already at/below threshold, brace + board immediately
          // regardless of our zone. The boarding stance auto-closes distance.
          const shieldPct = getTargetShieldPct(status, target.id, target.name);
-         // When no boarding clamp is installed, we must wait until shields are completely
-         // depleted (0%) before boarding â€” otherwise boarding will fail / not be available.
-         // With a boarding clamp, the configured shieldThreshold applies normally.
-          const effectiveShieldThreshold = shieldThreshold;
+          // When no boarding clamp is installed, we must wait until shields are completely
+          // depleted (0%) before boarding â€” otherwise boarding will fail / not be available.
+          // With a boarding clamp, the configured shieldThreshold applies normally.
+          const effectiveShieldThreshold = clampInfo.hasClamp ? shieldThreshold : 0;
 
           if (shieldPct !== null && shieldPct <= effectiveShieldThreshold) {
             ctx.log("combat", `ðŸ›¸ Boarding: ${target.name} shields at ${shieldPct}% (â‰¤ ${effectiveShieldThreshold}%) â€” initiating board stance with ${marines} marines!`);

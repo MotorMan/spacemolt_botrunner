@@ -12,7 +12,7 @@ import {
   readSettings,
 } from "./common.js";
 import { mapStore } from "../mapstore.js";
-import { shippingStore, contractTier, type ShippingContract } from "../shippingStore.js";
+import { shippingStore, contractTier, type ShippingContract, shipperId, recipientName } from "../shippingStore.js";
 
 const DEFAULT_SETTINGS: PackageHaulerSettings = {
   homeBase: "",
@@ -118,23 +118,19 @@ async function goHomeAndResupply(ctx: RoutineContext, settings: PackageHaulerSet
   let need = settings.fuelCellsOnBoard - fuelCellCount(bot);
   if (need > 0) {
     try { await bot.refreshFactionStorage(false, undefined, true); } catch { /* faction storage unavailable */ }
+    // Pick ONE fuel cell type only (best available), withdraw direct to cargo.
+    // faction_to_cargo uses storage action=withdraw target=self source=faction
+    // (confirmed direct faction→cargo per index.html:10626).
     for (const id of ["military_fuel_cell", "premium_fuel_cell", "fuel_cell"]) {
       if (need <= 0) break;
       const stock = bot.factionStorage.find((i: CargoItem) => i.itemId === id)?.quantity || 0;
       const qty = Math.min(stock, need);
       if (qty <= 0) continue;
-      // Step 1: move faction storage → station storage (storage deposit target=self source=faction).
-      // Items land in station storage, NOT cargo yet. Step 2 pulls them into cargo.
-      const resp = await bot.exec("storage", {
-        action: "deposit",
-        target: "self",
-        item_id: id,
-        quantity: qty,
-        source: "faction",
-      });
+      const resp = await bot.exec("faction_withdraw_items", { item_id: id, quantity: qty });
       if (!resp.error) {
+        need -= qty;
         await bot.refreshCargo();
-        ctx.log("system", `Package Hauler: moved ${qty}x ${id} from faction to station storage`);
+        ctx.log("system", `Package Hauler: withdrew ${qty}x ${id} from faction storage to cargo`);
       }
     }
   }
@@ -145,7 +141,6 @@ async function goHomeAndResupply(ctx: RoutineContext, settings: PackageHaulerSet
       const stock = bot.storage.find((i: CargoItem) => i.itemId === id)?.quantity || 0;
       const qty = Math.min(stock, need);
       if (qty <= 0) continue;
-      // Step 2: move station storage → cargo (withdraw_items API v1).
       const resp = await bot.exec("withdraw_items", { item_id: id, quantity: qty });
       if (!resp.error) {
         need -= qty;
@@ -192,7 +187,7 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
       // once page 1 already has a usable contract) and for the final candidate
       // selection below.
       const isUsable = (c: ShippingContract) => {
-        if (settings.santaMode && c.shipper !== "Santa's Logistics Network") return false;
+        if (settings.santaMode && shipperId(c) !== "santas_logistics_network") return false;
         if (contractTier(c) < settings.minTier) return false;
         if (settings.serviceLevel !== "any" && c.service_level !== settings.serviceLevel) return false;
         if (settings.requirePositiveRep) {
@@ -325,6 +320,27 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
         continue;
       }
       ctx.log("trade", `Package Hauler: delivered ${contract.package_id} — paid ${contract.base_reward}cr`);
+
+      // Santa mode: notify the recipient their present has been delivered.
+      if (settings.santaMode) {
+        const rcpt = recipientName(contract);
+        if (rcpt) {
+          try {
+            const msgResp = await bot.exec("chat", {
+              channel: "private",
+              target_id: rcpt,
+              content: `Your Santa's Logistics Network present has been delivered to ${destStation}! It is waiting for you to open with the unpack_package recipe.`,
+            });
+            if (msgResp.error) {
+              ctx.log("warn", `Package Hauler: failed to notify ${rcpt}: ${msgResp.error.message}`);
+            } else {
+              ctx.log("trade", `Package Hauler: notified ${rcpt} of present delivery at ${destStation}`);
+            }
+          } catch (err) {
+            ctx.log("error", `Package Hauler: error notifying ${rcpt}: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
+      }
 
       // ── 12. Post-delivery fuel check ──────────────────────────
       // Resupply when fuel cells remaining is at or below fuelResupplyPct of the

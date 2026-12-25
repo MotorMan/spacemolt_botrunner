@@ -10,8 +10,8 @@ export interface ShippingContract {
   service_level: "standard" | "priority";
   risk_band: "probationary" | "licensed" | "trusted" | "prime" | "unpriced";
   status: string;
-  shipper?: string;
-  recipient?: string;
+  shipper?: { kind: string; id: string; name: string } | string;
+  recipient?: { kind: string; id: string; name: string } | string;
   target_tick?: number;
   deadline_tick?: number;
   ticks_to_deadline?: number;
@@ -41,6 +41,24 @@ interface ListAllPage {
 }
 
 const LIST_ALL_PER_PAGE = 50;
+
+/** Normalize shipper to a name string (handles both object and string forms). */
+export function shipperName(c: ShippingContract): string | undefined {
+  if (!c.shipper) return undefined;
+  return typeof c.shipper === "string" ? c.shipper : c.shipper.name;
+}
+
+/** Normalize shipper to an id string (handles both object and string forms). */
+export function shipperId(c: ShippingContract): string | undefined {
+  if (!c.shipper) return undefined;
+  return typeof c.shipper === "string" ? c.shipper : c.shipper.id;
+}
+
+/** Normalize recipient to a name string (handles both object and string forms). */
+export function recipientName(c: ShippingContract): string | undefined {
+  if (!c.recipient) return undefined;
+  return typeof c.recipient === "string" ? c.recipient : c.recipient.name;
+}
 
 /** Tier band for a contract, derived from service_level + risk_band. Higher = better pay. */
 export function contractTier(contract: ShippingContract): number {
@@ -91,15 +109,16 @@ class ShippingStore {
 
       let pageHasUsable = false;
       for (const listing of shipments) {
-        const c = listing.contract;
-        if (!c || !c.shipment_id) continue;
+        const raw = listing.contract as ShippingContract & { id?: string } | null;
+        if (!raw || !raw.id) continue;
+        const c: ShippingContract = { ...raw, shipment_id: raw.id } as ShippingContract;
         seen.add(c.shipment_id);
         const existing = this.contracts.get(c.shipment_id);
         if (!existing || existing.status !== c.status || JSON.stringify(existing) !== JSON.stringify(c)) {
           this.contracts.set(c.shipment_id, c);
           upserted++;
         }
-        if (options?.isUsable && options.isUsable(c)) pageHasUsable = true;
+        if (options?.isUsable && c.status === "posted" && options.isUsable(c)) pageHasUsable = true;
       }
 
       // Anti-hammering: if this page already yielded a usable contract, don't
@@ -134,7 +153,7 @@ class ShippingStore {
     bot: Bot,
     options?: { isUsable?: (c: ShippingContract) => boolean; stopAfterUsablePage?: boolean },
   ): Promise<{ fetched: number; upserted: number; pruned: number; stoppedEarly: boolean }> {
-    return this.refreshFromBot(bot, { filterShipper: "Santa's Logistics Network", ...options });
+    return this.refreshFromBot(bot, { filterShipper: "santas_logistics_network", ...options });
   }
 
   get(shipment_id: string): ShippingContract | undefined {
@@ -152,7 +171,7 @@ class ShippingStore {
 
   /** Posted Santa's Logistics Network contracts. */
   getSantaContracts(): ShippingContract[] {
-    return this.getAvailable().filter((c) => c.shipper === "Santa's Logistics Network");
+    return this.getAvailable().filter((c) => shipperId(c) === "santas_logistics_network" || shipperName(c) === "Santa's Logistics Network");
   }
 
   size(): number {

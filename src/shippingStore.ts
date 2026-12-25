@@ -264,13 +264,26 @@ class ShippingStore {
   ): { blocked: boolean; empire?: string; station?: string; reason?: string } {
     for (const station of [contract.origin_base_id, contract.destination_base_id]) {
       const empire = this.resolveStationEmpire(station);
-      if (!empire) continue;
-      const rep = reputation && typeof reputation === "object" ? (reputation as Record<string, number>)[empire] : undefined;
-      if (typeof rep === "number" && rep < 0) {
-        return { blocked: true, empire, station, reason: `kill-on-sight with ${empire}` };
-      }
-      if (empire === "pirates") {
-        return { blocked: true, empire, station, reason: "pirate station" };
+      if (empire) {
+        const rep = reputation && typeof reputation === "object" ? (reputation as Record<string, number>)[empire] : undefined;
+        if (typeof rep === "number" && rep < 0) {
+          return { blocked: true, empire, station, reason: `kill-on-sight with ${empire}` };
+        }
+        if (empire === "pirates") {
+          return { blocked: true, empire, station, reason: "pirate station" };
+        }
+      } else {
+        // Station not in our empire database. Check if the station name contains
+        // any known pirate empire name (e.g. "mera_sanctum_station" contains "mera"
+        // which matches reputation key "pirate_mera").
+        const pirateEmpires = Object.keys(reputation || {}).filter(k => k.startsWith("pirate_")).map(k => k.slice("pirate_".length));
+        const foundPirate = pirateEmpires.find(pe => station.toLowerCase().includes(pe.toLowerCase()));
+        if (foundPirate) {
+          const rep = reputation && typeof reputation === "object" ? (reputation as Record<string, number>)[`pirate_${foundPirate}`] : undefined;
+          if (typeof rep === "number" && rep < 0) {
+            return { blocked: true, empire: `pirate_${foundPirate}`, station, reason: `kill-on-sight with pirate_${foundPirate} (matched station name)` };
+          }
+        }
       }
     }
     return { blocked: false };

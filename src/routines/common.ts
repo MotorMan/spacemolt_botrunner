@@ -812,8 +812,6 @@ export async function ensureDocked(
           bot.poi = "mobile_capital";
           await bot.refreshLocation();
           // We arrived at mobile_capital which IS frontier_station — dock IMMEDIATELY.
-          // Do NOT try to travel again; mobile_capital's POI may resolve to a
-          // different ID than frontier_station.
           ctx.log("system", "Docking at mobile capital...");
           const dockResp = await bot.exec("dock");
           if (!dockResp.error || dockResp.error.message.includes("already")) {
@@ -829,12 +827,18 @@ export async function ensureDocked(
       } else {
         bot.poi = opts.targetStationId;
         await bot.refreshLocation();
-        // Re-fetch pois for the new system
-        const newInfo = await getSystemInfo(ctx);
-        const newTarget = newInfo.pois.find(p => isStationPoi(p) && !isStationDenied(p.id));
-        if (newTarget && !isStationDenied(newTarget.id)) {
-          station = newTarget;
+        // We arrived at opts.targetStationId — dock IMMEDIATELY.
+        ctx.log("system", "Docking at target station...");
+        const dockResp = await bot.exec("dock");
+        if (!dockResp.error || dockResp.error.message.includes("already")) {
+          bot.docked = true;
+          if (!skipStorageCollection) {
+            await collectFromStorage(ctx, minBalance);
+          }
+          await ensureInsured(ctx);
+          return true;
         }
+        // Dock failed — fall through to search for station in current system
       }
     }
   }

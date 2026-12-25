@@ -180,6 +180,8 @@ async function recoverFromInterruption(
   // 2. Package not in cargo — check origin station storage remotely.
   ctx.log("hauler", `Package Hauler: package not in cargo — checking origin storage at ${origin_base_id}`);
   try {
+    // Wait for any pending accept mutation to settle before checking storage.
+    await ctx.sleep(12000);
     const storage = await bot.viewStorage(origin_base_id);
     const rawItems = (storage as Record<string, unknown>).items;
     const items = Array.isArray(rawItems) ? (rawItems as Record<string, unknown>[]) : [];
@@ -199,13 +201,23 @@ async function recoverFromInterruption(
       const docked = await ensureDocked(ctx, true, 0, { targetStationId: origin_base_id });
       if (!docked || bot.state !== "running") return null;
       const beforeQty = bot.inventory.find((i: CargoItem) => i.itemId === packageItemId)?.quantity || 0;
-      const withdrawResp = await bot.exec("withdraw_items", { item_id: packageItemId, quantity: 1 });
+      // Packages are unique instances — withdraw exactly 1 per contract.
+      // Retry up to 3 times — mutations can take a full tick to settle.
+      let withdrawResp = await bot.exec("withdraw_items", { item_id: packageItemId, quantity: 1 });
+      let withdrawAttempts = 0;
+      while (withdrawResp.error && withdrawAttempts < 2) {
+        withdrawAttempts++;
+        ctx.log("warn", `Package Hauler: withdraw attempt ${withdrawAttempts} failed for ${package_id}: ${withdrawResp.error.message} — retrying...`);
+        await ctx.sleep(5000);
+        await bot.refreshCargo();
+        withdrawResp = await bot.exec("withdraw_items", { item_id: packageItemId, quantity: 1 });
+      }
       if (withdrawResp.error) {
         ctx.log("error", `Package Hauler: failed to withdraw package ${package_id} from origin storage: ${withdrawResp.error.message}`);
         clearActiveContract(bot.username || "");
         return null;
       }
-      await ctx.sleep(2000);
+      await ctx.sleep(12000);
       await bot.refreshCargo();
       const afterQty = bot.inventory.find((i: CargoItem) => i.itemId === packageItemId)?.quantity || 0;
       if (afterQty <= beforeQty) {
@@ -362,6 +374,15 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
         const originDocked = await ensureDocked(ctx, true, 0, { targetStationId: contract.origin_base_id });
         if (!originDocked || bot.state !== "running") continue;
 
+        // Verify the contract is still posted — another bot may have taken it
+        // while we were traveling. Only proceed if still available.
+        const stillPosted = await shippingStore.contractStillPosted(bot, contract.shipment_id);
+        if (!stillPosted) {
+          ctx.log("warn", `Package Hauler: contract ${contract.shipment_id} no longer posted — picked up by another bot`);
+          shippingStore.remove(contract.shipment_id);
+          continue;
+        }
+
         // ── 7. Accept ─────────────────────────────────────────────
         yield "accepting";
         const acceptResp = await bot.exec("spacemolt_shipping.accept", { shipment_id: contract.shipment_id });
@@ -383,16 +404,27 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
           deadline_tick: contract.deadline_tick,
         });
 
-        // Wait for the accept action to settle on the server before withdrawing,
-        // otherwise withdraw_items hits "Another action is already pending (shipping)".
-        await ctx.sleep(2000);
+        // Wait for the accept action to settle on the server before withdrawing.
+        // Server mutations need ~10s (1 tick) to settle — otherwise we get
+        // "Another action is already pending (shipping)" or "insufficient_storage".
+        await ctx.sleep(12000);
         await bot.refreshCargo();
 
         // ── 8. Withdraw package(s) ────────────────────────────────
         yield "withdrawing";
         await bot.refreshCargo();
         const beforeQty = bot.inventory.find((i: CargoItem) => i.itemId === packageItemId)?.quantity || 0;
-        const withdrawResp = await bot.exec("withdraw_items", { item_id: packageItemId, quantity: 1 });
+        // Packages are unique instances — withdraw exactly 1 per contract.
+        // Retry up to 3 times — mutations can take a full tick to settle.
+        let withdrawResp = await bot.exec("withdraw_items", { item_id: packageItemId, quantity: 1 });
+        let withdrawAttempts = 0;
+        while (withdrawResp.error && withdrawAttempts < 2) {
+          withdrawAttempts++;
+          ctx.log("warn", `Package Hauler: withdraw attempt ${withdrawAttempts} failed for ${packageItemId}: ${withdrawResp.error.message} — retrying...`);
+          await ctx.sleep(5000);
+          await bot.refreshCargo();
+          withdrawResp = await bot.exec("withdraw_items", { item_id: packageItemId, quantity: 1 });
+        }
         if (withdrawResp.error) {
           ctx.log("error", `Package Hauler: withdraw failed for ${packageItemId}: ${withdrawResp.error.message}`);
           continue;

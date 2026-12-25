@@ -174,6 +174,18 @@ class ShippingStore {
     return this.getAvailable().filter((c) => shipperId(c) === "santas_logistics_network" || shipperName(c) === "Santa's Logistics Network");
   }
 
+  /**
+   * Verify a specific contract is still posted on the board by calling list_all page 1.
+   * Returns true if the shipment_id appears with status "posted", false otherwise.
+   */
+  async contractStillPosted(bot: Bot, shipment_id: string): Promise<boolean> {
+    const resp = await bot.exec("spacemolt_shipping.list_all", { page: 1, per_page: 1, sort: "reward" });
+    if (resp.error) return false;
+    const page = resp.result as { shipments?: Array<{ contract: ShippingContract }> } | null;
+    const shipments = page?.shipments || [];
+    return shipments.some((s) => s.contract?.shipment_id === shipment_id && s.contract.status === "posted");
+  }
+
   size(): number {
     return this.contracts.size;
   }

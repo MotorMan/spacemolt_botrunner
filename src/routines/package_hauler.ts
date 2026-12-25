@@ -45,9 +45,10 @@ export interface PackageHaulerSettings {
 function getSettings(bot: Bot): PackageHaulerSettings {
   const settings = readSettings();
   const general = (settings.general as Record<string, unknown>) || {};
-  const global = (settings.package_hauler as Record<string, unknown>) || {};
-  const perBot = bot.username ? (settings[bot.username] as Record<string, unknown>) || {} : {};
-  const botHauler = (perBot.package_hauler as Record<string, unknown>) || {};
+  const ph = (settings.package_hauler as Record<string, unknown>) || {};
+  const global = (ph.default as Record<string, unknown>) || {};
+  const perBotMap = (ph.perBot as Record<string, Record<string, unknown>>) || {};
+  const botHauler = bot.username ? perBotMap[bot.username] || {} : {};
   // Default home base to the pre-set general home base (system|poiId) so
   // hundreds of bots don't each need their own station entered.
   // Per-bot > global > general.homeSystem/homeStation >
@@ -123,7 +124,7 @@ async function goHomeAndResupply(ctx: RoutineContext, settings: PackageHaulerSet
       const qty = Math.min(stock, need);
       if (qty <= 0) continue;
       const resp = await bot.exec("storage", {
-        action: "deposit",
+        action: "withdraw",
         target: "self",
         item_id: id,
         quantity: qty,

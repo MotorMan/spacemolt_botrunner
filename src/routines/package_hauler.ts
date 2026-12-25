@@ -50,9 +50,12 @@ function getSettings(bot: Bot): PackageHaulerSettings {
   const botHauler = (perBot.package_hauler as Record<string, unknown>) || {};
   // Default home base to the pre-set general home base (system|poiId) so
   // hundreds of bots don't each need their own station entered.
-  // Per-bot > global > general > last resort.
+  // Per-bot > global > general.homeSystem/homeStation >
+  // general.factionStorageSystem/factionStorageStation > last resort.
+  const generalHomeSystem = (general.homeSystem ?? general.factionStorageSystem ?? "") as string;
+  const generalHomeStation = (general.homeStation ?? general.factionStorageStation ?? "") as string;
   const homeBaseRaw =
-    (botHauler.homeBase || global.homeBase || `${general.homeSystem ?? ""}|${general.homeStation ?? ""}`) as string;
+    (botHauler.homeBase || global.homeBase || `${generalHomeSystem}|${generalHomeStation}`) as string;
   const [homeBaseSystem, homeBaseStation] = homeBaseRaw.split("|", 2);
   return {
     homeBase: homeBaseRaw,

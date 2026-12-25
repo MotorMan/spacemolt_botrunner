@@ -1684,6 +1684,29 @@ if (!this.settings.fuel_service) {
             return Response.json({ ok: true });
           }
         }
+
+        // Serve Package Hauler settings via REST API
+        if (url.pathname === "/api/package_hauler-settings") {
+          if (req.method === "GET") {
+            const ph = (this.settings.package_hauler as Record<string, unknown>) || {};
+            const def = (ph.default as Record<string, unknown>) || ph;
+            const perBot = (ph.perBot as Record<string, Record<string, unknown>>) || {};
+            return Response.json({ default: def, perBot });
+          }
+          if (req.method === "POST") {
+            const body = await req.json() as {
+              default?: Record<string, unknown>;
+              perBot?: Record<string, Record<string, unknown>>;
+            };
+            const ph = (this.settings.package_hauler as Record<string, unknown>) || {};
+            if (body.default) ph.default = body.default;
+            if (body.perBot) ph.perBot = body.perBot;
+            this.settings.package_hauler = ph;
+            saveSettings(this.settings);
+            return Response.json({ ok: true });
+          }
+          return new Response("Method not allowed", { status: 405 });
+        }
         if (url.pathname === "/api/stats") {
           return Response.json(this.statsData.daily);
         }

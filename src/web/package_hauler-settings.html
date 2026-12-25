@@ -163,23 +163,79 @@
   let perBot = {};
   let globalCfg = { ...DEFAULT };
   let currentBot = "";
+  let mapSystems = [];
+
+  async function api(path, opts = {}) {
+    const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  }
 
   function parentSettings() {
     return window.parent && window.parent.currentSettings ? window.parent.currentSettings : {};
   }
 
-  function loadSettings() {
-    const s = parentSettings();
-    globalCfg = { ...DEFAULT, ...((s.package_hauler || {})) };
-    perBot = {};
-    const all = s || {};
-    for (const [name, v] of Object.entries(all)) {
-      if (name === "package_hauler" || name === "general" || name === "clerk") continue;
-      const botObj = v || {};
-      if (botObj.package_hauler) perBot[name] = { ...DEFAULT, ...botObj.package_hauler };
+  async function loadSettings() {
+    try {
+      const data = await api("/api/package_hauler-settings");
+      const def = (data && data.default && typeof data.default === "object") ? data.default : {};
+      const pbot = (data && data.perBot && typeof data.perBot === "object") ? data.perBot : {};
+      globalCfg = { ...DEFAULT, ...def };
+      perBot = {};
+      for (const [name, c] of Object.entries(pbot)) {
+        perBot[name] = { ...DEFAULT, ...c };
+      }
+      renderBotSelect();
+      renderEditor();
+      buildStationDropdown();
+    } catch (e) {
+      console.error("[PackageHaulerSettings] Failed to load settings:", e);
+      globalCfg = { ...DEFAULT };
+      perBot = {};
+      renderBotSelect();
+      renderEditor();
+      buildStationDropdown();
     }
+  }
+
+  async function saveSettings() {
+    try {
+      const s = readForm();
+      if (currentBot) {
+        perBot[currentBot] = s;
+      } else {
+        globalCfg = s;
+      }
+      await api("/api/package_hauler-settings", {
+        method: "POST",
+        body: JSON.stringify({ default: globalCfg, perBot }),
+      });
+      const btn = document.getElementById("saveBtn");
+      btn.textContent = "Saved!";
+      setTimeout(() => { btn.textContent = "Save Settings"; }, 1500);
+    } catch (e) {
+      console.error("Failed to save Package Hauler settings:", e);
+      const btn = document.getElementById("saveBtn");
+      btn.textContent = "Save Failed";
+      setTimeout(() => { btn.textContent = "Save Settings"; }, 1500);
+      alert("Failed to save settings: " + (e instanceof Error ? e.message : String(e)));
+    }
+  }
+
+  async function loadBots() {
+    try {
+      const data = await api("/api/bots");
+      allBots = Array.isArray(data) ? data : [];
+    } catch { allBots = []; }
     renderBotSelect();
-    renderEditor();
+  }
+
+  async function loadMap() {
+    try {
+      const map = await api("/api/map");
+      const systemsObj = map?.systems;
+      mapSystems = Array.isArray(systemsObj) ? systemsObj : (systemsObj && typeof systemsObj === "object" ? Object.values(systemsObj) : []);
+    } catch { mapSystems = []; }
     buildStationDropdown();
   }
 
@@ -200,29 +256,26 @@
 
   function buildStationDropdown() {
     const sel = document.getElementById("homeBaseSelect");
-    const mapData = window.parent && window.parent.__iframeMapData ? window.parent.__iframeMapData : {};
-    const s = parentSettings();
-    const general = (s.general || {}) as Record<string, unknown>;
-    const generalHomeBase = `${general.homeSystem ?? ""}|${general.homeStation ?? ""}`;
-
+    const c = getActiveCfg();
     const stationList = [];
-    for (const [sysId, sys] of Object.entries(mapData)) {
-      const sysName = (sys as any).name || sysId;
-      for (const poi of [...(((sys as any).pois || []) as any[])].sort((a: any, b: any) =>
-        (a.base_name || a.name || a.id || "").localeCompare(b.base_name || b.name || b.id || ""),
-      )) {
+    for (const sys of mapSystems) {
+      const sysId = sys.id || sys.system_id || "";
+      const sysName = sys.name || sysId;
+      for (const poi of (sys.pois || [])) {
         if (!(poi.has_base || poi.base_id)) continue;
         const val = sysId + "|" + poi.id;
-        const label = poi.base_name || poi.name || poi.id;
+        const label = poi.base_name || poi.name || poi.id || "";
         stationList.push({ val, label, sysName });
       }
     }
     stationList.sort((a, b) => (a.label + " " + a.sysName).localeCompare(b.label + " " + b.sysName));
-
     let html = '<option value="">(use general home base)</option>';
     for (const { val, label, sysName } of stationList) {
-      const selAttr = val === generalHomeBase ? " selected" : "";
+      const selAttr = val === c.homeBase ? " selected" : "";
       html += `<option value="${esc(val)}"${selAttr}>${esc(label)} (${esc(sysName)})</option>`;
+    }
+    if (c.homeBase && !stationList.some(s => s.val === c.homeBase)) {
+      html += `<option value="${esc(c.homeBase)}" selected>${esc(c.homeBase)} (saved)</option>`;
     }
     sel.innerHTML = html;
   }
@@ -262,52 +315,19 @@
     };
   }
 
-  async function saveSettings() {
-    try {
-      const s = readForm();
-      if (currentBot) {
-        perBot[currentBot] = s;
-      } else {
-        globalCfg = s;
-      }
-      const settings = parentSettings();
-      const next = { ...settings };
-      next.package_hauler = currentBot ? {} : globalCfg;
-      if (currentBot) {
-        if (!next[currentBot]) next[currentBot] = {};
-        next[currentBot].package_hauler = perBot[currentBot];
-        next.package_hauler = globalCfg;
-      }
-      window.parent.__iframeSend({ type: "saveSettings", routine: "package_hauler", settings: next });
-      const btn = document.getElementById("saveBtn");
-      btn.textContent = "Saved!";
-      setTimeout(() => { btn.textContent = "Save Settings"; }, 1500);
-    } catch (e) {
-      console.error("Failed to save Package Hauler settings:", e);
-      const btn = document.getElementById("saveBtn");
-      btn.textContent = "Save Failed";
-      setTimeout(() => { btn.textContent = "Save Settings"; }, 1500);
-      alert("Failed to save settings: " + (e instanceof Error ? e.message : String(e)));
-    }
-  }
-
-  async function loadBots() {
-    try {
-      const res = await fetch("/api/bots");
-      const data = await res.json();
-      allBots = Array.isArray(data) ? data : [];
-    } catch { allBots = []; }
-    renderBotSelect();
-  }
-
   document.getElementById("saveBtn").addEventListener("click", saveSettings);
   document.getElementById("botSelect").addEventListener("change", (e) => {
     currentBot = e.target.value || "";
     renderEditor();
   });
 
-  loadBots();
-  loadSettings();
+  async function init() {
+    await loadBots();
+    await loadMap();
+    await loadSettings();
+  }
+
+  init();
 </script>
 </body>
 </html>

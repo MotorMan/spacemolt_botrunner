@@ -214,14 +214,28 @@ class ShippingStore {
     bot.invalidateReads();
     const resp = await bot.exec("spacemolt_shipping.list_all", { page: 1, per_page: 1, sort: "reward" });
     if (resp.error) return false;
-    const page = resp.result as { shipments?: Array<{ contract: ShippingContract }> } | null;
+    const page = resp.result as { shipments?: Array<{ contract: Record<string, unknown> }> } | null;
     const shipments = page?.shipments || [];
     return shipments.some((s) => {
-      const raw = s.contract as unknown as Record<string, unknown> | null;
+      const raw = s.contract as Record<string, unknown> | null;
       if (!raw) return false;
       const sid = (raw.shipment_id as string | undefined) ?? (raw.id as string | undefined);
       return sid === shipment_id && raw.status === "posted";
     });
+  }
+
+  /**
+   * Fetch active (in-transit) shipping contracts via the shipping/active API.
+   * Bypasses read gate cache for live data.
+   */
+  async fetchActiveContracts(bot: Bot): Promise<Array<{ contract: Record<string, unknown>; role?: string }>> {
+    bot.invalidateReads();
+    const resp = await bot.exec("spacemolt_shipping.active", {});
+    if (resp.error) {
+      throw new Error(`shipping/active failed: ${resp.error.message}`);
+    }
+    const result = resp.result as { shipments?: Array<{ contract: Record<string, unknown>; role?: string }> } | null;
+    return result?.shipments || [];
   }
 
   size(): number {

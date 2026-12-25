@@ -13,7 +13,7 @@ import {
 } from "./common.js";
 import { mapStore } from "../mapstore.js";
 import { shippingStore, contractTier, type ShippingContract, shipperId, recipientName } from "../shippingStore.js";
-import { recordActiveContract, getActiveContract, clearActiveContract, type PackageHaulerActiveContract } from "../shippingStateStore.js";
+import { recordActiveContract, clearActiveContract } from "../shippingStateStore.js";
 
 const LIST_ALL_PER_PAGE = 50;
 
@@ -159,87 +159,6 @@ async function goHomeAndResupply(ctx: RoutineContext, settings: PackageHaulerSet
   ctx.log("system", `Package Hauler: home resupply complete (fuel cells aboard: ${fuelCellCount(bot)}/${settings.fuelCellsOnBoard})`);
 }
 
-/** Recover from an interrupted delivery: check cargo then origin station storage.
- * Returns the contract to resume with, or null if nothing recoverable. */
-async function recoverFromInterruption(
-  ctx: RoutineContext,
-  bot: Bot,
-  settings: PackageHaulerSettings,
-  saved: PackageHaulerActiveContract,
-): Promise<PackageHaulerActiveContract | null> {
-  const { package_id, origin_base_id, destination_base_id } = saved;
-  const packageItemId = `package:${package_id}`;
-
-  // 1. Check if we still have the package in cargo.
-  await bot.refreshCargo();
-  const inCargo = bot.inventory.find((i: CargoItem) => i.itemId === packageItemId)?.quantity || 0;
-  if (inCargo > 0) {
-    ctx.log("hauler", `Package Hauler: recovered package ${package_id} in cargo — resuming delivery to ${destination_base_id}`);
-    recordActiveContract(bot.username || "", saved);
-    return saved;
-  }
-
-  // 2. Package not in cargo — check origin station storage remotely.
-  ctx.log("hauler", `Package Hauler: package not in cargo — checking origin storage at ${origin_base_id}`);
-  try {
-    // Wait for any pending accept mutation to settle before checking storage.
-    await ctx.sleep(12000);
-    const storage = await bot.viewStorage(origin_base_id);
-    const rawItems = (storage as Record<string, unknown>).items;
-    const items = Array.isArray(rawItems) ? (rawItems as Record<string, unknown>[]) : [];
-    const atOrigin = items.find((it: Record<string, unknown>) => it.item_id === packageItemId);
-    if (atOrigin) {
-      ctx.log("hauler", `Package Hauler: package ${package_id} found in origin station storage — returning to origin to retrieve`);
-      recordActiveContract(bot.username || "", saved);
-      // Travel to origin, dock, withdraw, then continue to destination.
-      const originSystem = resolveStationSystem(origin_base_id);
-      if (!originSystem) {
-        ctx.log("error", `Package Hauler: cannot resolve origin system ${origin_base_id} — clearing contract`);
-        clearActiveContract(bot.username || "");
-        return null;
-      }
-      const arrived = await navigateToSystem(ctx, originSystem, { fuelThresholdPct: 25, hullThresholdPct: 40, preferServerRoute: true, allowWormholes: true });
-      if (!arrived || bot.state !== "running") return null;
-      const docked = await ensureDocked(ctx, true, 0, { targetStationId: origin_base_id });
-      if (!docked || bot.state !== "running") return null;
-      const beforeQty = bot.inventory.find((i: CargoItem) => i.itemId === packageItemId)?.quantity || 0;
-      // Packages are unique instances — withdraw exactly 1 per contract.
-      // Retry up to 3 times — mutations can take a full tick to settle.
-      let withdrawResp = await bot.exec("withdraw_items", { item_id: packageItemId, quantity: 1 });
-      let withdrawAttempts = 0;
-      while (withdrawResp.error && withdrawAttempts < 2) {
-        withdrawAttempts++;
-        ctx.log("warn", `Package Hauler: withdraw attempt ${withdrawAttempts} failed for ${package_id}: ${withdrawResp.error.message} — retrying...`);
-        await ctx.sleep(5000);
-        await bot.refreshCargo();
-        withdrawResp = await bot.exec("withdraw_items", { item_id: packageItemId, quantity: 1 });
-      }
-      if (withdrawResp.error) {
-        ctx.log("error", `Package Hauler: failed to withdraw package ${package_id} from origin storage: ${withdrawResp.error.message}`);
-        clearActiveContract(bot.username || "");
-        return null;
-      }
-      await ctx.sleep(12000);
-      await bot.refreshCargo();
-      const afterQty = bot.inventory.find((i: CargoItem) => i.itemId === packageItemId)?.quantity || 0;
-      if (afterQty <= beforeQty) {
-        ctx.log("error", `Package Hauler: did not receive package ${package_id} after withdraw — clearing contract`);
-        clearActiveContract(bot.username || "");
-        return null;
-      }
-      ctx.log("trade", `Package Hauler: recovered package ${package_id} from origin storage`);
-      return saved;
-    }
-  } catch (err) {
-    ctx.log("warn", `Package Hauler: failed to check origin storage: ${err instanceof Error ? err.message : String(err)}`);
-  }
-
-  // 3. Package nowhere to be found — clear the saved contract.
-  ctx.log("warn", `Package Hauler: package ${package_id} not in cargo or origin storage — clearing interrupted contract`);
-  clearActiveContract(bot.username || "");
-  return null;
-}
-
 export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContext) {
   const { bot } = ctx;
   let settings = getSettings(bot);
@@ -259,31 +178,62 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
       settings = getSettings(bot);
 
       // ── 1. Active contract check FIRST ──
-      // Always resume an interrupted delivery before anything else. One contract
-      // per bot — never start a new pickup while a delivery is in progress.
+      // shipping/active is the word of god. If there's an active contract,
+      // drop everything else and finish it. Reputation hits for late delivery
+      // are massive. One contract per bot.
       let contract: ShippingContract | null = null;
-      const saved = getActiveContract(bot.username || "");
-      if (saved) {
-        yield "recovering";
-        const recovered = await recoverFromInterruption(ctx, bot, settings, saved);
-        if (recovered) {
-          contract = {
-            shipment_id: recovered.shipment_id,
-            package_id: recovered.package_id,
-            origin_base_id: recovered.origin_base_id,
-            destination_base_id: recovered.destination_base_id,
-            base_reward: 0,
-            service_level: "standard",
-            risk_band: "probationary",
-            status: "accepted",
-            listing_expires_at: "",
-          } as ShippingContract;
-          skipOrigin = true;
-          ctx.log("hauler", "Package Hauler: recovered interrupted contract — resuming delivery");
+      let activeContracts: Array<{ contract: Record<string, unknown>; role?: string }> = [];
+      let alreadyAccepted = false;
+      try {
+        activeContracts = await shippingStore.fetchActiveContracts(bot);
+      } catch (err) {
+        ctx.log("warn", `Package Hauler: failed to fetch active contracts: ${err instanceof Error ? err.message : String(err)}`);
+      }
+
+      if (activeContracts.length > 0) {
+        // Resume the active contract from the server API
+        const ac = activeContracts[0];
+        const raw = ac.contract as Record<string, unknown>;
+        const shipmentId = ((raw.shipment_id as string | undefined) ?? (raw.id as string | undefined)) ?? "";
+        const packageId = (raw.package_id as string | undefined) ?? "";
+        const originBaseId = (raw.origin_base_id as string | undefined) ?? "";
+        const destBaseId = (raw.destination_base_id as string | undefined) ?? "";
+
+        ctx.log("hauler", `Package Hauler: active contract ${shipmentId} from shipping/active — resuming delivery`);
+        recordActiveContract(bot.username || "", {
+          shipment_id: shipmentId,
+          package_id: packageId,
+          origin_base_id: originBaseId,
+          destination_base_id: destBaseId,
+          status: "in_transit",
+          saved_at: Date.now(),
+        });
+        contract = {
+          shipment_id: shipmentId,
+          package_id: packageId,
+          origin_base_id: originBaseId,
+          destination_base_id: destBaseId,
+          base_reward: 0,
+          service_level: "standard",
+          risk_band: "probationary",
+          status: "in_transit",
+          listing_expires_at: "",
+        } as ShippingContract;
+
+        // Check if package is already in cargo. If not, we need to go to origin
+        // to withdraw it from station storage.
+        await bot.refreshCargo();
+        const packageItemId = `package:${packageId}`;
+        const hasInCargo = bot.inventory.find((i: CargoItem) => i.itemId === packageItemId)?.quantity || 0;
+        if (hasInCargo === 0) {
+          skipOrigin = false;
+          ctx.log("hauler", `Package Hauler: package ${packageId} not in cargo — will withdraw from origin storage`);
         } else {
-          clearActiveContract(bot.username || "");
-          ctx.log("hauler", "Package Hauler: no recoverable contract — starting fresh");
+          skipOrigin = true;
+          ctx.log("hauler", `Package Hauler: package ${packageId} already in cargo — proceeding directly to destination`);
         }
+
+        alreadyAccepted = true;
       }
 
       // ── 2. Fuel / resupply check ──
@@ -346,18 +296,21 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
       } // close if (!contract) discovery
 
       // ── 4. One-trip gate ──────────────────────────────────────
-      const freeWeight = (bot.cargoMax || 0) - cargoUsedFromInventory(bot);
-      // Each package is PACKAGE_CARGO_SIZE (100) cargo; reserve space for the
-      // target fuel cells on board (getItemSize("fuel_cell") = 3 cargo each).
-      const fuelCellSize = getItemSize("fuel_cell");
-      const reserveSpace = settings.fuelCellsOnBoard * fuelCellSize;
-      const packagesSpace = Math.max(0, freeWeight - reserveSpace);
-      const maxPackagesThatFit = Math.floor(packagesSpace / PACKAGE_CARGO_SIZE);
-      const packageCount = Math.min(settings.maxPackagesPerTrip, maxPackagesThatFit);
-      if (packageCount <= 0) {
-        ctx.log("warn", `Package Hauler: contract ${contract.shipment_id} cannot fit (free=${freeWeight}, fuelCellReserve=${reserveSpace} for ${settings.fuelCellsOnBoard} cells, fit=${maxPackagesThatFit}, limit=${settings.maxPackagesPerTrip}) — skipping`);
-        shippingStore.remove(contract.shipment_id);
-        continue;
+      // Skip when recovering from cargo (package already aboard).
+      if (!skipOrigin) {
+        const freeWeight = (bot.cargoMax || 0) - cargoUsedFromInventory(bot);
+        // Each package is PACKAGE_CARGO_SIZE (100) cargo; reserve space for the
+        // target fuel cells on board (getItemSize("fuel_cell") = 3 cargo each).
+        const fuelCellSize = getItemSize("fuel_cell");
+        const reserveSpace = settings.fuelCellsOnBoard * fuelCellSize;
+        const packagesSpace = Math.max(0, freeWeight - reserveSpace);
+        const maxPackagesThatFit = Math.floor(packagesSpace / PACKAGE_CARGO_SIZE);
+        const packageCount = Math.min(settings.maxPackagesPerTrip, maxPackagesThatFit);
+        if (packageCount <= 0) {
+          ctx.log("warn", `Package Hauler: contract ${contract.shipment_id} cannot fit (free=${freeWeight}, fuelCellReserve=${reserveSpace} for ${settings.fuelCellsOnBoard} cells, fit=${maxPackagesThatFit}, limit=${settings.maxPackagesPerTrip}) — skipping`);
+          shippingStore.remove(contract.shipment_id);
+          continue;
+        }
       }
 
       const packageItemId = `package:${contract.package_id}`;
@@ -385,31 +338,34 @@ export const packageHaulerRoutine: Routine = async function* (ctx: RoutineContex
         if (!originDocked || bot.state !== "running") continue;
 
         // ── 7. Accept ─────────────────────────────────────────────
-        yield "accepting";
-        const acceptResp = await bot.exec("spacemolt_shipping.accept", { shipment_id: contract.shipment_id });
-        if (acceptResp.error) {
-          ctx.log("error", `Package Hauler: accept failed for ${contract.shipment_id}: ${acceptResp.error.message}`);
-          shippingStore.remove(contract.shipment_id);
-          continue;
+        // Skip accept when resuming from shipping/active (contract already accepted).
+        if (!alreadyAccepted) {
+          yield "accepting";
+          const acceptResp = await bot.exec("spacemolt_shipping.accept", { shipment_id: contract.shipment_id });
+          if (acceptResp.error) {
+            ctx.log("error", `Package Hauler: accept failed for ${contract.shipment_id}: ${acceptResp.error.message}`);
+            shippingStore.remove(contract.shipment_id);
+            continue;
+          }
+          ctx.log("trade", `Package Hauler: accepted ${contract.shipment_id}`);
+
+          // Persist active contract state for crash/interruption recovery.
+          recordActiveContract(bot.username || "", {
+            shipment_id: contract.shipment_id,
+            package_id: contract.package_id,
+            origin_base_id: contract.origin_base_id,
+            destination_base_id: contract.destination_base_id,
+            status: "accepted",
+            saved_at: Date.now(),
+            deadline_tick: contract.deadline_tick,
+          });
+
+          // Wait for the accept action to settle on the server before withdrawing.
+          // Server mutations need ~10s (1 tick) to settle — otherwise we get
+          // "Another action is already pending (shipping)" or "insufficient_storage".
+          await ctx.sleep(12000);
+          await bot.refreshCargo();
         }
-        ctx.log("trade", `Package Hauler: accepted ${contract.shipment_id}`);
-
-        // Persist active contract state for crash/interruption recovery.
-        recordActiveContract(bot.username || "", {
-          shipment_id: contract.shipment_id,
-          package_id: contract.package_id,
-          origin_base_id: contract.origin_base_id,
-          destination_base_id: contract.destination_base_id,
-          status: "accepted",
-          saved_at: Date.now(),
-          deadline_tick: contract.deadline_tick,
-        });
-
-        // Wait for the accept action to settle on the server before withdrawing.
-        // Server mutations need ~10s (1 tick) to settle — otherwise we get
-        // "Another action is already pending (shipping)" or "insufficient_storage".
-        await ctx.sleep(12000);
-        await bot.refreshCargo();
 
         // ── 8. Withdraw package(s) ────────────────────────────────
         yield "withdrawing";

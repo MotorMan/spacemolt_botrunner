@@ -87,6 +87,9 @@ class ShippingStore {
     let stoppedEarly = false;
     const seen = new Set<string>();
 
+    // Bypass read gate cache so we get live board data.
+    bot.invalidateReads();
+
     for (let page = 1; ; page++) {
       if (bot.state !== "running") break;
       const resp = await bot.exec("spacemolt_shipping.list_all", {
@@ -179,6 +182,8 @@ class ShippingStore {
    * Returns true if the shipment_id appears with status "posted", false otherwise.
    */
   async contractStillPosted(bot: Bot, shipment_id: string): Promise<boolean> {
+    // Bypass the read gate cache so we get live board data, not a stale cached page.
+    bot.invalidateReads();
     const resp = await bot.exec("spacemolt_shipping.list_all", { page: 1, per_page: 1, sort: "reward" });
     if (resp.error) return false;
     const page = resp.result as { shipments?: Array<{ contract: ShippingContract }> } | null;

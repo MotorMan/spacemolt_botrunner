@@ -119,14 +119,18 @@ async function goHomeAndResupply(ctx: RoutineContext, settings: PackageHaulerSet
   if (need > 0) {
     try { await bot.refreshFactionStorage(false, undefined, true); } catch { /* faction storage unavailable */ }
     // Pick ONE fuel cell type only (best available), withdraw direct to cargo.
-    // faction_to_cargo uses storage action=withdraw target=self source=faction
-    // (confirmed direct faction→cargo per index.html:10626).
+    // Verified working command: storage action=withdraw item_id=X quantity=Y target=faction
     for (const id of ["military_fuel_cell", "premium_fuel_cell", "fuel_cell"]) {
       if (need <= 0) break;
       const stock = bot.factionStorage.find((i: CargoItem) => i.itemId === id)?.quantity || 0;
       const qty = Math.min(stock, need);
       if (qty <= 0) continue;
-      const resp = await bot.exec("faction_withdraw_items", { item_id: id, quantity: qty });
+      const resp = await bot.exec("storage", {
+        action: "withdraw",
+        item_id: id,
+        quantity: qty,
+        target: "faction",
+      });
       if (!resp.error) {
         need -= qty;
         await bot.refreshCargo();

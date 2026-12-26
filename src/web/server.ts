@@ -1890,6 +1890,16 @@ if (!this.settings.fuel_service) {
             headers: { "Content-Type": "application/json" },
           });
         }
+        if (url.pathname === "/data/fullPlayerInfo.json") {
+          const playerInfoPath = join(DATA_DIR, "fullPlayerInfo.json");
+          if (existsSync(playerInfoPath)) {
+            return new Response(readFileSync(playerInfoPath, "utf-8"), {
+              headers: { "Content-Type": "application/json" },
+            });
+          } else {
+            return Response.json({ error: "fullPlayerInfo.json not found" }, { status: 404 });
+          }
+        }
         if (url.pathname === "/api/logs/main") {
           // Return persisted main logs (activity, broadcast, system, faction)
           return Response.json({

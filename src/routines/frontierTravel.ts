@@ -571,6 +571,21 @@ export async function travelToSystemSmart(
         await bot.refreshLocation();
         await bot.refreshShipMods();
         if (!bot.hasPathfinderDrive) return false;
+
+        // Never burn a slow 5x-fuel Pathfinder hop when a free jump-gate lane
+        // exists. The local map can lag the server (faction gates not yet in
+        // map.json), so preferServerRoute asks the server directly before we
+        // commit to a Pathfinder crossing.
+        const normalOpts = { ...opts, preferServerRoute: true, allowWormholes: false };
+        const normalReached = await navigateToSystem(ctx, toSysId, normalOpts);
+        if (normalReached) {
+          await bot.refreshLocation();
+          if ((bot.system || "").toLowerCase() === toSysId.toLowerCase()) {
+            ctx.log("travel", `[frontier] Normal jump-gate route from ${candidate} to ${toSysId} — using it instead of a Pathfinder jump`);
+            return true;
+          }
+        }
+
         const candSys = mapStore.getSystem(candidate);
         const bearing = mapStore.calculatePathfinderBearing(candidate, toSysId);
         if (bearing === null) return false;

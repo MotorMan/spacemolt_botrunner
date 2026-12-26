@@ -766,7 +766,12 @@ export async function ensureDocked(
   if (opts?.targetStationId) {
     const stationIdentity = mapStore.resolveStationIdentity(opts.targetStationId);
     const targetSystem = stationIdentity?.systemId;
-    if (targetSystem && targetSystem !== bot.system) {
+    const resolvedPoiId = stationIdentity?.poiId;
+    // Don't navigate away if we're already at the target station POI (e.g.
+    // mobile capital traveled to directly by its POI id).
+    if (resolvedPoiId && bot.poi === resolvedPoiId) {
+      // Already at the target station POI — no navigation needed.
+    } else if (targetSystem && targetSystem !== bot.system) {
       ctx.log("travel", `Target station ${opts.targetStationId} not in current system — traveling to ${targetSystem}...`);
       await navigateToSystem(ctx, targetSystem, {
         fuelThresholdPct: 25,
@@ -794,14 +799,26 @@ export async function ensureDocked(
   // still be able to dock at a station the user told us to go to. We keep
   // respecting the runtime "access denied" set, since an explicitly-denied
   // station can never be docked at this session.
-      if (opts?.targetStationId) {
-    const target = pois.find(p => p.id === opts.targetStationId && isStationPoi(p));
-    if (target && !isStationDenied(target.id)) {
+  if (opts?.targetStationId) {
+    const target = pois.find(p =>
+      isStationPoi(p) &&
+      (p.id === opts.targetStationId || p.base_id === opts.targetStationId) &&
+      !isStationDenied(p.id)
+    );
+    if (target) {
       station = target;
     }
   }
 
   if (!station) {
+    // A specific target station was requested but is not present in this
+    // system. With strictTarget set (home-base returns), never fall back to
+    // a random station — that defeats the purpose of returning to a specific
+    // home station and strands cargo across the galaxy.
+    if (opts?.targetStationId && opts?.strictTarget === true) {
+      ctx.log("error", `Target station ${opts.targetStationId} not found in ${bot.system} — refusing to dock elsewhere (strict target)`);
+      return false;
+    }
     const candidate = findStation(pois, undefined, true);
     station = candidate && !isStationDenied(candidate.id) && !stationBlacklist.has(candidate.id.toLowerCase())
       ? candidate

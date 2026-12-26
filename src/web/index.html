@@ -42806,6 +42806,14 @@ repeaterDesiredFuelCells:
               stats.push(
                 `<span style="color:var(--magenta)">${modCount} mod${modCount !== 1 ? "s" : ""}</span>`,
               );
+            const catShip = catalog?.ships?.[id] || {};
+            const tier = catShip.tier ?? null;
+            const scale = catShip.scale ?? null;
+            if (tier != null || scale != null) {
+              stats.push(
+                `<span style="color:var(--orange)">T${tier != null ? tier : "?"}/S${scale != null ? scale : "?"}</span>`,
+              );
+            }
             const statsHtml =
               stats.length > 0
                 ? `<div class="ssc-stats">${stats.join("")}</div>`

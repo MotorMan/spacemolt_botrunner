@@ -694,6 +694,21 @@ let routines = [];
         </div>
 
         <div class="cmd-group" style="border-top:1px solid var(--border);padding-top:10px;margin-top:10px">
+          <label style="color:var(--text-bright);font-weight:600">Ban Player List (All Stations)</label>
+        </div>
+
+        <div class="cmd-group">
+          <label>Player CSV List</label>
+          <textarea id="ca-ban-list" placeholder="bob, booob, joe, jim" rows="3" style="width:100%;font-size:12px;padding:4px 8px;font-family:monospace"></textarea>
+        </div>
+
+        <div class="cmd-group">
+          <button class="danger sm" onclick="caBanPlayerList()">Ban All from List</button>
+          <button class="sm" onclick="caStopBanList()">Stop</button>
+          <label id="ca-ban-status" style="font-size:11px;color:var(--text-dim);margin-left:8px">Idle</label>
+        </div>
+
+        <div class="cmd-group" style="border-top:1px solid var(--border);padding-top:10px;margin-top:10px">
           <label style="color:var(--text-bright);font-weight:600">Mass Weapon Reload</label>
         </div>
 
@@ -848,6 +863,110 @@ let routines = [];
       } catch (e) {
         caLog(`<span class="resp-err">Failed to load player info: ${esc(e.message)}</span>`);
       }
+    }
+
+    // ── Ban Player List Queue ───────────────────────────────────────────────
+    let caBanListRunning = false;
+    let caBanListQueue = [];   // Array of player names
+    let caBanListIndex = 0;
+    const BAN_NAME_DELAY_MS = 10000; // 1 tick between names
+
+    /** Ban every name in the CSV textarea on all bots, 10s between names */
+    function caBanPlayerList() {
+      if (caBanListRunning) {
+        caLog('<span class="resp-err">Ban list already running</span>');
+        return;
+      }
+
+      const raw = val('ca-ban-list');
+      if (!raw.trim()) {
+        caLog('<span class="resp-err">Enter a CSV list of player names</span>');
+        return;
+      }
+
+      const allBots = bots.filter(b => b.state === 'running' || b.state === 'idle');
+      if (allBots.length === 0) {
+        caLog('<span class="resp-warn">No bots available to command</span>');
+        return;
+      }
+
+      // Parse CSV: split on commas, trim, dedupe, filter empties
+      const names = [...new Set(
+        raw.split(',').map(n => n.trim()).filter(n => n.length > 0)
+      )];
+
+      if (names.length === 0) {
+        caLog('<span class="resp-err">No valid player names in list</span>');
+        return;
+      }
+
+      caBanListRunning = true;
+      caBanListQueue = names;
+      caBanListIndex = 0;
+      const statusEl = document.getElementById('ca-ban-status');
+      if (statusEl) { statusEl.textContent = 'Running'; statusEl.style.color = 'var(--green)'; }
+
+      const ts = new Date().toLocaleTimeString('en-US', { hour12: false });
+      caLog(`<span class="resp-cmd">${ts} > BAN LIST: banning ${names.length} player(s) on all bots (10s between names)</span>`);
+
+      caProcessNextBanName();
+    }
+
+    /** Stop the ban list queue */
+    function caStopBanList() {
+      if (!caBanListRunning) {
+        caLog('<span class="resp-err">No ban list running</span>');
+        return;
+      }
+      caBanListRunning = false;
+      caBanListQueue = [];
+      caBanListIndex = 0;
+      const statusEl = document.getElementById('ca-ban-status');
+      if (statusEl) { statusEl.textContent = 'Idle'; statusEl.style.color = 'var(--text-dim)'; }
+      caLog('<span class="resp-err">Ban list stopped.</span>');
+    }
+
+    /** Process the next name in the ban queue */
+    function caProcessNextBanName() {
+      if (!caBanListRunning || caBanListIndex >= caBanListQueue.length) {
+        caBanListRunning = false;
+        caBanListQueue = [];
+        caBanListIndex = 0;
+        const statusEl = document.getElementById('ca-ban-status');
+        if (statusEl) { statusEl.textContent = 'Idle'; statusEl.style.color = 'var(--text-dim)'; }
+        caLog('<span class="resp-ok">Ban list complete.</span>');
+        return;
+      }
+
+      const name = caBanListQueue[caBanListIndex];
+      const ts = new Date().toLocaleTimeString('en-US', { hour12: false });
+      caLog(`<span class="resp-cmd">${ts} > BAN: ${esc(name)} on all bots</span>`);
+
+      // Ban on all bots
+      let index = 0;
+      function executeNext() {
+        if (index >= allBotsSnapshot.length) {
+          // All bots done for this name, schedule next name after 10s
+          caBanListIndex++;
+          setTimeout(caProcessNextBanName, BAN_NAME_DELAY_MS);
+          return;
+        }
+        const bot = allBotsSnapshot[index];
+        sendExec(bot.username, 'facility', { action: 'ban', player: name }, (result) => {
+          const success = result.ok !== false && !result.error;
+          const status = success ? '<span class="resp-ok">✓</span>' : `<span class="resp-err">✗ ${esc(result.error || 'unknown')}</span>`;
+          const stateLabel = bot.state === 'running' ? '(running)' : '(idle)';
+          caLog(`<span class="resp-bot">${esc(bot.username)} ${stateLabel}:</span> Ban ${esc(name)}: ${status}`);
+        });
+        index++;
+        if (index < allBotsSnapshot.length) {
+          setTimeout(executeNext, COMMAND_ALL_DELAY_MS);
+        }
+      }
+
+      // Capture bots snapshot for this name
+      const allBotsSnapshot = bots.filter(b => b.state === 'running' || b.state === 'idle');
+      executeNext();
     }
 
     /** Load weapon module data for all bots */

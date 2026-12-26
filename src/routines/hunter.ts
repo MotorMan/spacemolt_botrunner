@@ -8498,6 +8498,7 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
   const { bot } = ctx;
 
   await bot.refreshLocation();
+  await ensureHunterCoordListener(bot.username);
 
   const startSettings = getHunterSettings(bot.username);
   const ambushSystem = startSettings.ambushSystem;
@@ -8889,22 +8890,73 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
             if (nowMs - lastMs < ALERT_RESPONSE_COOLDOWN_MS) continue;
             ctx.log("debug", `[DEBUG] POI Ambush ${bot.username} RECEIVED help request from ${msg.sender}: system=${parsedSys} poi=${parsedPoi} (meta.system=${sys} meta.poi=${poi})`);
             assistPoi = parsedPoi;
-            respondedAlerts.set(key, nowMs);
             break;
           }
-          if (assistPoi) {
-            ctx.log("combat", `[DEBUG] POI Ambush ${bot.username} responding to help request at ${assistPoi} — moving to assist`);
-            const travelResp = await bot.exec("travel", { target_poi: assistPoi });
-            if (travelResp.error && !travelResp.error.message.includes("already")) {
-              ctx.log("error", `POI Ambush: travel to assist POI ${assistPoi} failed: ${travelResp.error.message}`);
-            } else {
-              bot.poi = assistPoi;
-              bot.clearObservationState();
+        if (assistPoi) {
+          ctx.log("combat", `[DEBUG] POI Ambush ${bot.username} responding to help request at ${assistPoi} — moving to assist`);
+          const travelResp = await bot.exec("travel", { target_poi: assistPoi });
+          if (travelResp.error && !travelResp.error.message.includes("already")) {
+            ctx.log("error", `POI Ambush: travel to assist POI ${assistPoi} failed: ${travelResp.error.message}`);
+          } else {
+            bot.poi = assistPoi;
+            bot.clearObservationState();
+            const key = `${assistPoi}`;
+            const lastMs = respondedAlerts.get(key) ?? 0;
+            if (nowMs - lastMs >= ALERT_RESPONSE_COOLDOWN_MS) {
+              respondedAlerts.set(key, nowMs);
+              await checkAndHandleExistingBattle(ctx, settings);
+              await goToSafePoi();
+              standbyLogged = false;
+              continue;
             }
-            await checkAndHandleExistingBattle(ctx, settings);
-            await goToSafePoi();
-            standbyLogged = false;
-            continue;
+          }
+        }
+        }
+
+        // Coord-request assistance: drain pending hunter-assist / help-request
+        // coordination messages captured in real time by ensureHunterCoordListener.
+        // Handles cross-POI help requests (same system, different POI) by
+        // traveling to the request's POI to join the fight.
+        {
+          const queue = coordRequests.get(bot.username);
+          if (queue && queue.length > 0) {
+            const handled = coordHandled.get(bot.username)!;
+            const pending = queue.splice(0, queue.length);
+            const nowMs = Date.now();
+            let assisted = false;
+            for (const req of pending) {
+              if (bot.state !== "running") break;
+              const key = `${req.targetId}|${req.sender}`;
+              if (req.sender === bot.username || handled.has(key)) continue;
+              // Only same-system requests are actionable from the safe POI.
+              if (req.system.toLowerCase() !== (bot.system || "").toLowerCase()) continue;
+              if (!req.poi || req.poi.toLowerCase() === (bot.poi || "").toLowerCase()) continue;
+              const alertKey = `${req.system}/${req.poi}`;
+              const lastMs = respondedAlerts.get(alertKey) ?? 0;
+              if (nowMs - lastMs < ALERT_RESPONSE_COOLDOWN_MS) continue;
+              const already = await getBattleStatus(ctx);
+              if (already) {
+                handled.add(key);
+                continue; // already in a battle
+              }
+              ctx.log("combat", `[DEBUG] POI Ambush ${bot.username} responding to coord help request at ${req.poi} — moving to assist`);
+              respondedAlerts.set(alertKey, nowMs);
+              handled.add(key);
+              const travelResp = await bot.exec("travel", { target_poi: req.poi });
+              if (travelResp.error && !travelResp.error.message.includes("already")) {
+                ctx.log("error", `POI Ambush: travel to coord assist POI ${req.poi} failed: ${travelResp.error.message}`);
+                respondedAlerts.delete(alertKey); // allow retry on next loop
+              } else {
+                bot.poi = req.poi;
+                bot.clearObservationState();
+                await checkAndHandleExistingBattle(ctx, settings);
+                await goToSafePoi();
+                standbyLogged = false;
+                assisted = true;
+                break;
+              }
+            }
+            if (assisted) continue;
           }
         }
 

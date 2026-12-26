@@ -867,7 +867,6 @@ let routines = [];
 
     // ── Ban Player List Queue ───────────────────────────────────────────────
     let caBanListRunning = false;
-    let caBanListQueue = [];   // Array of player names
     const BAN_NAME_DELAY_MS = 10000; // 1 tick between names
 
     /** Wrap sendExec in a promise so we can await per-bot completion. */
@@ -877,25 +876,26 @@ let routines = [];
       });
     }
 
-    /** Ban one player name on every running/idle bot, with COMMAND_ALL_DELAY_MS between bots. */
+    /** Ban one player name on every running/idle bot (all at once, COMMAND_ALL_DELAY_MS between bots). */
     async function caBanNameOnAllBots(name, allBots) {
-      for (const bot of allBots) {
-        if (!caBanListRunning) return;
-        const ts = new Date().toLocaleTimeString('en-US', { hour12: false });
-        caLog(`<span class="resp-cmd">${ts} > BAN: ${esc(name)} on ${esc(bot.username)}</span>`);
-        try {
-          const result = await sendExecPromise(bot.username, 'facility', { action: 'ban', player: name });
+      let index = 0;
+      function sendNext() {
+        if (index >= allBots.length) return;
+        const bot = allBots[index];
+        sendExecPromise(bot.username, 'facility', { action: 'ban', player: name }).then((result) => {
           const success = result.ok !== false && !result.error;
           const status = success ? '<span class="resp-ok">✓</span>' : `<span class="resp-err">✗ ${esc(result.error || 'unknown')}</span>`;
           const stateLabel = bot.state === 'running' ? '(running)' : '(idle)';
           caLog(`<span class="resp-bot">${esc(bot.username)} ${stateLabel}:</span> Ban ${esc(name)}: ${status}`);
-        } catch (e) {
-          caLog(`<span class="resp-bot">${esc(bot.username)}:</span> Ban ${esc(name)}: <span class="resp-err">✗ ${esc(String(e.message || e))}</span>`);
+        });
+        index++;
+        if (index < allBots.length) {
+          setTimeout(sendNext, COMMAND_ALL_DELAY_MS);
         }
-        if (bot !== allBots[allBots.length - 1]) {
-          await new Promise((r) => setTimeout(r, COMMAND_ALL_DELAY_MS));
-        }
-      }
+      };
+      sendNext();
+      // Wait until the last scheduled send completes (best-effort: delay covers all bots)
+      await new Promise((r) => setTimeout(r, allBots.length * COMMAND_ALL_DELAY_MS + 500));
     }
 
     /** Ban every name in the CSV textarea on all bots, 10s between names. */
@@ -928,7 +928,6 @@ let routines = [];
       }
 
       caBanListRunning = true;
-      caBanListQueue = names;
       const statusEl = document.getElementById('ca-ban-status');
       if (statusEl) { statusEl.textContent = 'Running'; statusEl.style.color = 'var(--green)'; }
 
@@ -938,7 +937,7 @@ let routines = [];
       for (let i = 0; i < names.length && caBanListRunning; i++) {
         const name = names[i];
         const nts = new Date().toLocaleTimeString('en-US', { hour12: false });
-        caLog(`<span class="resp-cmd">${nts} > BAN LIST: ${i + 1}/${names.length} ${esc(name)}</span>`);
+        caLog(`<span class="resp-cmd">${nts} > BAN LIST: ${i + 1}/${names.length} ${esc(name)} → all bots</span>`);
         await caBanNameOnAllBots(name, allBots);
 
         if (caBanListRunning && i < names.length - 1) {
@@ -947,7 +946,6 @@ let routines = [];
       }
 
       caBanListRunning = false;
-      caBanListQueue = [];
       if (statusEl) { statusEl.textContent = 'Idle'; statusEl.style.color = 'var(--text-dim)'; }
       caLog('<span class="resp-ok">Ban list complete.</span>');
     }
@@ -959,7 +957,6 @@ let routines = [];
         return;
       }
       caBanListRunning = false;
-      caBanListQueue = [];
       const statusEl = document.getElementById('ca-ban-status');
       if (statusEl) { statusEl.textContent = 'Idle'; statusEl.style.color = 'var(--text-dim)'; }
       caLog('<span class="resp-err">Ban list stopped.</span>');

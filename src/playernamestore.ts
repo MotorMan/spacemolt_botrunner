@@ -40,6 +40,12 @@ export interface EntityDetail {
   poi: string;
   normalized: string;
   shipHistory?: ShipHistoryEntry[];
+  /** Past names this player held before their current name (oldest first, excludes current). */
+  nameHistory?: string[];
+  /** True when this player (by player_id/UUID) has renamed at least once. */
+  renamed?: boolean;
+  /** Total number of times this player has renamed. */
+  renameCount?: number;
 }
 
 /**
@@ -75,6 +81,8 @@ export class PlayerNameStore {
   private _fullInfoDirty = false;
   private _namesDirty = false;
   private _persistTimer: ReturnType<typeof setInterval> | null = null;
+  /** player_id / UUID -> normalized name of the current name record for that player. */
+  private idToNormalized = new Map<string, string>();
 
   // Full detail tracking
   private fullPlayerInfo: FullPlayerInfoData = {
@@ -155,6 +163,19 @@ export class PlayerNameStore {
         counts: { players: 0, pirates: 0, empire_npcs: 0 },
       };
       this.writeFullPlayerInfo();
+    }
+    this.buildIdIndex();
+  }
+
+  /** Rebuild the player_id -> normalized-name index from the loaded full player info. */
+  private buildIdIndex(): void {
+    this.idToNormalized.clear();
+    for (const category of ["players", "pirates", "empire_npcs"] as const) {
+      for (const entity of Object.values(this.fullPlayerInfo[category])) {
+        if (entity.id) {
+          this.idToNormalized.set(entity.id, entity.normalized);
+        }
+      }
     }
   }
 
@@ -358,10 +379,33 @@ export class PlayerNameStore {
       entity.system = system || entity.system;
       entity.poi = poi || entity.poi;
       if (id) entity.id = id;
+      if (id) this.idToNormalized.set(id, normalized);
       entity.shipName = shipName || entity.shipName;
       entity.lastSeen = now;
     } else {
-      const firstSeen = isNew ? now : this.fullPlayerInfo.players[normalized]?.firstSeen || now;
+      // Brand-new name seen. It is either a brand-new player, or a rename of an
+      // existing player (same player_id/UUID, different name). Detect the latter
+      // via the id index so we can track name history and renames.
+      let nameHistory: string[] | undefined;
+      let renamed = false;
+      let renameCount = 0;
+
+      if (id && this.idToNormalized.has(id)) {
+        const prevNormalized = this.idToNormalized.get(id);
+        if (prevNormalized && prevNormalized !== normalized) {
+          const oldEnt = this.fullPlayerInfo.players[prevNormalized];
+          if (oldEnt) {
+            nameHistory = [...(oldEnt.nameHistory ?? []), oldEnt.name];
+            renamed = true;
+            renameCount = (oldEnt.renameCount ?? 0) + 1;
+            // Mark the old name record as renamed away from
+            oldEnt.renamed = true;
+            oldEnt.renameCount = renameCount;
+          }
+        }
+      }
+
+      const firstSeen = this.fullPlayerInfo.players[normalized]?.firstSeen || now;
       this.fullPlayerInfo.players[normalized] = {
         name: name,
         type: "player",
@@ -374,7 +418,11 @@ export class PlayerNameStore {
         system: system,
         poi: poi,
         normalized: normalized,
+        ...(nameHistory ? { nameHistory } : {}),
+        ...(renamed ? { renamed } : {}),
+        ...(renameCount ? { renameCount } : {}),
       };
+      if (id) this.idToNormalized.set(id, normalized);
     }
 
     // Check if we already have this name (case-insensitive, normalized)
@@ -638,11 +686,23 @@ export class PlayerNameStore {
 
   /**
     * Get detailed information for an entity by its ID (player_id / pirate_id / npc id).
-    * Searches players, pirates, and empire_npcs. Returns EntityDetail or null.
+    * Prefers the current name record for the id (relevant after a rename), then falls
+    * back to scanning every record. Returns EntityDetail or null.
     */
   getEntityDetailById(id: string): EntityDetail | null {
     this.ensureLoaded();
     if (!id) return null;
+    // Prefer the current-name entity for this id (the one idToNormalized points at)
+    const currentNormalized = this.idToNormalized.get(id);
+    if (currentNormalized) {
+      for (const category of ["players", "pirates", "empire_npcs"] as const) {
+        const entity = this.fullPlayerInfo[category][currentNormalized];
+        if (entity && entity.id === id) {
+          return entity;
+        }
+      }
+    }
+    // Fallback: scan every record (covers pre-index data and id collisions)
     for (const category of ["players", "pirates", "empire_npcs"] as const) {
       for (const entity of Object.values(this.fullPlayerInfo[category])) {
         if (entity.id === id) {
@@ -651,6 +711,28 @@ export class PlayerNameStore {
       }
     }
     return null;
+  }
+
+  /**
+   * Get rename tracking info for a player by UUID (player_id).
+   * Returns the current name, the list of past names (oldest first), whether they
+   * have renamed, and the total rename count. Returns null if the id is unknown.
+   */
+  getPlayerRenameInfo(id: string): {
+    currentName: string | null;
+    nameHistory: string[];
+    renamed: boolean;
+    renameCount: number;
+  } | null {
+    this.ensureLoaded();
+    const detail = this.getEntityDetailById(id);
+    if (!detail) return null;
+    return {
+      currentName: detail.name,
+      nameHistory: detail.nameHistory ?? [],
+      renamed: !!detail.renamed,
+      renameCount: detail.renameCount ?? 0,
+    };
   }
 
   /**

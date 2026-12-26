@@ -683,6 +683,17 @@ let routines = [];
         </div>
 
         <div class="cmd-group" style="border-top:1px solid var(--border);padding-top:10px;margin-top:10px">
+          <label style="color:var(--text-bright);font-weight:600">Faction Player Dump (Hunter PvP List)</label>
+        </div>
+
+        <div class="cmd-group">
+          <label>Faction Tag (4 letters)</label>
+          <input type="text" id="ca-faction-tag" placeholder="e.g. PRME" maxlength="4" style="width:90px;font-size:12px;padding:4px 8px">
+          <button class="primary sm" onclick="caFactionPlayerList()">Dump CSV to Log</button>
+          <label style="font-size:11px;color:var(--text-dim)">Reads /data/fullPlayerInfo.json and writes a CSV of player names ever seen in that faction</label>
+        </div>
+
+        <div class="cmd-group" style="border-top:1px solid var(--border);padding-top:10px;margin-top:10px">
           <label style="color:var(--text-bright);font-weight:600">Mass Weapon Reload</label>
         </div>
 
@@ -804,6 +815,39 @@ let routines = [];
         }
       }
       caExec(cmd, params);
+    }
+
+    /** Dump all player names ever seen in a faction to the log as CSV */
+    async function caFactionPlayerList() {
+      const tag = val('ca-faction-tag').trim().toUpperCase();
+      if (!tag) {
+        caLog('<span class="resp-err">Enter a faction tag (4 letters)</span>');
+        return;
+      }
+      const ts = new Date().toLocaleTimeString('en-US', { hour12: false });
+      caLog(`<span class="resp-cmd">${ts} > FACTION: scanning /data/fullPlayerInfo.json for tag ${esc(tag)}</span>`);
+      try {
+        const res = await fetch('/data/fullPlayerInfo.json');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const players = data && data.players ? data.players : {};
+        const names = new Set();
+        for (const pid in players) {
+          const p = players[pid];
+          if (p && p.faction && String(p.faction).toUpperCase() === tag && p.name) {
+            names.add(p.name);
+          }
+        }
+        const list = [...names].sort().join(', ');
+        if (list) {
+          caLog(`<span class="resp-ok">Faction ${esc(tag)}: ${names.size} player(s) found</span>`);
+          caLog(`<span class="resp-info">${esc(list)}</span>`);
+        } else {
+          caLog(`<span class="resp-warn">No players seen in faction ${esc(tag)}</span>`);
+        }
+      } catch (e) {
+        caLog(`<span class="resp-err">Failed to load player info: ${esc(e.message)}</span>`);
+      }
     }
 
     /** Load weapon module data for all bots */

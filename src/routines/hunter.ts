@@ -1848,6 +1848,8 @@ function resolveSystemId(ref: string): string | null {
 const ALERT_RESPONSE_COOLDOWN_MS = 5 * 60 * 1000;
 /** Ignore faction alerts older than this (seconds, if API returns Unix time). */
 const ALERT_STALENESS_SECS = 5 * 60;
+/** Throttle the "skipping stale ... alert" debug log so it doesn't scroll-spam the console. */
+const STALE_ALERT_LOG_MS = 30 * 1000;
 
 /** Map<systemId, lastRespondedTimestamp> â€” persists across loop iterations. */
 const respondedAlerts = new Map<string, number>();
@@ -8578,6 +8580,7 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
   let lastProbe = 0;
   let lastFuelCheck = 0;
   let lastSupplyCheck = 0;
+  let lastStaleAlertLog = 0;
   let standbyLogged = false;
   let emptyResupplyDone = false;
   let ignoredBattleId = "";
@@ -8862,7 +8865,10 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
             if (!content.includes("[HELP REQUEST]")) continue;
             const ts = (msg.timestamp as number) || 0;
             if (ts > 0 && nowMs - ts > ALERT_STALENESS_SECS * 1000) {
-              ctx.log("debug", `[DEBUG] POI Ambush ${bot.username} skipping stale help request from ${msg.sender} (age=${Math.round((nowMs - ts)/1000)}s)`);
+              if (nowMs - lastStaleAlertLog >= STALE_ALERT_LOG_MS) {
+                lastStaleAlertLog = nowMs;
+                ctx.log("debug", `[DEBUG] POI Ambush ${bot.username} skipping stale help request from ${msg.sender} (age=${Math.round((nowMs - ts)/1000)}s)`);
+              }
               continue;
             }
             // Prefer metadata (structured, reliable) over content parsing
@@ -8972,7 +8978,10 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
             if (!content.includes("[REPEATER ANNOUNCEMENT]")) continue;
             const ts = (msg.timestamp as number) || 0;
             if (ts > 0 && nowMs - ts > ALERT_STALENESS_SECS * 1000) {
-              ctx.log("debug", `[DEBUG] POI Ambush ${bot.username} skipping stale repeater announcement from ${msg.sender} (age=${Math.round((nowMs - ts)/1000)}s)`);
+              if (nowMs - lastStaleAlertLog >= STALE_ALERT_LOG_MS) {
+                lastStaleAlertLog = nowMs;
+                ctx.log("debug", `[DEBUG] POI Ambush ${bot.username} skipping stale repeater announcement from ${msg.sender} (age=${Math.round((nowMs - ts)/1000)}s)`);
+              }
               continue;
             }
             const meta = (msg.metadata as Record<string, unknown> | undefined) || {};

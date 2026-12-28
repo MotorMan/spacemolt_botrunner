@@ -410,6 +410,24 @@ export async function executePathfinderJumpToBearing(
 
   endTick = await bot.pollCurrentTick();
 
+  // Wait for the server to actually report the new position. A single
+  // refreshStatus() can return stale data if the position-changed push
+  // hasn't arrived yet, leaving the bot thinking it's still at origin.
+  let settledSystem = bot.system;
+  const settleDeadline = Date.now() + 30_000;
+  while (bot.state === "running" && Date.now() < settleDeadline && settledSystem === originSystem) {
+    await ctx.sleep(1000);
+    if (bot.state !== "running") break;
+    await bot.refreshStatus();
+    settledSystem = bot.system;
+  }
+
+  if (settledSystem === originSystem) {
+    ctx.log("warn", `Pathfinder jump at bearing ${formatBearing(bearing, 2)}° — position did not update after wait, using last known system`);
+  } else {
+    ctx.log("debug", `Position settled: ${originSystem} -> ${settledSystem}`);
+  }
+
   if (bot.state !== "running") {
     ctx.log("system", "Pathfinder jump aborted — bot stopped");
     // Re-enable cloak if we disabled it
@@ -440,7 +458,7 @@ export async function executePathfinderJumpToBearing(
   // Re-enable cloak if we disabled it for the jump
   if (wasCloaked) {
     ctx.log("travel", "Re-enabling cloak after pathfinder jump...");
-    const recloakResp = await bot.exec("cloak", { state: "on" });
+    const recloakResp = await bot.exec("cloak", { enable: true });
     if (recloakResp.error) {
       ctx.log("warn", `Failed to re-enable cloak: ${recloakResp.error.message}`);
     } else {

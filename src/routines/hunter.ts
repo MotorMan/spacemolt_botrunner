@@ -9757,24 +9757,29 @@ export async function ensureHunterResupply(ctx: RoutineContext): Promise<void> {
   await bot.refreshLocation();
   await bot.refreshCargo();
 
+  // Determine which ammo types this hunter's weapons actually use, so we only
+  // protect (keep) those and dump unwanted/legacy ammo that's clogging the hold.
+  const weapons = await getWeaponModules(ctx);
+  const neededAmmoIds = new Set<string>();
+  const ammoIndex = catalogStore.getAmmoTypeIndex();
+  for (const w of weapons) {
+    if (w.ammoType && w.ammoType !== "none") {
+      for (const id of (ammoIndex[w.ammoType] || [])) {
+        neededAmmoIds.add(id.toLowerCase());
+      }
+    }
+  }
+
   // Deposit any extra loot so user can see what was brought home.
   // When disableResupply is enabled, deposit EVERYTHING so the bot undocks
   // with an empty cargo hold (suicide / no-return runs).
-  // Build a set of all known ammo item IDs from the catalog so we never
-  // accidentally deposit ammo during the loot-cleanup phase below.
-  const allAmmoIds = new Set<string>();
-  const ammoIndex = catalogStore.getAmmoTypeIndex();
-  for (const ids of Object.values(ammoIndex)) {
-    for (const id of ids) allAmmoIds.add(id.toLowerCase());
-  }
-
   for (const item of [...bot.inventory]) {
     if (item.quantity <= 0) continue;
 
     if (!hs.disableResupply) {
       const id = item.itemId.toLowerCase();
       const isProtected =
-        allAmmoIds.has(id) ||
+        neededAmmoIds.has(id) ||
         id.includes("cell_pack") ||
         id.includes("plasma_cell") ||
         id.includes("fuel_cell") ||
@@ -9817,7 +9822,6 @@ export async function ensureHunterResupply(ctx: RoutineContext): Promise<void> {
     .reduce((sum, i) => sum + (i.quantity || 0), 0);
 
   // 1. Ammo resupply - handle ALL ammo types needed by all weapons
-  const weapons = await getWeaponModules(ctx);
   ctx.log("debug", `Hunter resupply: detected ${weapons.length} weapons`);
 
   for (const w of weapons) {

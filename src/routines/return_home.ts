@@ -564,15 +564,17 @@ export const returnHomeRoutine: Routine = async function* (ctx: RoutineContext) 
   let targetStation = null;
   
   if (homeStation) {
-    // Look for specific home station
-    targetStation = pois.find(p => p.id === homeStation && isStationPoi(p));
+    // Look for specific home station — match by POI id OR base id (mobile
+    // stations like mobile_capital/frontier_station are known by base_id).
+    targetStation = pois.find(p =>
+      isStationPoi(p) && (p.id === homeStation || p.base_id === homeStation)
+    );
     if (!targetStation) {
-      ctx.log("error", `Home station "${homeStation}" not found in ${homeSystem} — finding alternative`);
+      ctx.log("error", `Home station "${homeStation}" not found in ${homeSystem} — refusing to dock at an alternate`);
+      return; // Cancel routine — do NOT fall back to a random station
     }
-  }
-
-  // Fallback: any station in the system
-  if (!targetStation) {
+  } else {
+    // Fallback: any station in the system (only when no specific home station configured)
     targetStation = findStation(pois);
   }
 

@@ -30,6 +30,8 @@ import type {
   MarketQueryRequest,
   MarketQueryResponse,
   MarketQueryResult,
+  PassengerQueryRequest,
+  PassengerQueryResult,
   WildlifeDeltaPayload,
 } from "./client_sync_types.js";
 import { wildlifeStore, type SystemWildlife, type WildlifeFullData } from "./wildlivestore.js";
@@ -50,6 +52,8 @@ export type {
   MarketQueryRequest,
   MarketQueryResponse,
   MarketQueryResult,
+  PassengerQueryRequest,
+  PassengerQueryResult,
   WildlifeDeltaPayload,
 } from "./client_sync_types.js";
 export type { SystemWildlife, WildlifeFullData } from "./wildlivestore.js";
@@ -601,6 +605,32 @@ export class ClientSyncMaster {
       return result;
     } catch {
       return { ok: false, results: [], error: `Failed to reach market client ${target.clientId}` };
+    }
+  }
+
+  public async handlePassengerQuery(query: PassengerQueryRequest, requestingClientId?: string): Promise<PassengerQueryResult> {
+    const passengerClients: { clientId: string; client: RegisteredClient }[] = [];
+    for (const [cid, c] of this.clients) {
+      if (c.hasMarketData && c.selfUrl) {
+        passengerClients.push({ clientId: cid, client: c });
+      }
+    }
+    if (passengerClients.length === 0) {
+      return { ok: false, systemId: query.systemId, stationId: query.stationId, results: [], count: 0, error: "No client with passenger data available" };
+    }
+    if (passengerClients.length > 1) {
+      this.log(`Passenger query forwarded to first of ${passengerClients.length} clients`);
+    }
+    const target = passengerClients[0];
+    const targetUrl = target.client.selfUrl as string;
+    try {
+      const result = await Promise.race([
+        peerRequest(targetUrl, "/api/client-sync/passenger-query-handler", this.apiKey, this.password || "", undefined, query),
+        new Promise<PassengerQueryResult>((resolve) => setTimeout(() => resolve({ ok: false, systemId: query.systemId, stationId: query.stationId, results: [], count: 0, error: "Passenger client timed out" }), 10000)),
+      ]) as PassengerQueryResult;
+      return result;
+    } catch {
+      return { ok: false, systemId: query.systemId, stationId: query.stationId, results: [], count: 0, error: `Failed to reach passenger client ${target.clientId}` };
     }
   }
 

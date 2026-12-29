@@ -173,7 +173,8 @@ export type SyncEventType =
   | "coordination"
   | "civilianTransport"
   | "rescue"
-  | "wildlife";
+  | "wildlife"
+  | "passenger";
 
 export interface SyncHookContext {
   enabled: boolean;
@@ -248,6 +249,51 @@ export interface MarketQueryResult {
    *  no reachable remote market client), `remote` = another connected client
    *  via the sync master. Purely diagnostic — the payload is identical. */
   source?: "local" | "remote";
+}
+
+/**
+ * A low-bandwidth live-passenger query: one client asks another (via the
+ * sync master) for the passengers waiting at a given station, and the
+ * data-holding client answers from its livePassengers.json roster (populated
+ * by its market routine's station scans). The CT routine uses this to find
+ * passengers at stations it hasn't visited itself, without docking at each
+ * one to call list_station_passengers.
+ */
+export interface PassengerQueryRequest {
+  /** System id of the station to query. */
+  systemId: string;
+  /** Station POI id to query. */
+  stationId: string;
+}
+
+/** A single live-passenger result returned by the data-holding client. */
+export interface PassengerQueryResponse {
+  ok: boolean;
+  citizenId: string;
+  name: string;
+  accommodationClass: "economy" | "business" | "first";
+  citizenship: string;
+  destination: string;
+  destinationName: string;
+  destinationSystem?: string;
+  fare: number;
+  bio?: string;
+  lastSeen?: string;
+  error?: string;
+}
+
+/** Wrapper for a passenger query result. */
+export interface PassengerQueryResult {
+  ok: boolean;
+  systemId: string;
+  stationId: string;
+  results: PassengerQueryResponse[];
+  count: number;
+  /** Where the answer came from: `local` = this client's own
+   *  data/livePassengers.json, `remote` = another connected client via the
+   *  sync master. */
+  source?: "local" | "remote";
+  error?: string;
 }
 
 /**

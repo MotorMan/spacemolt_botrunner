@@ -15,9 +15,9 @@ import { getFacilityTransferLoadouts, saveFacilityTransferLoadout, deleteFacilit
 import { playerNameStore } from "../playernamestore.js";
 import { wildlifeStore, type WildlifeFullData, type SystemWildlife } from "../wildlivestore.js";
 import { repeaterStore, type RepeaterFullData } from "../repeaterstore.js";
-import { ClientSyncMaster, type RegisteredClient, type PoiPayload, type MarketPayload, type CoordinationPayload, type PlayerNamePayload, type PassengerPayload, type BotStatusPush, type HelloResponse, type MarketQueryRequest, type MarketQueryResult } from "../client_sync_master.js";
+import { ClientSyncMaster, type RegisteredClient, type PoiPayload, type MarketPayload, type CoordinationPayload, type PlayerNamePayload, type PassengerPayload, type BotStatusPush, type HelloResponse, type MarketQueryRequest, type MarketQueryResult, type PassengerQueryRequest, type PassengerQueryResult } from "../client_sync_master.js";
 import { listSyncedFiles, readSyncedFile, mergeIntoFile, seedIntoFile, isPathSynced, type FileEntry } from "../client_sync_files.js";
-import { configureSync, onPlayerNameUpdate, onCoordinationUpdate, onCivilianTransportUpdate, onRescueUpdate, setMarketQueryFn, setPushFn, resolveMarketSource } from "../client_sync_hooks.js";
+import { configureSync, onPlayerNameUpdate, onCoordinationUpdate, onCivilianTransportUpdate, onRescueUpdate, setMarketQueryFn, setPassengerQueryFn, setPushFn, resolveMarketSource, queryRemotePassengers } from "../client_sync_hooks.js";
 import { queryLocalMarket, getLocalMarketStatus } from "../market_local_source.js";
 import { marketDetailsStore } from "../marketdetailsstore.js";
 import { priceOverridesStore } from "../priceoverrides.js";
@@ -207,6 +207,30 @@ export { loadSettings, saveSettings };
 
 export async function handleMarketQueryHandler(query: MarketQueryRequest): Promise<MarketQueryResult> {
   return queryLocalMarket(query);
+}
+
+export async function handlePassengerQueryHandler(query: PassengerQueryRequest): Promise<PassengerQueryResult> {
+  const { livePassengers } = await import("../livePassengers.js");
+  const at = livePassengers.getAtStation(query.systemId, query.stationId);
+  return {
+    ok: true,
+    systemId: query.systemId,
+    stationId: query.stationId,
+    results: at.map(p => ({
+      ok: true,
+      citizenId: p.citizenId,
+      name: p.name,
+      accommodationClass: p.accommodationClass,
+      citizenship: p.citizenship,
+      destination: p.destination,
+      destinationName: p.destinationName,
+      destinationSystem: p.destinationSystem,
+      fare: p.fare,
+      bio: p.bio,
+      lastSeen: p.lastSeen,
+    })),
+    count: at.length,
+  };
 }
 
 // The WebServer keeps an in-memory copy of settings (`this.settings`) that most
@@ -2874,6 +2898,19 @@ if (!this.settings.fuel_service) {
           if (url.pathname === "/api/client-sync/market-query-handler" && req.method === "POST") {
             const body = await req.json() as MarketQueryRequest;
             const result = await handleMarketQueryHandler(body);
+            return Response.json(result, { headers: cors });
+          }
+          if (url.pathname === "/api/client-sync/passenger-query" && req.method === "POST") {
+            if (!this.syncMaster || this.syncMaster.getMode() !== "master") {
+              return Response.json({ ok: false, error: "Not in master mode" }, { headers: cors });
+            }
+            const body = await req.json() as PassengerQueryRequest;
+            const result = await this.syncMaster.handlePassengerQuery(body);
+            return Response.json(result, { headers: cors });
+          }
+          if (url.pathname === "/api/client-sync/passenger-query-handler" && req.method === "POST") {
+            const body = await req.json() as PassengerQueryRequest;
+            const result = await handlePassengerQueryHandler(body);
             return Response.json(result, { headers: cors });
           }
           // Diagnostics: which market data source is this client actually using

@@ -30,7 +30,7 @@ import { getEffectiveSystemBlacklist, getStationBlacklist } from "../web/server.
 import { civilianStore, CivilianPassenger } from "../civilianstore.js";
 import { catalogStore } from "../catalogstore.js";
 import { extractShipModules, moduleHaystack } from "../shipmodules.js";
-import { onCivilianTransportUpdate } from "../client_sync_hooks.js";
+import { onCivilianTransportUpdate, queryRemotePassengers } from "../client_sync_hooks.js";
 import { passengersLounge, LoungePassenger, PassengersLoungeStore } from "../passengersLounge.js";
 import { livePassengers } from "../livePassengers.js";
 import { executePathfinderJumpToBearing } from "./pathfinder.js";
@@ -1352,6 +1352,28 @@ async function fetchStationPassengers(
       };
     }
   }
+
+  // Try the client-connect link: ask other connected clients' market routines
+  // for their live-passenger roster at this station. This lets the CT routine
+  // find passengers at stations it hasn't visited itself, without docking at
+  // each one to call list_station_passengers.
+  const remote = await queryRemotePassengers({ systemId, stationId });
+  if (remote.ok && remote.results && remote.results.length > 0) {
+    const waiting: StationPassenger[] = remote.results.map(p => ({
+      citizen_id: p.citizenId,
+      name: p.name,
+      class: p.accommodationClass,
+      citizenship: p.citizenship,
+      destination: p.destination,
+      destination_name: p.destinationName,
+      destination_system: p.destinationSystem,
+      bio: p.bio,
+      estimated_fare: p.fare,
+    }));
+    ctx.log("transport", `Live passengers: ${waiting.length} waiting at ${stationId} (remote sync)`);
+    return { station: stationId, waiting, count: waiting.length };
+  }
+
   const resp = await bot.exec("list_station_passengers");
   if (resp.error || !resp.result) return null;
   const parsed = parseStationPassengers(resp.result);
@@ -1364,6 +1386,31 @@ async function fetchStationPassengers(
     stationId,
     parsed.waiting.map(p => p.citizen_id),
   );
+
+  // Register the waiting passengers in the live roster so the CT routine's
+  // live-passenger pickup check (selectNextPickupStation) can find them
+  // without repeated list_station_passengers API calls, and so the roster
+  // self-populates as the bot visits stations instead of staying empty.
+  for (const p of parsed.waiting) {
+    livePassengers.registerSeen(
+      {
+        citizenId: p.citizen_id,
+        name: p.name,
+        accommodationClass: (p.class || "economy") as "economy" | "business" | "first",
+        citizenship: p.citizenship,
+        destination: p.destination,
+        destinationName: p.destination_name,
+        destinationSystem: p.destination_system,
+        fare: typeof p.estimated_fare === "number" ? p.estimated_fare : 0,
+        bio: p.bio,
+      },
+      {
+        systemId,
+        stationId,
+        stationName: parsed.station || stationId,
+      },
+    );
+  }
 
    // Populate the lounge store with transit_lounge passengers from the API
   // response so achievement-mode bots can pick them up from home base. Only
@@ -1883,6 +1930,21 @@ async function selectNextPickupStation(
             count,
             hops: info.hops,
           });
+        } else {
+          // Local roster is empty for this station — ask connected clients'
+          // market routines via the client-connect link. This finds passengers
+          // at stations another bot's market routine has scanned but this bot
+          // hasn't visited yet.
+          const remote = await queryRemotePassengers({ systemId: info.systemId, stationId: poiId });
+          if (remote.ok && remote.results && remote.results.length > 0) {
+            liveCandidates.push({
+              system: info.systemId,
+              poi: poiId,
+              poiName: (p.name || poiId) as string,
+              count: remote.results.length,
+              hops: info.hops,
+            });
+          }
         }
       }
     }

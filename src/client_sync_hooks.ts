@@ -1,5 +1,6 @@
 import { type SyncEventType } from "./client_sync_types.js";
 import type { MarketQueryRequest, MarketQueryResult } from "./client_sync_types.js";
+import type { PassengerQueryRequest, PassengerQueryResult } from "./client_sync_types.js";
 import { getLocalMarketStatus, queryLocalMarket, type LocalMarketStatus } from "./market_local_source.js";
 import { perf } from "./perf.js";
 
@@ -27,6 +28,12 @@ export function setPushFn(fn: PushFn | null): void {
 
 export function setMarketQueryFn(fn: (query: MarketQueryRequest) => Promise<MarketQueryResult>): void {
   _marketQueryFn = fn;
+}
+
+let _passengerQueryFn: ((query: PassengerQueryRequest) => Promise<PassengerQueryResult>) | null = null;
+
+export function setPassengerQueryFn(fn: (query: PassengerQueryRequest) => Promise<PassengerQueryResult>): void {
+  _passengerQueryFn = fn;
 }
 
 /**
@@ -151,6 +158,57 @@ async function runRemoteQuery(query: MarketQueryRequest): Promise<MarketQueryRes
     return { ...result, source: "remote" };
   } catch (err) {
     return { ok: false, results: [], error: err instanceof Error ? err.message : String(err), source: "remote" };
+  }
+}
+
+/**
+ * Query the live-passenger roster held by another connected client (via the
+ * sync master), or — when there is no remote client to ask — this client's
+ * own local livePassengers.json.
+ *
+ * Follows the same local/remote source split as queryRemoteMarket: if a
+ * market routine is running locally and has populated livePassengers.json,
+ * answer from that directly; otherwise ask the remote link.
+ */
+export async function queryRemotePassengers(query: PassengerQueryRequest): Promise<PassengerQueryResult> {
+  const { livePassengers } = await import("./livePassengers.js");
+
+  const snap = livePassengers.getStationSnapshot(query.systemId, query.stationId);
+  const now = Date.now();
+  const isFresh = snap && snap.updatedAt && now - new Date(snap.updatedAt).getTime() < 10 * 60 * 1000;
+  if (isFresh) {
+    const at = livePassengers.getAtStation(query.systemId, query.stationId);
+    return {
+      ok: true,
+      systemId: query.systemId,
+      stationId: query.stationId,
+      results: at.map(p => ({
+        ok: true,
+        citizenId: p.citizenId,
+        name: p.name,
+        accommodationClass: p.accommodationClass,
+        citizenship: p.citizenship,
+        destination: p.destination,
+        destinationName: p.destinationName,
+        destinationSystem: p.destinationSystem,
+        fare: p.fare,
+        bio: p.bio,
+        lastSeen: p.lastSeen,
+      })),
+      count: at.length,
+      source: "local",
+    };
+  }
+
+  if (!_passengerQueryFn) {
+    return { ok: false, systemId: query.systemId, stationId: query.stationId, results: [], count: 0, error: "Passenger sync not configured" };
+  }
+
+  try {
+    const result = await _passengerQueryFn(query);
+    return { ...result, source: "remote" };
+  } catch (err) {
+    return { ok: false, systemId: query.systemId, stationId: query.stationId, results: [], count: 0, error: err instanceof Error ? err.message : String(err), source: "remote" };
   }
 }
 

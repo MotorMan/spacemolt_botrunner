@@ -67,7 +67,7 @@ import { type SyncSettings } from "./client_sync_types.js";
 import { ClientSyncSlave } from "./client_sync_slave.js";
 import { ClientSyncLightSlave } from "./client_sync_light_slave.js";
 import { ClientSyncMarketSlave } from "./client_sync_market_slave.js";
-import { setMarketQueryFn } from "./client_sync_hooks.js";
+import { setMarketQueryFn, setPassengerQueryFn } from "./client_sync_hooks.js";
 import { snapshotAndReset, setActivePlayers } from "./sendMetrics.js";
 import { perf, snapshotAndReset as perfSnapshotAndReset, setActivePlayers as perfSetActivePlayers } from "./perf.js";
 import { ensureInsured } from "./routines/common.js";
@@ -1483,6 +1483,7 @@ async function handleSaveSettings(action: WebAction): Promise<WebActionResult> {
         newLight.start();
         (globalThis as any).syncLight = newLight;
         setMarketQueryFn((query) => newLight.queryRemoteMarket(query));
+        setPassengerQueryFn((query) => newLight.queryRemotePassengers(query));
         server.logSystem(`Client sync light started`);
       }
     } else {
@@ -1504,6 +1505,7 @@ async function handleSaveSettings(action: WebAction): Promise<WebActionResult> {
         newMarket.start();
         (globalThis as any).syncMarket = newMarket;
         setMarketQueryFn((query) => newMarket.queryRemoteMarket(query));
+        setPassengerQueryFn((query) => newMarket.queryRemotePassengers(query));
         server.logSystem(`Client sync market started`);
       }
     } else {
@@ -2819,6 +2821,7 @@ async function main(): Promise<void> {
       syncLight.start();
       (globalThis as any).syncLight = syncLight;
       setMarketQueryFn((query) => syncLight.queryRemoteMarket(query));
+      setPassengerQueryFn((query) => syncLight.queryRemotePassengers(query));
       server.logSystem(`Client sync light enabled, connecting to ${clientSyncSettings.masterUrl}`);
     }
     if (clientSyncSettings.enabled && clientSyncSettings.mode === "market" && clientSyncSettings.masterUrl) {
@@ -2826,6 +2829,7 @@ async function main(): Promise<void> {
       syncMarket.start();
       (globalThis as any).syncMarket = syncMarket;
       setMarketQueryFn((query) => syncMarket.queryRemoteMarket(query));
+      setPassengerQueryFn((query) => syncMarket.queryRemotePassengers(query));
       server.logSystem(`Client sync market enabled, connecting to ${clientSyncSettings.masterUrl}`);
     }
   }

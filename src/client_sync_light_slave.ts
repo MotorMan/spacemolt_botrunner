@@ -1,4 +1,4 @@
-import { type SyncSettings, type MarketQueryRequest, type MarketQueryResult, type CreatureClaimPayload, type WildlifeDeltasResponse } from "./client_sync_types.js";
+import { type SyncSettings, type MarketQueryRequest, type MarketQueryResult, type PassengerQueryRequest, type PassengerQueryResult, type CreatureClaimPayload, type WildlifeDeltasResponse } from "./client_sync_types.js";
 import { botChatChannel } from "./bot_chat_channel.js";
 import { wildlifeStore, type SystemWildlife, type WildlifeFullData } from "./wildlivestore.js";
 import { setPushFn } from "./client_sync_hooks.js";
@@ -275,6 +275,23 @@ export class ClientSyncLightSlave {
     } catch (err) {
       this.logError(`Market query failed: ${err instanceof Error ? err.message : String(err)}`);
       return { ok: false, results: [], error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /**
+   * Forward a live-passenger query to the master, which routes it to whichever
+   * connected client has fresh passenger data (its livePassengers.json).
+   */
+  public async queryRemotePassengers(query: PassengerQueryRequest): Promise<PassengerQueryResult> {
+    if (!this.clientId) {
+      return { ok: false, systemId: query.systemId, stationId: query.stationId, results: [], count: 0, error: "Not connected to master" };
+    }
+    try {
+      const result = await this.request<PassengerQueryResult>("/api/client-sync/passenger-query", { method: "POST" }, query);
+      return result;
+    } catch (err) {
+      this.logError(`Passenger query failed: ${err instanceof Error ? err.message : String(err)}`);
+      return { ok: false, systemId: query.systemId, stationId: query.stationId, results: [], count: 0, error: err instanceof Error ? err.message : String(err) };
     }
   }
 

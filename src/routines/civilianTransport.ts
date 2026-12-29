@@ -1373,6 +1373,9 @@ async function fetchStationPassengers(
     ctx.log("transport", `Live passengers: ${waiting.length} waiting at ${stationId} (remote sync)`);
     return { station: stationId, waiting, count: waiting.length };
   }
+  if (!remote.ok) {
+    ctx.log("transport", `Remote passenger query for ${stationId} failed: ${remote.error}`);
+  }
 
   const resp = await bot.exec("list_station_passengers");
   if (resp.error || !resp.result) return null;
@@ -1922,11 +1925,12 @@ async function selectNextPickupStation(
         if (isBlockedStation(poiId)) continue;
 
         const count = livePassengers.getStationCount(info.systemId, poiId);
+        const poiName = (p.name || poiId) as string;
         if (count > 0) {
           liveCandidates.push({
             system: info.systemId,
             poi: poiId,
-            poiName: (p.name || poiId) as string,
+            poiName,
             count,
             hops: info.hops,
           });
@@ -1937,6 +1941,7 @@ async function selectNextPickupStation(
           // hasn't visited yet.
           const remote = await queryRemotePassengers({ systemId: info.systemId, stationId: poiId });
           if (remote.ok && remote.results && remote.results.length > 0) {
+            ctx.log("transport", `Remote sync: ${remote.results.length} passengers at ${poiName} (${info.systemId}:${poiId})`);
             liveCandidates.push({
               system: info.systemId,
               poi: poiId,

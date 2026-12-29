@@ -1463,6 +1463,7 @@ async function handleSaveSettings(action: WebAction): Promise<WebActionResult> {
         const newSlave = new ClientSyncSlave(newSettings);
         newSlave.start();
         (globalThis as any).syncSlave = newSlave;
+        setPassengerQueryFn((query) => newSlave.queryRemotePassengers(query));
         server.logSystem(`Client sync slave started`);
       }
     } else {
@@ -2814,6 +2815,7 @@ async function main(): Promise<void> {
       const syncSlave = new ClientSyncSlave(clientSyncSettings);
       syncSlave.start();
       (globalThis as any).syncSlave = syncSlave;
+      setPassengerQueryFn((query) => syncSlave.queryRemotePassengers(query));
       server.logSystem(`Client sync slave enabled, connecting to ${clientSyncSettings.masterUrl}`);
     }
     if (clientSyncSettings.enabled && clientSyncSettings.mode === "light" && clientSyncSettings.masterUrl) {

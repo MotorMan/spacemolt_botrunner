@@ -611,27 +611,33 @@ export class ClientSyncMaster {
   public async handlePassengerQuery(query: PassengerQueryRequest, requestingClientId?: string): Promise<PassengerQueryResult> {
     const passengerClients: { clientId: string; client: RegisteredClient }[] = [];
     for (const [cid, c] of this.clients) {
-      if (c.hasMarketData && c.selfUrl) {
+      if (c.selfUrl) {
         passengerClients.push({ clientId: cid, client: c });
       }
     }
     if (passengerClients.length === 0) {
-      return { ok: false, systemId: query.systemId, stationId: query.stationId, results: [], count: 0, error: "No client with passenger data available" };
+      return { ok: false, systemId: query.systemId, stationId: query.stationId, results: [], count: 0, error: "No connected clients available for passenger query" };
     }
     if (passengerClients.length > 1) {
       this.log(`Passenger query forwarded to first of ${passengerClients.length} clients`);
     }
-    const target = passengerClients[0];
-    const targetUrl = target.client.selfUrl as string;
-    try {
-      const result = await Promise.race([
-        peerRequest(targetUrl, "/api/client-sync/passenger-query-handler", this.apiKey, this.password || "", undefined, query),
-        new Promise<PassengerQueryResult>((resolve) => setTimeout(() => resolve({ ok: false, systemId: query.systemId, stationId: query.stationId, results: [], count: 0, error: "Passenger client timed out" }), 10000)),
-      ]) as PassengerQueryResult;
-      return result;
-    } catch {
-      return { ok: false, systemId: query.systemId, stationId: query.stationId, results: [], count: 0, error: `Failed to reach passenger client ${target.clientId}` };
+    let lastError = "";
+    for (const { clientId: targetCid, client } of passengerClients) {
+      const targetUrl = client.selfUrl as string;
+      try {
+        const result = await Promise.race([
+          peerRequest(targetUrl, "/api/client-sync/passenger-query-handler", this.apiKey, this.password || "", undefined, query),
+          new Promise<PassengerQueryResult>((resolve) => setTimeout(() => resolve({ ok: false, systemId: query.systemId, stationId: query.stationId, results: [], count: 0, error: "Passenger client timed out" }), 10000)),
+        ]) as PassengerQueryResult;
+        if (result.ok && result.results && result.results.length > 0) {
+          return result;
+        }
+        lastError = result.error || `client ${targetCid} returned no results`;
+      } catch {
+        lastError = `Failed to reach client ${targetCid}`;
+      }
     }
+    return { ok: false, systemId: query.systemId, stationId: query.stationId, results: [], count: 0, error: lastError || "No client had passenger data for this station" };
   }
 
   public getMarketClients(): Array<{ clientId: string; label: string; lastSeen: number }> {

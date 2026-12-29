@@ -201,13 +201,16 @@ export async function queryRemotePassengers(query: PassengerQueryRequest): Promi
   }
 
   if (!_passengerQueryFn) {
+    console.log(`[PassengerSync] ${query.systemId}:${query.stationId} — passenger sync not configured, no remote query possible`);
     return { ok: false, systemId: query.systemId, stationId: query.stationId, results: [], count: 0, error: "Passenger sync not configured" };
   }
 
   try {
     const result = await _passengerQueryFn(query);
+    console.log(`[PassengerSync] ${query.systemId}:${query.stationId} — remote query ${result.ok ? "ok (" + result.count + " passengers)" : "failed: " + (result.error || "unknown error")}`);
     return { ...result, source: "remote" };
   } catch (err) {
+    console.log(`[PassengerSync] ${query.systemId}:${query.stationId} — remote query threw: ${err instanceof Error ? err.message : String(err)}`);
     return { ok: false, systemId: query.systemId, stationId: query.stationId, results: [], count: 0, error: err instanceof Error ? err.message : String(err), source: "remote" };
   }
 }

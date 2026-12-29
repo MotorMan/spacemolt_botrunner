@@ -1853,6 +1853,8 @@ const STALE_ALERT_LOG_MS = 30 * 1000;
 
 /** Map<systemId, lastRespondedTimestamp> â€” persists across loop iterations. */
 const respondedAlerts = new Map<string, number>();
+/** Dedup set of individual help-request messages already acted on (key: sender|timestamp). */
+const handledHelpRequestMsgs = new Set<string>();
 
 // â”€â”€ Hunter-to-Hunter coordination (non-API bot chat channel) â”€â”€
 //
@@ -8860,11 +8862,22 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
         {
           const msgs = botChatChannel.getHistory(undefined, 100);
           const nowMs = Date.now();
+          // Clean up old handled-message entries so the set doesn't grow forever.
+          const cutoff = nowMs - ALERT_STALENESS_SECS * 1000;
+          for (const k of handledHelpRequestMsgs) {
+            const ts = Number(k.split("|").pop());
+            if (!isNaN(ts) && ts < cutoff) handledHelpRequestMsgs.delete(k);
+          }
           let assistPoi: string | null = null;
+          let assistSys: string | null = null;
           for (const msg of [...msgs].reverse()) {
             const content = (msg.content as string) || "";
             if (!content.includes("[HELP REQUEST]")) continue;
             const ts = (msg.timestamp as number) || 0;
+            // Never re-process a message we've already acted on. This stops stale
+            // chat-history messages from forcing a move on every loop iteration.
+            const msgKey = `${msg.sender}|${ts}`;
+            if (handledHelpRequestMsgs.has(msgKey)) continue;
             if (ts > 0 && nowMs - ts > ALERT_STALENESS_SECS * 1000) {
               if (nowMs - lastStaleAlertLog >= STALE_ALERT_LOG_MS) {
                 lastStaleAlertLog = nowMs;
@@ -8897,6 +8910,8 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
             if (nowMs - lastMs < ALERT_RESPONSE_COOLDOWN_MS) continue;
             ctx.log("debug", `[DEBUG] POI Ambush ${bot.username} RECEIVED help request from ${msg.sender}: system=${parsedSys} poi=${parsedPoi} (meta.system=${sys} meta.poi=${poi})`);
             assistPoi = parsedPoi;
+            assistSys = parsedSys;
+            handledHelpRequestMsgs.add(msgKey);
             break;
           }
         if (assistPoi) {
@@ -8907,7 +8922,7 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
           } else {
             bot.poi = assistPoi;
             bot.clearObservationState();
-            const key = `${assistPoi}`;
+            const key = `${assistSys}/${assistPoi}`;
             const lastMs = respondedAlerts.get(key) ?? 0;
             if (nowMs - lastMs >= ALERT_RESPONSE_COOLDOWN_MS) {
               respondedAlerts.set(key, nowMs);

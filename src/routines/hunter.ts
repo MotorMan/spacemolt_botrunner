@@ -7889,6 +7889,7 @@ async function fleetModeFight(
     settings.ammoReloadAbsoluteThreshold,
     settings.ammoReloadPercentThreshold,
     nullCannonOnly,                     // nullCannonBraceCycle
+    true,                               // fightRemainingStations — stay and destroy the station until it's defeated
   );
 }
 

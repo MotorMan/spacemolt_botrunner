@@ -2096,6 +2096,33 @@ function hasAnyBattleEnemies(status: BattleStatus | null | undefined, ourSideId?
 }
 
 /**
+ * Pick a station enemy from the battle roster (non-destroyed, opposite side).
+ * Used by fleet/arena mode to keep attacking a pirate station until it is
+ * destroyed, instead of fleeing when it is the only enemy left.
+ */
+function pickStationTargetFromBattle(
+  status: BattleStatus | null | undefined,
+  ourSideId?: number,
+): NearbyEntity | null {
+  if (!status?.participants || status.participants.length === 0) return null;
+  const side = ourSideId !== undefined && status.sides?.some(s => s.side_id === ourSideId)
+    ? ourSideId
+    : status.your_side_id;
+  if (side === undefined || side === null) return null;
+  const station = status.participants.find(p =>
+    p.side_id !== side &&
+    !p.is_destroyed &&
+    (p.player_id || p.username) &&
+    ((p.ship_class || "").toLowerCase() === "station" || ((p as any).kind || "").toLowerCase() === "station")
+  );
+  if (!station) return null;
+  return {
+    id: station.player_id || station.username || "",
+    name: station.username || station.player_id || "station",
+  } as NearbyEntity;
+}
+
+/**
  * If a Repeater Spool (high-value NPC that can flee) is present as an enemy in
  * the current battle and we are not already targeting it, switch targets to it
  * immediately — before it can escape. Returns the (possibly new) target.
@@ -2297,6 +2324,7 @@ export async function fightJoinedBattle(
   ammoReloadAbsoluteThreshold: number = 1,
   ammoReloadPercentThreshold: number = 25,
   nullCannonBraceCycle: boolean = false,
+  fightRemainingStations: boolean = false,
 ): Promise<boolean> {
   const { bot } = ctx;
   const MAX_BATTLE_TICKS = 60;
@@ -2655,7 +2683,18 @@ let lastBattleTickTime = 0;
         }
         if (rosterEnemiesJoined.length === 0) {
           // rosterEnemiesJoined excludes stations, so length 0 could mean only stations
-          // remain. Do NOT fall back to get_nearby for an out-of-battle target — flee instead.
+          // remain. In fleet/arena mode we stay and destroy the station instead of fleeing.
+          if (fightRemainingStations) {
+            const stationTarget = pickStationTargetFromBattle(status, status!.your_side_id);
+            if (stationTarget) {
+              ctx.log("combat", `🚢 Station remains in battle ${status.battle_id} — staying to destroy it instead of fleeing`);
+              currentTarget = stationTarget;
+              await bot.exec("battle", { action: "target", target_id: stationTarget.id });
+              await ctx.sleep(300);
+              continue;
+            }
+          }
+          // Do NOT fall back to get_nearby for an out-of-battle target — flee instead.
           if (hasAnyBattleEnemies(status, status!.your_side_id)) {
             ctx.log("combat", `🚨 Only station/creature enemies remain in battle roster — fleeing battle to unlock prize claim`);
             const fled = await emergencyFleeSpam(ctx, `only station/creature enemies remain`);
@@ -2739,6 +2778,17 @@ let lastBattleTickTime = 0;
         }
       } else if (!better) {
         // The roster has enemies but they're all non-targetable (stations/creatures).
+        // In fleet/arena mode we stay and destroy the station instead of fleeing.
+        if (fightRemainingStations) {
+          const stationTarget = pickStationTargetFromBattle(status, status!.your_side_id);
+          if (stationTarget) {
+            ctx.log("combat", `🚢 Station remains in battle ${status.battle_id} — staying to destroy it instead of fleeing`);
+            currentTarget = stationTarget;
+            await bot.exec("battle", { action: "target", target_id: stationTarget.id });
+            await ctx.sleep(300);
+            continue;
+          }
+        }
         // Do NOT fall back to get_nearby to find a target outside this battle — that
         // target is not an enemy in this battle and the server rejects it. Flee instead.
         // Only fall back to get_nearby when the roster is truly empty (server omitted
@@ -2772,6 +2822,16 @@ let lastBattleTickTime = 0;
           await ctx.sleep(300);
           targetParticipant = undefined;
         } else {
+          if (fightRemainingStations) {
+            const stationTarget = pickStationTargetFromBattle(status, status!.your_side_id);
+            if (stationTarget) {
+              ctx.log("combat", `🚢 Station remains in battle ${status.battle_id} — staying to destroy it instead of fleeing`);
+              currentTarget = stationTarget;
+              await bot.exec("battle", { action: "target", target_id: stationTarget.id });
+              await ctx.sleep(300);
+              continue;
+            }
+          }
           ctx.log("combat", `🚨 Only station/creature enemies remain — fleeing battle to unlock prize claim`);
           const fled = await emergencyFleeSpam(ctx, `only station/creature enemies remain`);
           if (fled) await recloakAfterBattle(ctx, cloakOnStart);
@@ -2789,6 +2849,16 @@ let lastBattleTickTime = 0;
         await bot.exec("battle", { action: "target", target_id: better.id });
         await ctx.sleep(300);
       } else {
+        if (fightRemainingStations) {
+          const stationTarget = pickStationTargetFromBattle(status, status!.your_side_id);
+          if (stationTarget) {
+            ctx.log("combat", `🚢 Station remains in battle ${status.battle_id} — staying to destroy it instead of fleeing`);
+            currentTarget = stationTarget;
+            await bot.exec("battle", { action: "target", target_id: stationTarget.id });
+            await ctx.sleep(300);
+            continue;
+          }
+        }
         if (hasAnyBattleEnemies(status, status!.your_side_id)) {
           ctx.log("combat", `🚨 Only station/creature enemies remain in battle roster — fleeing battle to unlock prize claim`);
           const fled = await emergencyFleeSpam(ctx, `only station/creature enemies remain`);
@@ -2814,6 +2884,16 @@ let lastBattleTickTime = 0;
           await bot.exec("battle", { action: "target", target_id: currentTarget.id });
           await ctx.sleep(300);
         } else {
+          if (fightRemainingStations) {
+            const stationTarget = pickStationTargetFromBattle(status, status!.your_side_id);
+            if (stationTarget) {
+              ctx.log("combat", `🚢 Station remains in battle ${status.battle_id} — staying to destroy it instead of fleeing`);
+              currentTarget = stationTarget;
+              await bot.exec("battle", { action: "target", target_id: stationTarget.id });
+              await ctx.sleep(300);
+              continue;
+            }
+          }
           ctx.log("combat", `🚨 Only station/creature enemies remain — fleeing battle to unlock prize claim`);
           const fled = await emergencyFleeSpam(ctx, `only station/creature enemies remain`);
           if (fled) await recloakAfterBattle(ctx, cloakOnStart);

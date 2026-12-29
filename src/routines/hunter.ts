@@ -8831,10 +8831,44 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
         }
       }
       // Keep fuel topped up while waiting (throttled, skipped during a live battle).
-       if (Date.now() - lastFuelCheck >= FLEET_FUEL_CHECK_MS) {
-         lastFuelCheck = Date.now();
-         await fleetModeRefuel(ctx, settings);
-       }
+      // POI Ambush is NOT fleet mode — refuel from cargo cells only, no fleet
+      // broadcasts, no "ask the primary to dock" behavior.
+      if (Date.now() - lastFuelCheck >= FLEET_FUEL_CHECK_MS) {
+        lastFuelCheck = Date.now();
+        await bot.refreshShip();
+        const fuelPct = bot.maxFuel > 0 ? Math.round((bot.fuel / bot.maxFuel) * 100) : 100;
+        if (fuelPct < settings.refuelThreshold && !bot.isInBattle()) {
+          await bot.refreshCargo();
+          const cargoCellFuel = (bot.inventory || [])
+            .filter((i) => getFuelCellFuelValue(i.itemId) > 0)
+            .reduce((sum, i) => sum + getFuelCellFuelValue(i.itemId) * (i.quantity || 0), 0);
+          if (cargoCellFuel <= 0) {
+            ctx.log("system", `POI Ambush: fuel at ${fuelPct}% (threshold ${settings.refuelThreshold}%) — no fuel cells in cargo`);
+          } else {
+            ctx.log("system", `POI Ambush: fuel at ${fuelPct}% (threshold ${settings.refuelThreshold}%) — topping up from cargo`);
+            for (let attempt = 0; attempt < 40 && bot.state === "running"; attempt++) {
+              const resp = await bot.exec("refuel");
+              if (resp.error) {
+                const msg = (resp.error.message || "").toLowerCase();
+                if (msg.includes("already full") || msg.includes("tank_full") || msg.includes("max") ||
+                    msg.includes("no_fuel_cells") || msg.includes("no fuel cells") || msg.includes("no fuel")) break;
+                ctx.log("error", `POI Ambush refuel error: ${resp.error.message}`);
+                break;
+              }
+              await bot.refreshShip();
+              const newPct = bot.maxFuel > 0 ? Math.round((bot.fuel / bot.maxFuel) * 100) : 100;
+              if (newPct >= settings.refuelThreshold) break;
+            }
+            await bot.refreshShip();
+            const finalPct = bot.maxFuel > 0 ? Math.round((bot.fuel / bot.maxFuel) * 100) : 100;
+            if (finalPct >= settings.refuelThreshold) {
+              ctx.log("system", `POI Ambush: refuelled — fuel now ${finalPct}%`);
+            } else {
+              ctx.log("warn", `POI Ambush: fuel still at ${finalPct}% (threshold ${settings.refuelThreshold}%)`);
+            }
+          }
+        }
+      }
 
         // Respond to assistance requests from allied bots (e.g. glass miner)
         // broadcast on the local bot chat channel.

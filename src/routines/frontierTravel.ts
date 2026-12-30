@@ -286,12 +286,25 @@ async function executePathfinderRoute(
   const { bot } = ctx;
   // Main-network legs may use permanent main-to-main wormholes (fast shortcuts
   // the explorers keep updated). Frontier wormholes are excluded inside routing.
-  const mainOpts: FrontierNavOpts = { ...opts, allowWormholes: true };
+  const mainOpts: FrontierNavOpts = { ...opts, allowWormholes: true, preferServerRoute: true };
 
   if (plan.outbound) {
     // main -> hub (normal jumps)
     await bot.refreshLocation();
     if ((bot.system || "").toLowerCase() !== plan.hub.toLowerCase()) {
+      // Verify the staging hub is reachable via normal jump gates before
+      // committing to a Pathfinder crossing. A stale wormhole record can
+      // fabricate a non-existent edge (e.g. fumalsamakah -> redmarsh) that
+      // the local BFS follows partway before failing with a permanent error.
+      const hubRoute = await bot.exec("find_route", { target_system: plan.hub });
+      const hubData = hubRoute.result as { found?: boolean; route?: Array<{ system_id: string }>; total_jumps?: number } | null;
+      if (!hubData?.found || !Array.isArray(hubData.route) || hubData.route.length <= 1) {
+        ctx.log(
+          "warn",
+          `[frontier] Server has no jump-gate route to staging hub ${plan.hubName} (${plan.hub}) — falling back to normal navigation`,
+        );
+        return navigateToSystem(ctx, target, opts);
+      }
       ctx.log("travel", `[frontier] Staging via main hub ${plan.hubName} (${plan.hub}) — ${plan.mainJumps} jump(s)`);
       const okHub = await navigateToSystem(ctx, plan.hub, mainOpts);
       if (!okHub) {

@@ -8815,15 +8815,24 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
         const noConsumables = !hasShieldCharges && !hasRepairKits;
         if (!noConsumables) emptyResupplyDone = false;
 
+        // Low fuel cells check: return home when cargo fuel cells run low.
+        await bot.refreshCargo();
+        const fuelCellCount = countFuelCellsInInventory(bot.inventory);
+        const lowFuelCells =
+          settings.returnHomeOnFuelCellsRemaining > 0 &&
+          fuelCellCount <= settings.returnHomeOnFuelCellsRemaining;
+
         // Ammo check: if we're out of ammo and not in meatShield mode, return home to resupply
         const hasAmmo = await ensureAmmoLoaded(ctx, settings.ammoThreshold, settings.maxReloadAttempts, settings.ammoReloadAbsoluteThreshold, settings.ammoReloadPercentThreshold);
         const noAmmo = !hasAmmo && !settings.meatShield;
 
-        if (cargoFull || hullPct <= settings.repairThreshold || (noConsumables && !emptyResupplyDone) || noAmmo) {
+        if (cargoFull || hullPct <= settings.repairThreshold || (noConsumables && !emptyResupplyDone) || noAmmo || lowFuelCells) {
           if (noAmmo) {
             ctx.log("system", "POI Ambush: out of ammo — returning home to resupply");
           } else if (noConsumables && !cargoFull && hullPct > settings.repairThreshold) {
             ctx.log("system", "POI Ambush: no shield charges / repair kits aboard — returning home to resupply");
+          } else if (lowFuelCells) {
+            ctx.log("system", `POI Ambush: only ${fuelCellCount} fuel cell(s) remaining ≤ threshold ${settings.returnHomeOnFuelCellsRemaining} — returning home to deposit and resupply`);
           } else {
             ctx.log("system", `POI Ambush: returning home to deposit + resupply (cargo ${Math.round(cargoPct)}%, hull ${hullPct}%)`);
           }

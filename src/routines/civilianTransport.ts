@@ -1997,12 +1997,12 @@ async function selectNextPickupStation(
   }
 
   // Every reachable station was recently visited — clear the short-term memory
-  // and allow revisiting so the tour can continue instead of stalling. When
-  // avoidCurrentSystem is set we keep skipping the current system on retry so
-  // we don't ping-pong back into the same two-station loop.
+  // and allow revisiting so the tour can continue instead of stalling. Keep the
+  // current station blocked to prevent immediate ping-pong between two stations.
+  // When avoidCurrentSystem is set we keep skipping the current system on retry.
   if (skippedDueToRecency) {
     ctx.log("transport", "All reachable stations recently visited, clearing recent history and retrying");
-    state.recentlyVisitedStations = [];
+    state.recentlyVisitedStations = [currentKey];
     saveTransportState(state);
     return selectNextPickupStation(ctx, state, settings, true);
   }
@@ -3875,8 +3875,18 @@ if (state && state.status !== "idle" && settings.mode !== "isolated_transport") 
       }
 
       if (waiting.length > 0 && filteredDrafts.length === 0) {
-        ctx.log("transport", `All ${waiting.length} passengers have destinations at current station. Moving to next station.`);
-        state.roundsWithoutPassengers = 0;
+        const allSkipped = skipped.length === waiting.length;
+        const allAtDestination = atDestinationCount === waiting.length;
+        if (allSkipped) {
+          ctx.log("transport", `All ${waiting.length} passengers skipped (no valid destinations). Moving to next station.`);
+          state.roundsWithoutPassengers = (state.roundsWithoutPassengers || 0) + 1;
+        } else if (allAtDestination) {
+          ctx.log("transport", `All ${waiting.length} passengers have destinations at current station. Moving to next station.`);
+          state.roundsWithoutPassengers = 0;
+        } else {
+          ctx.log("transport", `No loadable passengers at ${bot.poi || "current station"}. Moving to next station.`);
+          state.roundsWithoutPassengers = (state.roundsWithoutPassengers || 0) + 1;
+        }
         const isAwayFromHome = settings.homeSystem && bot.system && bot.system.toLowerCase() !== settings.homeSystem.toLowerCase();
         if (isAwayFromHome) {
           state.awayPickupAttempts = (state.awayPickupAttempts || 0) + 1;

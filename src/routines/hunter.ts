@@ -1853,6 +1853,8 @@ const STALE_ALERT_LOG_MS = 30 * 1000;
 
 /** Map<systemId, lastRespondedTimestamp> â€” persists across loop iterations. */
 const respondedAlerts = new Map<string, number>();
+/** Per-bot dedup: Set of help-request message keys already acted on (key: sender|timestamp). */
+const handledHelpRequestMsgs = new Map<string, Set<string>>();
 
 // â”€â”€ Hunter-to-Hunter coordination (non-API bot chat channel) â”€â”€
 //
@@ -8894,6 +8896,19 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
         {
           const msgs = botChatChannel.getHistory(undefined, 100);
           const nowMs = Date.now();
+          // Per-bot dedup: each bot tracks which help-request messages it has
+          // already acted on. This stops the same stale chat-history message from
+          // forcing a move on every loop iteration, without blocking other bots.
+          let handled = handledHelpRequestMsgs.get(bot.username);
+          if (!handled) {
+            handled = new Set<string>();
+            handledHelpRequestMsgs.set(bot.username, handled);
+          }
+          const cutoff = nowMs - ALERT_STALENESS_SECS * 1000;
+          for (const k of handled) {
+            const ts = Number(k.split("|").pop());
+            if (!isNaN(ts) && ts < cutoff) handled.delete(k);
+          }
           let assistPoi: string | null = null;
           let assistSys: string | null = null;
           for (const msg of [...msgs].reverse()) {
@@ -8901,6 +8916,9 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
             if (!content.includes("[HELP REQUEST]")) continue;
             // Timestamp lives at top level and/or in metadata — check both.
             const ts = (msg.timestamp as number) || (msg.metadata as Record<string, unknown> | undefined)?.timestamp as number || 0;
+            // Never re-process a message this bot has already acted on.
+            const msgKey = `${msg.sender}|${ts}`;
+            if (handled.has(msgKey)) continue;
             if (ts > 0 && nowMs - ts > ALERT_STALENESS_SECS * 1000) {
               if (nowMs - lastStaleAlertLog >= STALE_ALERT_LOG_MS) {
                 lastStaleAlertLog = nowMs;
@@ -8934,6 +8952,7 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
             ctx.log("debug", `[DEBUG] POI Ambush ${bot.username} RECEIVED help request from ${msg.sender}: system=${parsedSys} poi=${parsedPoi} (meta.system=${sys} meta.poi=${poi})`);
             assistPoi = parsedPoi;
             assistSys = parsedSys;
+            handled.add(msgKey);
             break;
           }
         if (assistPoi) {

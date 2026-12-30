@@ -1847,14 +1847,12 @@ function resolveSystemId(ref: string): string | null {
 /** Cooldown per system so we don't divert repeatedly (5 minutes). */
 const ALERT_RESPONSE_COOLDOWN_MS = 5 * 60 * 1000;
 /** Ignore faction alerts older than this (seconds, if API returns Unix time). */
-const ALERT_STALENESS_SECS = 5 * 60;
+const ALERT_STALENESS_SECS = 2 * 60;
 /** Throttle the "skipping stale ... alert" debug log so it doesn't scroll-spam the console. */
 const STALE_ALERT_LOG_MS = 30 * 1000;
 
 /** Map<systemId, lastRespondedTimestamp> â€” persists across loop iterations. */
 const respondedAlerts = new Map<string, number>();
-/** Dedup set of individual help-request messages already acted on (key: sender|timestamp). */
-const handledHelpRequestMsgs = new Set<string>();
 
 // â”€â”€ Hunter-to-Hunter coordination (non-API bot chat channel) â”€â”€
 //
@@ -8896,22 +8894,13 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
         {
           const msgs = botChatChannel.getHistory(undefined, 100);
           const nowMs = Date.now();
-          // Clean up old handled-message entries so the set doesn't grow forever.
-          const cutoff = nowMs - ALERT_STALENESS_SECS * 1000;
-          for (const k of handledHelpRequestMsgs) {
-            const ts = Number(k.split("|").pop());
-            if (!isNaN(ts) && ts < cutoff) handledHelpRequestMsgs.delete(k);
-          }
           let assistPoi: string | null = null;
           let assistSys: string | null = null;
           for (const msg of [...msgs].reverse()) {
             const content = (msg.content as string) || "";
             if (!content.includes("[HELP REQUEST]")) continue;
-            const ts = (msg.timestamp as number) || 0;
-            // Never re-process a message we've already acted on. This stops stale
-            // chat-history messages from forcing a move on every loop iteration.
-            const msgKey = `${msg.sender}|${ts}`;
-            if (handledHelpRequestMsgs.has(msgKey)) continue;
+            // Timestamp lives at top level and/or in metadata — check both.
+            const ts = (msg.timestamp as number) || (msg.metadata as Record<string, unknown> | undefined)?.timestamp as number || 0;
             if (ts > 0 && nowMs - ts > ALERT_STALENESS_SECS * 1000) {
               if (nowMs - lastStaleAlertLog >= STALE_ALERT_LOG_MS) {
                 lastStaleAlertLog = nowMs;
@@ -8945,7 +8934,6 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
             ctx.log("debug", `[DEBUG] POI Ambush ${bot.username} RECEIVED help request from ${msg.sender}: system=${parsedSys} poi=${parsedPoi} (meta.system=${sys} meta.poi=${poi})`);
             assistPoi = parsedPoi;
             assistSys = parsedSys;
-            handledHelpRequestMsgs.add(msgKey);
             break;
           }
         if (assistPoi) {
@@ -8987,6 +8975,11 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
               // Only same-system requests are actionable from the safe POI.
               if (req.system.toLowerCase() !== (bot.system || "").toLowerCase()) continue;
               if (!req.poi || req.poi.toLowerCase() === (bot.poi || "").toLowerCase()) continue;
+              // Drop stale coord requests — anything over 2 minutes is old news.
+              if (req.timestamp > 0 && nowMs - req.timestamp > ALERT_STALENESS_SECS * 1000) {
+                handled.add(key);
+                continue;
+              }
               const alertKey = `${req.system}/${req.poi}`;
               const lastMs = respondedAlerts.get(alertKey) ?? 0;
               if (nowMs - lastMs < ALERT_RESPONSE_COOLDOWN_MS) continue;

@@ -41328,6 +41328,7 @@ repeaterDesiredFuelCells:
         const maxJumps = Number(ct.maxJumps ?? 5);
         const roundsBeforeMoving = Number(ct.roundsBeforeMoving ?? 5);
         const maxAwayPickupAttempts = Number(ct.maxAwayPickupAttempts ?? 3);
+        const passengerQueryDelayMs = Number(ct.passengerQueryDelayMs ?? 1000);
 
         const general = settings.general || {};
         const homeSystem = ct.homeSystem || general.homeSystem || "";
@@ -41407,6 +41408,14 @@ repeaterDesiredFuelCells:
         <div class="setting-hint">Max failed pickup attempts away from home before returning to check the faction lounge (achievement mode).</div>
       </div>
       <input type="number" id="set-civilian_transport-maxAwayPickupAttempts" min="1" max="20" value="${esc(String(maxAwayPickupAttempts))}">
+    </div>
+
+    <div class="setting-row">
+      <div>
+        <div class="setting-label">Passenger query delay (ms)</div>
+        <div class="setting-hint">Minimum milliseconds to wait between querying different stations for waiting passengers when using random station selection.</div>
+      </div>
+      <input type="number" id="set-civilian_transport-passengerQueryDelayMs" min="0" max="60000" value="${esc(String(passengerQueryDelayMs))}">
     </div>
 
     <div class="setting-row">
@@ -41625,6 +41634,10 @@ repeaterDesiredFuelCells:
           document.getElementById("set-civilian_transport-maxAwayPickupAttempts")
             ?.value || 3,
         );
+        const passengerQueryDelayMs = Number(
+          document.getElementById("set-civilian_transport-passengerQueryDelayMs")
+            ?.value || 1000,
+        );
         const refuelThreshold = Number(
           document.getElementById("set-civilian_transport-refuelThreshold")
             ?.value || 50,
@@ -41715,6 +41728,7 @@ repeaterDesiredFuelCells:
         s.maxJumps = maxJumps;
         s.roundsBeforeMoving = roundsBeforeMoving;
         s.maxAwayPickupAttempts = maxAwayPickupAttempts;
+        s.passengerQueryDelayMs = passengerQueryDelayMs;
         s.refuelThreshold = refuelThreshold;
         s.repairThreshold = repairThreshold;
         s.maxPassengers = maxPassengers;

@@ -801,6 +801,7 @@ interface CivilianTransportSettings {
   factionDepositThreshold: number;
   buyFuelCells: boolean;
   minFuelCellsToDepart: number;
+  passengerQueryDelayMs: number;
   mode: CivilianTransportMode;
   isolatedRoute: IsolatedRouteStep[];
 }
@@ -851,6 +852,7 @@ function getCivilianTransportSettings(username?: string): CivilianTransportSetti
     factionDepositThreshold: Number((t.factionDepositThreshold as number) ?? 1000000),
     buyFuelCells: (t.buyFuelCells as boolean) ?? false,
     minFuelCellsToDepart: Number((t.minFuelCellsToDepart as number) ?? 6),
+    passengerQueryDelayMs: Number((t.passengerQueryDelayMs as number) ?? 1000),
     mode: (botOverrides.mode as CivilianTransportMode) || (t.mode as CivilianTransportMode) || "normal",
     isolatedRoute: Array.isArray((t.isolatedRoute as any))
       ? (t.isolatedRoute as any[])
@@ -1883,9 +1885,9 @@ async function selectPickupStation(
     [stationCandidates[i], stationCandidates[j]] = [stationCandidates[j], stationCandidates[i]];
   }
 
-  // Query each station randomly, min 1 sec between requests. Stop at the first
+  // Query each station randomly, min delay between requests. Stop at the first
   // station that has at least one valid, loadable passenger.
-  const QUERY_DELAY_MS = 1000;
+  const QUERY_DELAY_MS = settings.passengerQueryDelayMs;
   for (let i = 0; i < stationCandidates.length; i++) {
     if (bot.state !== "running") return null;
 
@@ -2008,9 +2010,9 @@ async function selectNextPickupStation(
     [stationCandidates[i], stationCandidates[j]] = [stationCandidates[j], stationCandidates[i]];
   }
 
-  // Query each station randomly, min 1 sec between requests. Stop at the first
+  // Query each station randomly, min delay between requests. Stop at the first
   // station that has at least one valid, loadable passenger.
-  const QUERY_DELAY_MS = 1000;
+  const QUERY_DELAY_MS = settings.passengerQueryDelayMs;
   for (let i = 0; i < stationCandidates.length; i++) {
     if (bot.state !== "running") return null;
 

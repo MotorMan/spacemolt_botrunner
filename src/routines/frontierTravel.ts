@@ -510,6 +510,147 @@ export async function travelToSystemSmart(
     }
   }
 
+  // Before committing to a main-hub Pathfinder crossing (main -> frontier),
+  // check whether a frontier system near the target is reachable via normal
+  // jump gates from here. The local map may not yet record faction gates that
+  // reach frontier systems (e.g. dim_hearth), so consult the server for the
+  // first leg. If we can reach a frontier system near the target via normal
+  // gates, navigate there, Pathfinder-jump into the target's frontier
+  // component, then finish with normal gates — avoiding a longer main-hub
+  // crossing that can route through stale wormhole edges.
+  if (
+    pfPlan.kind === "pathfinder" &&
+    pfPlan.outbound &&
+    !fromFrontier &&
+    toFrontier &&
+    cfg.enabled
+  ) {
+    const targetSys = mapStore.getSystem(target);
+    if (targetSys?.position) {
+      // Build the target's frontier component (frontier systems reachable via
+      // normal gates from the target).
+      const targetComponent = new Set<string>([target.toLowerCase()]);
+      const tq: string[] = [target.toLowerCase()];
+      while (tq.length > 0) {
+        const cur = tq.shift()!;
+        for (const conn of mapStore.getConnections(cur)) {
+          const id = (conn.system_id || "").toLowerCase();
+          if (!id || targetComponent.has(id) || !mapStore.isFrontierSystem(id)) continue;
+          targetComponent.add(id);
+          tq.push(id);
+        }
+      }
+
+      const currentSysId = bot.system || from;
+
+      // ── 1. Can we reach any system in the target's frontier component via
+      //     normal gates? If so, just navigate there and finish with normal
+      //     gates — no Pathfinder needed. The local map may not record the
+      //     faction gate that reaches the component, so consult the server. ──
+      for (const sysId of targetComponent) {
+        if (sysId === currentSysId.toLowerCase()) continue;
+        const routeResp = await bot.exec("find_route", { target_system: sysId });
+        const routeData = routeResp.result as {
+          found?: boolean;
+          route?: Array<{ system_id: string; via_wormhole?: boolean }>;
+          total_jumps?: number;
+        } | null;
+        if (!routeData?.found || !Array.isArray(routeData.route) || routeData.route.length <= 1) continue;
+        if (routeData.route.some((seg) => seg.via_wormhole === true)) continue;
+        const blacklisted = routeData.route.slice(1).find((seg) =>
+          blacklist.some((b) => b.toLowerCase() === (seg.system_id || "").toLowerCase())
+        );
+        if (blacklisted) continue;
+        const arrived = await navigateToSystem(ctx, sysId, { ...opts, preferServerRoute: true });
+        if (!arrived) continue;
+        await bot.refreshLocation();
+        if ((bot.system || "").toLowerCase() === target.toLowerCase()) return true;
+        const finalArrived = await navigateToSystem(ctx, target, opts);
+        if (finalArrived) return true;
+      }
+
+      // ── 2. Otherwise, Pathfinder-jump from a gate-reachable frontier system
+      //     into the target's frontier component. ──
+      const MAX_PF_DISTANCE = 1500;
+      const candidates: { systemId: string; distance: number }[] = [];
+      for (const sys of mapStore.getSystems()) {
+        if (!sys.position || typeof sys.position.x !== "number" || typeof sys.position.y !== "number") continue;
+        if (!mapStore.isFrontierSystem(sys.id)) continue;
+        if (targetComponent.has(sys.id.toLowerCase())) continue;
+        const d = Math.hypot(sys.position.x - targetSys.position.x, sys.position.y - targetSys.position.y);
+        if (d > MAX_PF_DISTANCE) continue;
+        candidates.push({ systemId: sys.id, distance: d });
+      }
+      candidates.sort((a, b) => a.distance - b.distance);
+
+      for (const cand of candidates) {
+        const routeResp = await bot.exec("find_route", { target_system: cand.systemId });
+        const routeData = routeResp.result as {
+          found?: boolean;
+          route?: Array<{ system_id: string; via_wormhole?: boolean }>;
+          total_jumps?: number;
+        } | null;
+        if (!routeData?.found || !Array.isArray(routeData.route) || routeData.route.length <= 1) continue;
+        const serverRouteSystemIds = routeData.route.map((r) => r.system_id);
+        if (
+          serverRouteSystemIds[0] &&
+          serverRouteSystemIds[0].toLowerCase() !== currentSysId.toLowerCase()
+        )
+          continue;
+        if (routeData.route.some((seg) => seg.via_wormhole === true)) continue;
+        const blacklisted = routeData.route.slice(1).find((seg) =>
+          blacklist.some((b) => b.toLowerCase() === (seg.system_id || "").toLowerCase())
+        );
+        if (blacklisted) continue;
+
+        const arrived = await navigateToSystem(ctx, cand.systemId, { ...opts, preferServerRoute: true });
+        if (!arrived) continue;
+        await bot.refreshLocation();
+        if ((bot.system || "").toLowerCase() === target.toLowerCase()) return true;
+
+        await bot.refreshShipMods();
+        if (!bot.hasPathfinderDrive) continue;
+        const candSys = mapStore.getSystem(cand.systemId);
+        if (!candSys?.position) continue;
+
+        let bestEntry: string | null = null;
+        let bestDist = Infinity;
+        for (const entryId of targetComponent) {
+          const entrySys = mapStore.getSystem(entryId);
+          if (!entrySys?.position) continue;
+          const d = Math.hypot(
+            candSys.position.x - entrySys.position.x,
+            candSys.position.y - entrySys.position.y
+          );
+          if (d < bestDist) {
+            bestDist = d;
+            bestEntry = entryId;
+          }
+        }
+        const dToTarget = Math.hypot(
+          candSys.position.x - targetSys.position.x,
+          candSys.position.y - targetSys.position.y
+        );
+        if (dToTarget < bestDist) {
+          bestDist = dToTarget;
+          bestEntry = target;
+        }
+        if (!bestEntry) continue;
+
+        const bearing = mapStore.calculatePathfinderBearing(cand.systemId, bestEntry);
+        if (bearing === null) continue;
+        const jump = await executePathfinderJumpToBearing(ctx, bearing, candSys.position, {
+          waitForCompletion: true,
+          targetSystemId: bestEntry,
+        });
+        if (!jump.success) continue;
+        await bot.refreshLocation();
+        if ((bot.system || "").toLowerCase() === target.toLowerCase()) return true;
+        return navigateToSystem(ctx, target, opts);
+      }
+    }
+  }
+
   if (pfPlan.kind === "pathfinder") {
     ctx.log(
       "travel",

@@ -1355,11 +1355,18 @@ interface StationPassengerLookup {
  * roster (populated by the market routine) so the CT routine avoids slow,
  * rate-limited `list_station_passengers` calls. Falls back to the live API
  * when no fresh roster data exists for the station.
+ *
+ * When `baseId` is supplied, query that station directly via
+ * `list_station_passengers { base_id }` instead of relying on another
+ * client's passenger-sync link (queryRemotePassengers). This lets the CT
+ * routine find passengers at any station it knows the base_id of, without
+ * docking there first or depending on a remote client.
  */
 async function fetchStationPassengers(
   ctx: RoutineContext,
   systemId: string,
   stationId: string,
+  baseId?: string,
 ): Promise<StationPassengerLookup | null> {
   const { bot } = ctx;
   const snap = livePassengers.getStationSnapshot(systemId, stationId);
@@ -1385,6 +1392,20 @@ async function fetchStationPassengers(
         count: live.length,
       };
     }
+  }
+
+  // Direct remote-station query: ask the gameserver for this station's
+  // waiting passengers by base_id, bypassing the client-connect link that
+  // depends on another connected client.
+  if (baseId) {
+    const resp = await bot.exec("list_station_passengers", { base_id: baseId });
+    if (resp.error || !resp.result) {
+      ctx.log("transport", `list_station_passengers base_id=${baseId} failed: ${resp.error?.message || "no result"}`);
+      return null;
+    }
+    const parsed = parseStationPassengers(resp.result);
+    if (!parsed) return null;
+    return registerStationPassengerLookup(ctx, systemId, stationId, parsed);
   }
 
   // Try the client-connect link: ask other connected clients' market routines
@@ -1416,7 +1437,20 @@ async function fetchStationPassengers(
   if (resp.error || !resp.result) return null;
   const parsed = parseStationPassengers(resp.result);
   if (!parsed) return null;
+  return registerStationPassengerLookup(ctx, systemId, stationId, parsed);
+}
 
+/**
+ * Reconcile a freshly-parsed station passenger lookup into the live roster and
+ * lounge store. Shared by the base_id direct-query path and the local-station
+ * list_station_passengers path.
+ */
+async function registerStationPassengerLookup(
+  ctx: RoutineContext,
+  systemId: string,
+  stationId: string,
+  parsed: StationPassengersResponse,
+): Promise<StationPassengerLookup> {
   // Authoritative live scan: reconcile the roster so passengers who were
   // picked up / left no longer count as waiting at this station.
   livePassengers.pruneStation(
@@ -1429,6 +1463,8 @@ async function fetchStationPassengers(
   // live-passenger pickup check (selectNextPickupStation) can find them
   // without repeated list_station_passengers API calls, and so the roster
   // self-populates as the bot visits stations instead of staying empty.
+  const ctSettings = getCivilianTransportSettings(ctx.bot.username);
+  const isHomeStation = !!ctSettings.homeStation && stationId.toLowerCase() === ctSettings.homeStation.toLowerCase();
   for (const p of parsed.waiting) {
     livePassengers.registerSeen(
       {
@@ -1451,12 +1487,10 @@ async function fetchStationPassengers(
     );
   }
 
-   // Populate the lounge store with transit_lounge passengers from the API
+  // Populate the lounge store with transit_lounge passengers from the API
   // response so achievement-mode bots can pick them up from home base. Only
   // reconcile against actual lounge contents when at the home station, so an
   // empty remote lounge cannot wipe the home roster.
-  const ctSettings = getCivilianTransportSettings(ctx.bot.username);
-  const isHomeStation = !!ctSettings.homeStation && stationId.toLowerCase() === ctSettings.homeStation.toLowerCase();
   if (isHomeStation) {
     if (parsed.transitLounge && parsed.transitLounge.length > 0) {
       passengersLounge.syncWithActual(parsed.transitLounge);
@@ -1857,7 +1891,7 @@ for (const p of pois) {
           const poiId = (p.id || p.poi_id || p.name || "") as string;
           if (!poiId) continue;
           if (blockPirateStations && isPirateStation(poiId)) continue;
-          const lookup = await fetchStationPassengers(ctx, info.systemId, poiId);
+          const lookup = await fetchStationPassengers(ctx, info.systemId, poiId, poiId);
           if (lookup && lookup.count > 0) {
             stations.push({
               system: info.systemId,
@@ -1971,18 +2005,19 @@ async function selectNextPickupStation(
             hops: info.hops,
           });
         } else {
-          // Local roster is empty for this station — ask connected clients'
-          // market routines via the client-connect link. This finds passengers
-          // at stations another bot's market routine has scanned but this bot
-          // hasn't visited yet.
-          const remote = await queryRemotePassengers({ systemId: info.systemId, stationId: poiId });
-          if (remote.ok && remote.results && remote.results.length > 0) {
-            ctx.log("transport", `Remote sync: ${remote.results.length} passengers at ${poiName} (${info.systemId}:${poiId})`);
+          // Local roster is empty for this station — query the station
+          // directly via list_station_passengers base_id=<poiId>. This finds
+          // passengers at stations another client's market routine has scanned
+          // but this bot hasn't visited yet, without relying on the
+          // client-connect passenger-sync link.
+          const lookup = await fetchStationPassengers(ctx, info.systemId, poiId, poiId);
+          if (lookup && lookup.waiting.length > 0) {
+            ctx.log("transport", `Remote station query: ${lookup.waiting.length} passengers at ${poiName} (${info.systemId}:${poiId})`);
             liveCandidates.push({
               system: info.systemId,
               poi: poiId,
               poiName: (p.name || poiId) as string,
-              count: remote.results.length,
+              count: lookup.waiting.length,
               hops: info.hops,
             });
           }
@@ -2570,6 +2605,10 @@ async function isolatedLoadWaitingPassengers(
     if (cls === "economy" && !settings.allowEconomyClass) continue;
     if (isBlockedStation(p.destination, p.destination_name)) {
       ctx.log("transport", `Isolated: skipping passenger to blacklisted station: ${p.name} -> ${p.destination_name}`);
+      continue;
+    }
+    if (p.destination_access_denied === true) {
+      ctx.log("transport", `Isolated: skipping passenger with denied destination access: ${p.name} -> ${p.destination_name} (${p.destination})`);
       continue;
     }
     const arr = byDest.get(p.destination) || [];

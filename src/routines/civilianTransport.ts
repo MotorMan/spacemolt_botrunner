@@ -701,6 +701,9 @@ interface StationPassenger {
   destination_system?: string;
   bio?: string;
   estimated_fare?: number;
+  /** True when the destination station has closed doors and the passenger
+   *  can never be delivered there. Such passengers must never board. */
+  destination_access_denied?: boolean;
 }
 
 interface StationPassengersResponse {
@@ -722,6 +725,9 @@ interface AboardPassenger {
   bio: string;
   ticks_remaining: number;
   route_data?: unknown;
+  /** True when the destination station has closed doors and the passenger
+   *  can never be delivered there. */
+  destination_access_denied?: boolean;
 }
 
 interface ListPassengersResponse {
@@ -1269,11 +1275,25 @@ function parseStationPassengers(result: unknown): StationPassengersResponse | nu
   let inner = r.structuredContent && typeof r.structuredContent === "object"
     ? r.structuredContent as Record<string, unknown>
     : r;
-  const waiting = Array.isArray(inner.waiting) ? inner.waiting as StationPassenger[] : [];
+  const waiting = Array.isArray(inner.waiting) ? (inner.waiting as Array<Record<string, unknown>>) : [];
+  const parsedWaiting = waiting.map(p => ({
+    citizen_id: (p.citizen_id as string) || "",
+    name: (p.name as string) || "",
+    class: (p.class as string) || "economy",
+    citizenship: (p.citizenship as string) || "",
+    destination: (p.destination as string) || "",
+    destination_name: (p.destination_name as string) || "",
+    destination_system: (p.destination_system as string) || undefined,
+    bio: (p.bio as string) || undefined,
+    estimated_fare: typeof p.estimated_fare === "number" ? p.estimated_fare as number : undefined,
+    destination_access_denied: typeof p.destination_access_denied === "boolean"
+      ? p.destination_access_denied as boolean
+      : false,
+  }));
   const response: StationPassengersResponse = {
     station: (inner.station as string) || "",
-    waiting,
-    count: (inner.count as number) || waiting.length,
+    waiting: parsedWaiting,
+    count: (inner.count as number) || parsedWaiting.length,
   };
 
   // Extract transit lounge passengers from the API response so the lounge store
@@ -3824,6 +3844,15 @@ if (state && state.status !== "idle" && settings.mode !== "isolated_transport") 
           }
           // Fall through: include this passenger for lounge parking
         }
+        if (p.destination_access_denied === true) {
+          // The gameserver explicitly reports that access to this destination
+          // is denied (closed doors). We must never carry such a passenger —
+          // they can never be delivered and would force a reputation penalty
+          // when their timer expires. No exceptions, not even for lounge parking.
+          ctx.log("transport", `Skipping passenger with denied destination access: ${p.name} -> ${p.destination_name} (${p.destination})`);
+          skipped.push({ name: p.name, reason: `destination access denied ${p.destination_name}` });
+          continue;
+        }
         if (cls === "first" && !settings.allowFirstClass) {
           if (midasFilterLog) ctx.log("transport", `Skipping non-first passenger (first disabled): ${p.name}`);
           skipped.push({ name: p.name, reason: `first class disabled` });
@@ -3972,6 +4001,7 @@ if (state && state.status !== "idle" && settings.mode !== "isolated_transport") 
           if (cls === "first" && !settings.allowFirstClass) continue;
           if (cls === "business" && !settings.allowBusinessClass) continue;
           if (cls === "economy" && !settings.allowEconomyClass) continue;
+          if (p.destination_access_denied === true) continue;
           const key = p.destination.toLowerCase();
           let group = loungeByDest.get(key);
           if (!group) {
@@ -4179,6 +4209,23 @@ if (state && state.status !== "idle" && settings.mode !== "isolated_transport") 
         }
       }
 
+      // Refuse to board passengers bound for blacklisted stations BEFORE they
+      // step on the ship. We must never carry a passenger to a station with
+      // closed doors — doing so forces a reputation penalty when their timer
+      // expires. Blacklist filtering happens here (at load time) and again in
+      // the drop check below (for passengers added to the blacklist mid-trip).
+      const refusedAboard: string[] = [];
+      aboard = aboard.filter(p => {
+        if (isBlockedStation(p.destination, p.destination_name)) {
+          refusedAboard.push(`${p.name} -> ${p.destination_name || p.destination}`);
+          return false;
+        }
+        return true;
+      });
+      if (refusedAboard.length > 0) {
+        ctx.log("transport", `Refused to board ${refusedAboard.length} passenger(s) bound for blacklisted station(s): ${refusedAboard.join(", ")}`);
+      }
+
       if (aboard.length === 0) {
         state.roundsWithoutPassengers = (state.roundsWithoutPassengers || 0) + 1;
         const isAwayFromHome = settings.homeSystem && bot.system && bot.system.toLowerCase() !== settings.homeSystem.toLowerCase();
@@ -4376,13 +4423,14 @@ if (state && state.status !== "idle" && settings.mode !== "isolated_transport") 
       const dropBlacklisted: AboardPassenger[] = [];
       if (bot.docked) {
         for (const p of aboard) {
-          if (isBlockedStation(p.destination, p.destination_name)) {
-            ctx.log("transport", `Passenger ${p.name} aboard but bound for blacklisted station ${p.destination_name} - dropping at current station`);
+          const denied = p.destination_access_denied === true || isBlockedStation(p.destination, p.destination_name);
+          if (denied) {
+            ctx.log("transport", `Passenger ${p.name} aboard but bound for inaccessible station ${p.destination_name} - dropping at current station`);
             const unloadResp = await bot.exec("unload_passenger", { id: p.citizen_id || p.name });
             if (unloadResp.error) {
-              ctx.log("error", `Could not drop blacklisted passenger ${p.name}: ${unloadResp.error.message}`);
+              ctx.log("error", `Could not drop passenger ${p.name}: ${unloadResp.error.message}`);
             } else {
-              ctx.log("transport", `Dropped blacklisted passenger ${p.name} (${p.destination_name})`);
+              ctx.log("transport", `Dropped passenger ${p.name} (${p.destination_name})`);
               dropBlacklisted.push(p);
             }
           }

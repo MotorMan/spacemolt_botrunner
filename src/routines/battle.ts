@@ -638,7 +638,15 @@ function extractBulkReloadResults(raw: unknown): BulkReloadEntryResult[] | null 
  * 
  * Handles both traditional weapons (with reported ammo) and missile launchers
  * (which may not report ammo state but still need cargo ammo).
+ *
+ * Ammo checks are cached for 60s when NOT in battle so idle routines don't
+ * hammer the server with refreshShip/getWeaponModules/refreshCargo every loop.
+ * During battle, or when out of ammo, a full check is always performed.
  */
+const AMMO_CHECK_IDLE_CACHE_MS = 60_000;
+let lastAmmoCheckMs = 0;
+let lastAmmoHasAmmo = true;
+
 export async function ensureAmmoLoaded(
   ctx: RoutineContext,
   _threshold: number,
@@ -647,10 +655,22 @@ export async function ensureAmmoLoaded(
   percentThreshold: number = 25,
 ): Promise<boolean> {
   const { bot } = ctx;
+
+  // When idle (not in battle) and we recently confirmed ammo is available,
+  // skip the server round-trips and return the cached result.
+  if (!bot.isInBattle()) {
+    const now = Date.now();
+    if (now - lastAmmoCheckMs < AMMO_CHECK_IDLE_CACHE_MS && lastAmmoHasAmmo) {
+      return true;
+    }
+  }
+
   await bot.refreshShip();
   const weapons = await getWeaponModules(ctx);
   if (weapons.length === 0) {
     ctx.log("warn", "No weapon modules found — skipping reload");
+    lastAmmoCheckMs = Date.now();
+    lastAmmoHasAmmo = true;
     return true;
   }
 
@@ -795,6 +815,8 @@ export async function ensureAmmoLoaded(
 
   if (needsResupply) {
     ctx.log("combat", `⚠️ Ammo resupply needed`);
+    lastAmmoCheckMs = Date.now();
+    lastAmmoHasAmmo = false;
     return false;
   }
 
@@ -815,14 +837,20 @@ export async function ensureAmmoLoaded(
   if (hasAmmoWeapons && updatedTotalMaxAmmo > 0) {
     const updatedPct = (updatedTotalAmmo / updatedTotalMaxAmmo) * 100;
     ctx.log("combat", `Post-reload ammo: ${updatedTotalAmmo}/${updatedTotalMaxAmmo} (${updatedPct.toFixed(0)}%)`);
+    lastAmmoCheckMs = Date.now();
+    lastAmmoHasAmmo = updatedTotalAmmo > 0 || anyReloaded;
     return updatedTotalAmmo > 0 || anyReloaded;
   }
 
   if (hasAmmoWeapons) {
     ctx.log("combat", `Post-reload ammo: ${updatedTotalAmmo} rounds available`);
+    lastAmmoCheckMs = Date.now();
+    lastAmmoHasAmmo = updatedTotalAmmo > 0 || anyReloaded;
     return updatedTotalAmmo > 0 || anyReloaded;
   }
 
+  lastAmmoCheckMs = Date.now();
+  lastAmmoHasAmmo = true;
   return true;
 }
 

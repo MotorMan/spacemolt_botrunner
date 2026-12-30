@@ -1855,6 +1855,10 @@ const STALE_ALERT_LOG_MS = 30 * 1000;
 const respondedAlerts = new Map<string, number>();
 /** Per-bot dedup: Set of help-request message keys already acted on (key: sender|timestamp). */
 const handledHelpRequestMsgs = new Map<string, Set<string>>();
+/** Map<systemId, lastOutOfRangeLogTimestamp> â€” prevents re-logging "out of range" for the same system every tick. */
+const outOfRangeAlertSystems = new Map<string, number>();
+/** Don't re-log "out of range" for the same system more than once per 10 minutes. */
+const OUT_OF_RANGE_LOG_COOLDOWN_MS = 10 * 60 * 1000;
 
 // â”€â”€ Hunter-to-Hunter coordination (non-API bot chat channel) â”€â”€
 //
@@ -2814,7 +2818,11 @@ async function checkFactionAlerts(
     const route = mapStore.findRoute(bot.system, alertSystem, blacklist);
     if (!route || route.length > responseRange) {
       if (content.includes("[HELP REQUEST]")) {
-        ctx.log("debug", `[DEBUG] Hunter ${bot.username} help request for ${alertSystem} out of range (route=${route?.length || "none"}, range=${responseRange})`);
+        const lastOutOfRange = outOfRangeAlertSystems.get(alertSystem) ?? 0;
+        if (nowMs - lastOutOfRange >= OUT_OF_RANGE_LOG_COOLDOWN_MS) {
+          outOfRangeAlertSystems.set(alertSystem, nowMs);
+          ctx.log("debug", `[DEBUG] Hunter ${bot.username} help request for ${alertSystem} out of range (route=${route?.length || "none"}, range=${responseRange})`);
+        }
       }
       continue;
     }

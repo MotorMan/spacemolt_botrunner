@@ -216,8 +216,11 @@ export function planFrontierRoute(
   // budget, remember it as a fallback so we never strand a ship that has no
   // Pathfinder route.
   const gateRoute = mapStore.findRoute(from, to, blacklist);
-  const gateJumps = gateRoute ? Math.max(0, gateRoute.length - 1) : Infinity;
-  if (gateRoute && gateRoute.length > 1 && gateJumps <= cfg.maxJumps) {
+  // A normal jump-gate route across the main/frontier gap (e.g. via a faction
+  // jump gate) is always preferable to a Pathfinder Drive crossing: it costs no
+  // extra fuel, cannot strand the ship mid-void, and lets the ship refuel along
+  // the way. Only fall back to pathfinder when no gate route exists at all.
+  if (gateRoute && gateRoute.length > 1) {
     return { kind: "normal" };
   }
 

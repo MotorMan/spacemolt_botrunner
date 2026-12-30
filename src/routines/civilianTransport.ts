@@ -1395,17 +1395,20 @@ async function fetchStationPassengers(
   }
 
   // Direct remote-station query: ask the gameserver for this station's
-  // waiting passengers by base_id, bypassing the client-connect link that
-  // depends on another connected client.
+  // waiting passengers by base_id. Requires being docked at a station.
   if (baseId) {
-    const resp = await bot.exec("list_station_passengers", { base_id: baseId });
-    if (resp.error || !resp.result) {
-      ctx.log("transport", `list_station_passengers base_id=${baseId} failed: ${resp.error?.message || "no result"}`);
-      return null;
+    if (!bot.docked) {
+      ctx.log("transport", `Skipping direct base_id=${baseId} query — not docked at a station`);
+    } else {
+      const resp = await bot.exec("list_station_passengers", { base_id: baseId });
+      if (resp.error || !resp.result) {
+        ctx.log("transport", `list_station_passengers base_id=${baseId} failed: ${resp.error?.message || "no result"}`);
+        return null;
+      }
+      const parsed = parseStationPassengers(resp.result);
+      if (!parsed) return null;
+      return registerStationPassengerLookup(ctx, systemId, stationId, parsed);
     }
-    const parsed = parseStationPassengers(resp.result);
-    if (!parsed) return null;
-    return registerStationPassengerLookup(ctx, systemId, stationId, parsed);
   }
 
   // Try the client-connect link: ask other connected clients' market routines

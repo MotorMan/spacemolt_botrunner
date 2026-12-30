@@ -338,14 +338,28 @@ async function dropBlacklistedAboardPassengers(ctx: RoutineContext): Promise<voi
   if (listResp.error || !listResp.result) return;
   const parsed = parseListPassengers(listResp.result);
   if (!parsed) return;
+  // Cross-reference waiting data at the current station so we can also catch
+  // passengers whose destination_access_denied flag was set by the gameserver
+  // (list_passengers for aboard passengers may not include that field).
+  const stationLookup = await fetchStationPassengers(ctx, bot.system || "", bot.poi || "");
+  const deniedDestinations = new Set<string>();
+  if (stationLookup) {
+    for (const p of stationLookup.waiting) {
+      if (p.destination_access_denied === true) {
+        deniedDestinations.add(p.destination.toLowerCase());
+      }
+    }
+  }
   for (const p of parsed.passengers) {
-    if (isBlockedStation(p.destination, p.destination_name)) {
-      ctx.log("transport", `Passenger ${p.name} aboard but bound for blacklisted station ${p.destination_name} - dropping at current station`);
+    const denied = isBlockedStation(p.destination, p.destination_name) ||
+                   deniedDestinations.has(p.destination.toLowerCase());
+    if (denied) {
+      ctx.log("transport", `Passenger ${p.name} aboard but bound for inaccessible station ${p.destination_name} - dropping at current station`);
       const unloadResp = await bot.exec("unload_passenger", { id: p.citizen_id || p.name });
       if (unloadResp.error) {
-        ctx.log("error", `Could not drop blacklisted passenger ${p.name}: ${unloadResp.error.message}`);
+        ctx.log("error", `Could not drop passenger ${p.name}: ${unloadResp.error.message}`);
       } else {
-        ctx.log("transport", `Dropped blacklisted passenger ${p.name} (${p.destination_name})`);
+        ctx.log("transport", `Dropped passenger ${p.name} (${p.destination_name})`);
       }
     }
   }
@@ -1389,11 +1403,12 @@ async function fetchStationPassengers(
       destination_system: p.destinationSystem,
       bio: p.bio,
       estimated_fare: p.fare,
+      destination_access_denied: p.destination_access_denied === true,
     }));
     ctx.log("transport", `Live passengers: ${waiting.length} waiting at ${stationId} (remote sync)`);
     return { station: stationId, waiting, count: waiting.length };
   }
-  if (!remote.ok) {
+  if (!remote.ok && remote.error !== "Passenger sync not configured") {
     ctx.log("transport", `Remote passenger query for ${stationId} failed: ${remote.error}`);
   }
 
@@ -1426,6 +1441,7 @@ async function fetchStationPassengers(
         destinationSystem: p.destination_system,
         fare: typeof p.estimated_fare === "number" ? p.estimated_fare : 0,
         bio: p.bio,
+        destination_access_denied: p.destination_access_denied === true,
       },
       {
         systemId,
@@ -4936,11 +4952,21 @@ if (state && state.status !== "idle" && settings.mode !== "isolated_transport") 
           });
           ctx.log("transport", `Route rebuild: ${validDests.length} valid destinations out of ${destMap.size}`);
           // Every aboard passenger bound for a blacklisted station can never be
-          // delivered. Do not strand-loop on them: head home (or to the nearest
-          // dock) so dropBlacklistedAboardPassengers can unload them.
+          // delivered. Unload them right now (we are docked when this runs) so
+          // they don't block berths forever, then head home.
           if (validDests.length === 0 && state.onboardPassengers.length > 0 &&
               state.onboardPassengers.every(p => isBlockedStation(p.destination, p.destinationName))) {
-            ctx.log("transport", `All ${state.onboardPassengers.length} aboard passenger(s) are bound for blacklisted stations — returning to ${settings.homeStation || "home base"} to drop them`);
+            ctx.log("transport", `All ${state.onboardPassengers.length} aboard passenger(s) are bound for blacklisted stations — unloading at current station`);
+            if (bot.docked) {
+              for (const p of state.onboardPassengers) {
+                const unloadResp = await bot.exec("unload_passenger", { id: p.citizenId || p.name });
+                if (unloadResp.error) {
+                  ctx.log("error", `Could not drop passenger ${p.name}: ${unloadResp.error.message}`);
+                } else {
+                  ctx.log("transport", `Dropped passenger ${p.name} (${p.destinationName})`);
+                }
+              }
+            }
             state.status = "idle";
             state.route = [];
             state.currentRouteIndex = 0;
@@ -4951,6 +4977,7 @@ if (state && state.status !== "idle" && settings.mode !== "isolated_transport") 
             state.needsTravel = true;
             state.roundsWithoutPassengers = 0;
             state.awayPickupAttempts = 0;
+            state.onboardPassengers = [];
             saveTransportState(state);
             await ctx.sleep(5000);
             continue;

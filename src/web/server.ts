@@ -228,6 +228,7 @@ export async function handlePassengerQueryHandler(query: PassengerQueryRequest):
       fare: p.fare,
       bio: p.bio,
       lastSeen: p.lastSeen,
+      destination_access_denied: p.destination_access_denied === true,
     })),
     count: at.length,
   };

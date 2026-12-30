@@ -14,6 +14,9 @@ export interface LivePassenger {
   destinationSystem?: string;
   fare: number;
   bio?: string;
+  /** True when the destination station has closed doors and the passenger
+   *  can never be delivered there. */
+  destination_access_denied?: boolean;
   /** ISO timestamp this passenger was first seen waiting at any station. */
   firstSeen: string;
   /** ISO timestamp this passenger was last seen waiting at any station. */
@@ -155,6 +158,7 @@ export class LivePassengersStore {
       destinationSystem?: string;
       fare: number;
       bio?: string;
+      destination_access_denied?: boolean;
     },
     at: {
       systemId: string;
@@ -194,6 +198,7 @@ export class LivePassengersStore {
       destinationSystem: passenger.destinationSystem,
       fare: passenger.fare || 0,
       bio: passenger.bio,
+      destination_access_denied: passenger.destination_access_denied === true,
       firstSeen: existing?.firstSeen ?? now,
       lastSeen: now,
       lastStation: at.stationId,

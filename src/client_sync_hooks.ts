@@ -176,7 +176,10 @@ export async function queryRemotePassengers(query: PassengerQueryRequest): Promi
   const snap = livePassengers.getStationSnapshot(query.systemId, query.stationId);
   const now = Date.now();
   const isFresh = snap && snap.updatedAt && now - new Date(snap.updatedAt).getTime() < 10 * 60 * 1000;
-  if (isFresh) {
+  // Local roster first — even stale data is better than nothing when no remote
+  // sync is configured, and it lets CT find passengers at stations it has
+  // visited before without re-docking for list_station_passengers.
+  if (snap) {
     const at = livePassengers.getAtStation(query.systemId, query.stationId);
     return {
       ok: true,
@@ -196,7 +199,7 @@ export async function queryRemotePassengers(query: PassengerQueryRequest): Promi
         lastSeen: p.lastSeen,
       })),
       count: at.length,
-      source: "local",
+      source: isFresh ? "local" : "local-stale",
     };
   }
 

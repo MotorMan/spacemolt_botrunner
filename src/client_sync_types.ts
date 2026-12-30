@@ -279,6 +279,9 @@ export interface PassengerQueryResponse {
   fare: number;
   bio?: string;
   lastSeen?: string;
+  /** True when the destination station has closed doors and the passenger
+   *  can never be delivered there. */
+  destination_access_denied?: boolean;
   error?: string;
 }
 
@@ -290,9 +293,10 @@ export interface PassengerQueryResult {
   results: PassengerQueryResponse[];
   count: number;
   /** Where the answer came from: `local` = this client's own
-   *  data/livePassengers.json, `remote` = another connected client via the
+   *  data/livePassengers.json (fresh), `local-stale` = local roster but data
+   *  is older than the TTL, `remote` = another connected client via the
    *  sync master. */
-  source?: "local" | "remote";
+  source?: "local" | "local-stale" | "remote";
   error?: string;
 }
 

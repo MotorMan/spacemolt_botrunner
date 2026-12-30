@@ -2761,17 +2761,38 @@ async function checkFactionAlerts(
 
   const nowMs = Date.now();
 
-  // Walk from newest â†’ oldest (slice().reverse() in case order is oldest-first)
+  // Per-bot dedup: each alert/help-request message is evaluated ONCE so stale
+  // out-of-range requests aren't re-logged and re-checked every loop tick.
+  let handled = handledHelpRequestMsgs.get(bot.username);
+  if (!handled) {
+    handled = new Set<string>();
+    handledHelpRequestMsgs.set(bot.username, handled);
+  }
+  const cutoff = nowMs - ALERT_STALENESS_SECS * 1000;
+  for (const k of handled) {
+    const ts = Number(k.split("|").pop());
+    // Keep ts===0 entries (evaluated once, never re-checked); prune only stale
+    // timestamped entries that have aged out of the freshness window.
+    if (ts > 0 && !isNaN(ts) && ts < cutoff) handled.delete(k);
+  }
+
+  // Walk from newest â†' oldest (slice().reverse() in case order is oldest-first)
   for (const msg of [...msgs].reverse()) {
     const content = (msg.content as string) || "";
     if (!content.includes("[COMBAT WARNING]") && !content.includes("[HULL DAMAGE]") && !content.includes("[HELP REQUEST]")) continue;
 
-    // Check message age if a timestamp is available (bot chat timestamps are ms)
     const ts = (msg.timestamp as number) || 0;
-    if (ts > 0) {
-      const ageMs = nowMs - ts;
-      if (ageMs > ALERT_STALENESS_SECS * 1000) continue;
-    }
+    const msgKey = `${msg.sender}|${ts}`;
+    // Only evaluate each message once -- mark it handled up front so old /
+    // out-of-range requests stop spamming the debug log on every tick.
+    if (handled.has(msgKey)) continue;
+    handled.add(msgKey);
+
+    // Only fresh alerts (< 2 min old). Messages we can't timestamp are skipped
+    // since we can't verify they're fresh.
+    if (ts === 0) continue;
+    const ageMs = nowMs - ts;
+    if (ageMs > ALERT_STALENESS_SECS * 1000) continue;
 
     const alertSystem = extractAlertSystem(content, msg.metadata as Record<string, unknown> | undefined);
     if (!alertSystem) {

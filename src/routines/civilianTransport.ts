@@ -1812,113 +1812,108 @@ async function selectPickupStation(
   excludeCurrentStation: boolean = false,
 ): Promise<{ system: string; poi: string; poiName: string; count: number } | null> {
   const { bot } = ctx;
-  const stations: Array<{ system: string; poi: string; poiName: string; count: number; hops: number }> = [];
+  const settings = getCivilianTransportSettings(bot.username);
   const currentPoi = bot.poi || "";
   const currentSystem = bot.system || "";
 
-  // Check current station first if docked (unless excluded)
-  if (!excludeCurrentStation && bot.docked && currentPoi && currentSystem) {
-    if (!blockPirateStations || !isPirateStation(currentPoi)) {
-      const lookup = await fetchStationPassengers(ctx, currentSystem, currentPoi);
-      if (lookup && lookup.count > 0) {
-        stations.push({
-          system: currentSystem,
-          poi: currentPoi,
-          poiName: lookup.station,
-          count: lookup.count,
-          hops: 0,
-        });
-      }
-    }
-  }
+  if (!currentSystem) return null;
 
-  // Scan nearby known systems via mapStore
+  const stationKey = (system: string, poi: string): string =>
+    `${system.toLowerCase()}:${poi.toLowerCase()}`;
+  const currentKey = stationKey(currentSystem, currentPoi);
+
+  // Collect candidate systems within maxJumps via BFS from current location.
   const blacklist = getEffectiveSystemBlacklist(bot);
   const knownSystems = mapStore.getAllSystems();
 
-  // Collect candidate systems within maxJumps
   const candidates = new Map<string, { hops: number; systemId: string }>();
-  if (currentSystem) {
-    candidates.set(currentSystem.toLowerCase(), { hops: 0, systemId: currentSystem });
-    const conns = knownSystems[currentSystem]?.connections || [];
-    let frontier = [currentSystem];
-    for (let depth = 1; depth <= maxJumps; depth++) {
-      const nextFrontier: string[] = [];
-      for (const sys of frontier) {
-        const systemConns = knownSystems[sys]?.connections || [];
-        for (const c of systemConns) {
-          const cid = c.system_id.toLowerCase();
-          if (!candidates.has(cid) && !blacklist.includes(c.system_id)) {
-            candidates.set(cid, { hops: depth, systemId: c.system_id });
-            nextFrontier.push(c.system_id);
-          }
+  candidates.set(currentSystem.toLowerCase(), { hops: 0, systemId: currentSystem });
+  let frontier = [currentSystem];
+  for (let depth = 1; depth <= maxJumps; depth++) {
+    const nextFrontier: string[] = [];
+    for (const sys of frontier) {
+      const systemConns = knownSystems[sys]?.connections || [];
+      for (const c of systemConns) {
+        const cid = c.system_id.toLowerCase();
+        if (!candidates.has(cid) && !blacklist.includes(c.system_id)) {
+          candidates.set(cid, { hops: depth, systemId: c.system_id });
+          nextFrontier.push(c.system_id);
         }
       }
-      frontier = nextFrontier;
-      if (frontier.length === 0) break;
+    }
+    frontier = nextFrontier;
+    if (frontier.length === 0) break;
+  }
+
+  // Collect all POIs with bases from candidate systems.
+  const stationCandidates: Array<{ system: string; poi: string; poiName: string }> = [];
+  for (const info of Array.from(candidates.values())) {
+    if (info.hops > maxJumps) continue;
+    if (blockPirateStations && isPirateSystem(info.systemId)) continue;
+
+    const sysData = knownSystems[info.systemId];
+    if (!sysData) continue;
+
+    for (const p of sysData.pois || []) {
+      const hasBase = p.has_base || p.base_id !== null;
+      if (!hasBase) continue;
+      const poiId = p.id;
+      if (!poiId) continue;
+      const key = stationKey(info.systemId, poiId);
+      if (!excludeCurrentStation && key === currentKey) continue;
+      if (blockPirateStations && isPirateStation(poiId)) continue;
+      if (isBlockedStation(poiId)) continue;
+
+      stationCandidates.push({
+        system: info.systemId,
+        poi: poiId,
+        poiName: (p.name || poiId) as string,
+      });
     }
   }
 
-// Query candidate systems sequentially with rate limiting to avoid flooding the API
-  const SYSTEM_DELAY_MS = 1000;
-  const MAX_SYSTEMS_TO_CHECK = 10;
-   
-   const validCandidates = Array.from(candidates.values()).filter(
-     (info) => info.hops <= maxJumps && !(blockPirateStations && isPirateSystem(info.systemId))
-   );
-   
-   // Sort by hops to prioritize closer systems
-   validCandidates.sort((a, b) => a.hops - b.hops);
-   
-   // Limit total systems checked to prevent excessive requests
-   const candidatesToCheck = validCandidates.slice(0, MAX_SYSTEMS_TO_CHECK);
-   
-   for (let i = 0; i < candidatesToCheck.length; i++) {
-     const info = candidatesToCheck[i];
-     
-     try {
-       const sysResp = await bot.exec("get_system", { system_id: info.systemId });
-       if (sysResp.error || !sysResp.result) {
-         if (i < candidatesToCheck.length - 1) await ctx.sleep(SYSTEM_DELAY_MS);
-         continue;
-       }
-       const sysResult = sysResp.result as Record<string, unknown>;
-       const sysObj = sysResult.system as Record<string, unknown> || sysResult;
-       const pois = (sysObj.pois || []) as Array<Record<string, unknown>>;
-for (const p of pois) {
-          const hasBase = p.has_base || p.base_id || p.base;
-          if (!hasBase) continue;
-          const poiId = (p.id || p.poi_id || p.name || "") as string;
-          if (!poiId) continue;
-          if (blockPirateStations && isPirateStation(poiId)) continue;
-          const lookup = await fetchStationPassengers(ctx, info.systemId, poiId, poiId);
-          if (lookup && lookup.count > 0) {
-            stations.push({
-              system: info.systemId,
-              poi: poiId,
-              poiName: lookup.station,
-              count: lookup.count,
-              hops: info.hops,
-            });
-          }
-       }
-     } catch {
-       // skip system query errors
-     }
-     
-     // Delay between system queries to avoid rate limiting
-     if (i < candidatesToCheck.length - 1) await ctx.sleep(SYSTEM_DELAY_MS);
-   }
+  if (stationCandidates.length === 0) return null;
 
-   if (stations.length === 0) return null;
-
-   // Filter to stations within maxJumps, then sort by count (descending)
-   const validStations = stations.filter(s => s.hops <= maxJumps);
-   if (validStations.length === 0) return null;
-   
-validStations.sort((a, b) => b.count - a.count || a.hops - b.hops);
-    return { system: validStations[0].system, poi: validStations[0].poi, poiName: validStations[0].poiName, count: validStations[0].count };
+  // Shuffle randomly (Fisher-Yates) so we query stations in random order.
+  for (let i = stationCandidates.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [stationCandidates[i], stationCandidates[j]] = [stationCandidates[j], stationCandidates[i]];
   }
+
+  // Query each station randomly, min 1 sec between requests. Stop at the first
+  // station that has at least one valid, loadable passenger.
+  const QUERY_DELAY_MS = 1000;
+  for (let i = 0; i < stationCandidates.length; i++) {
+    if (bot.state !== "running") return null;
+
+    const cand = stationCandidates[i];
+    ctx.log("transport", `Random query: ${cand.poiName} (${cand.system}:${cand.poi})`);
+    const lookup = await fetchStationPassengers(ctx, cand.system, cand.poi, cand.poi);
+    if (lookup && lookup.waiting.length > 0) {
+      const validPassengers = lookup.waiting.filter(p => {
+        if (p.destination_access_denied === true) return false;
+        if (isBlockedStation(p.destination, p.destination_name)) return false;
+        const cls = p.class.toLowerCase();
+        if (cls === "first" && !settings.allowFirstClass) return false;
+        if (cls === "business" && !settings.allowBusinessClass) return false;
+        if (cls === "economy" && !settings.allowEconomyClass) return false;
+        return true;
+      });
+      if (validPassengers.length > 0) {
+        ctx.log("transport", `Random query: found ${validPassengers.length} valid passenger(s) at ${cand.poiName}`);
+        return { system: cand.system, poi: cand.poi, poiName: cand.poiName, count: validPassengers.length };
+      }
+      ctx.log("transport", `Random query: ${lookup.waiting.length} waiting at ${cand.poiName} but none valid/loadable`);
+    }
+
+    // Min 1 second between requests (skip delay after last one).
+    if (i < stationCandidates.length - 1) {
+      await ctx.sleep(QUERY_DELAY_MS);
+    }
+  }
+
+  return null;
+}
 
 async function selectNextPickupStation(
   ctx: RoutineContext,
@@ -1947,7 +1942,7 @@ async function selectNextPickupStation(
     saveTransportState(state);
   }
 
-  // BFS over known systems from the current location, nearest first, capped at maxJumps.
+  // Collect all candidate stations within maxJumps from known systems.
   const blacklist = getEffectiveSystemBlacklist(bot);
   const knownSystems = mapStore.getAllSystems();
 
@@ -1970,76 +1965,9 @@ async function selectNextPickupStation(
     if (frontier.length === 0) break;
   }
 
-  // ── Live-passenger-first selection ─────────────────────────────────
-  // If enabled, use livePassengers.json to find stations that actually have
-  // waiting passengers, rather than bouncing to the nearest empty station.
-  if (settings.useLivePassengers) {
-    const liveCandidates: Array<{ system: string; poi: string; poiName: string; count: number; hops: number }> = [];
-
-    for (const info of Array.from(candidates.values())) {
-      if (info.hops > settings.maxJumps) continue;
-      if (settings.blockPirateStations && isPirateSystem(info.systemId)) continue;
-
-      const sysData = knownSystems[info.systemId];
-      if (!sysData) continue;
-
-      for (const p of sysData.pois || []) {
-        const hasBase = p.has_base || p.base_id !== null;
-        if (!hasBase) continue;
-        const poiId = p.id;
-        if (!poiId) continue;
-        const key = stationKey(info.systemId, poiId);
-        if (key === currentKey) continue;
-        if (recentSet.has(key)) continue;
-        if (settings.blockPirateStations && isPirateStation(poiId)) continue;
-        if (isBlockedStation(poiId)) continue;
-
-        const count = livePassengers.getStationCount(info.systemId, poiId);
-        const poiName = (p.name || poiId) as string;
-        if (count > 0) {
-          liveCandidates.push({
-            system: info.systemId,
-            poi: poiId,
-            poiName,
-            count,
-            hops: info.hops,
-          });
-        } else {
-          // Local roster is empty for this station — query the station
-          // directly via list_station_passengers base_id=<poiId>. This finds
-          // passengers at stations another client's market routine has scanned
-          // but this bot hasn't visited yet, without relying on the
-          // client-connect passenger-sync link.
-          const lookup = await fetchStationPassengers(ctx, info.systemId, poiId, poiId);
-          if (lookup && lookup.waiting.length > 0) {
-            ctx.log("transport", `Remote station query: ${lookup.waiting.length} passengers at ${poiName} (${info.systemId}:${poiId})`);
-            liveCandidates.push({
-              system: info.systemId,
-              poi: poiId,
-              poiName: (p.name || poiId) as string,
-              count: lookup.waiting.length,
-              hops: info.hops,
-            });
-          }
-        }
-      }
-    }
-
-    if (liveCandidates.length > 0) {
-      // Sort by passenger count (desc), then hops (asc) — same as selectPickupStation
-      liveCandidates.sort((a, b) => b.count - a.count || a.hops - b.hops);
-      const best = liveCandidates[0];
-      ctx.log("transport", `Live passengers: moving to ${best.poiName} (${best.count} waiting, ${best.hops} hops)`);
-      return { system: best.system, poi: best.poi, poiName: best.poiName };
-    }
-
-    ctx.log("transport", "No stations with live waiting passengers within maxJumps; falling back to nearest-station scan");
-  }
-
-  // ── Fallback: nearest station scan ─────────────────────────────────
-  const sorted = Array.from(candidates.values()).sort((a, b) => a.hops - b.hops);
-  let skippedDueToRecency = false;
-  for (const info of sorted) {
+  // Collect all POIs with bases from candidate systems.
+  const stationCandidates: Array<{ system: string; poi: string; poiName: string }> = [];
+  for (const info of Array.from(candidates.values())) {
     if (info.hops > settings.maxJumps) continue;
     if (avoidCurrentSystem && info.systemId.toLowerCase() === currentSystem.toLowerCase()) continue;
     if (settings.blockPirateStations && isPirateSystem(info.systemId)) continue;
@@ -2054,31 +1982,62 @@ async function selectNextPickupStation(
       if (!poiId) continue;
       const key = stationKey(info.systemId, poiId);
       if (key === currentKey) continue;
-      if (recentSet.has(key)) {
-        skippedDueToRecency = true;
-        continue;
-      }
+      if (recentSet.has(key)) continue;
       if (settings.blockPirateStations && isPirateStation(poiId)) continue;
       if (isBlockedStation(poiId)) continue;
 
-      const poiName = (p.name || poiId) as string;
-      ctx.log("transport", `Moving to nearest station: ${poiName} (${info.hops} hops)`);
-      return { system: info.systemId, poi: poiId, poiName };
+      stationCandidates.push({
+        system: info.systemId,
+        poi: poiId,
+        poiName: (p.name || poiId) as string,
+      });
     }
   }
 
-  // Every reachable station was recently visited — clear the short-term memory
-  // and allow revisiting so the tour can continue instead of stalling. Keep the
-  // current station blocked to prevent immediate ping-pong between two stations.
-  // When avoidCurrentSystem is set we keep skipping the current system on retry.
-  if (skippedDueToRecency) {
-    ctx.log("transport", "All reachable stations recently visited, clearing recent history and retrying");
-    state.recentlyVisitedStations = [currentKey];
-    saveTransportState(state);
-    return selectNextPickupStation(ctx, state, settings, true);
+  if (stationCandidates.length === 0) {
+    ctx.log("transport", "No reachable non-blacklisted station found within maxJumps");
+    return null;
   }
 
-  ctx.log("transport", "No reachable non-blacklisted station found within maxJumps");
+  // Shuffle randomly (Fisher-Yates) so we query stations in random order.
+  for (let i = stationCandidates.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [stationCandidates[i], stationCandidates[j]] = [stationCandidates[j], stationCandidates[i]];
+  }
+
+  // Query each station randomly, min 1 sec between requests. Stop at the first
+  // station that has at least one valid, loadable passenger.
+  const QUERY_DELAY_MS = 1000;
+  for (let i = 0; i < stationCandidates.length; i++) {
+    if (bot.state !== "running") return null;
+
+    const cand = stationCandidates[i];
+    ctx.log("transport", `Random query: ${cand.poiName} (${cand.system}:${cand.poi})`);
+    const lookup = await fetchStationPassengers(ctx, cand.system, cand.poi, cand.poi);
+    if (lookup && lookup.waiting.length > 0) {
+      const validPassengers = lookup.waiting.filter(p => {
+        if (p.destination_access_denied === true) return false;
+        if (isBlockedStation(p.destination, p.destination_name)) return false;
+        const cls = p.class.toLowerCase();
+        if (cls === "first" && !settings.allowFirstClass) return false;
+        if (cls === "business" && !settings.allowBusinessClass) return false;
+        if (cls === "economy" && !settings.allowEconomyClass) return false;
+        return true;
+      });
+      if (validPassengers.length > 0) {
+        ctx.log("transport", `Random query: found ${validPassengers.length} valid passenger(s) at ${cand.poiName}`);
+        return { system: cand.system, poi: cand.poi, poiName: cand.poiName };
+      }
+      ctx.log("transport", `Random query: ${lookup.waiting.length} waiting at ${cand.poiName} but none valid/loadable`);
+    }
+
+    // Min 1 second between requests (skip delay after last one).
+    if (i < stationCandidates.length - 1) {
+      await ctx.sleep(QUERY_DELAY_MS);
+    }
+  }
+
+  ctx.log("transport", `Random query: exhausted ${stationCandidates.length} stations, none with valid passengers`);
   return null;
 }
 

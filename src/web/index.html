@@ -1533,6 +1533,8 @@
       let bots = [];
       let routines = [];
       let settings = {};
+      let aichatIgnoreBots = [];
+      let aichatAvailableBots = [];
       let settingsLoaded = false;
       let mapDataLoaded = false;
       let remoteBots = [];
@@ -22921,8 +22923,8 @@
 
       // ── AI Chat Settings ────────────────────────────────────────────
 
-function renderAiChatSettings(panel) {
-         const ac = settings.ai_chat || {};
+async function renderAiChatSettings(panel) {
+     const ac = settings.ai_chat || {};
          const enabled = ac.enabled ?? false;
          const baseUrl = ac.baseUrl || "";
          const apiKey = ac.apiKey || "";
@@ -22954,6 +22956,19 @@ function renderAiChatSettings(panel) {
           const autoCaptainLogIntervalSec = ac.autoCaptainLogIntervalSec ?? 86400;
           const autoCaptainLogActivityMinutes = ac.autoCaptainLogActivityMinutes ?? 60;
           const autoCaptainLogHistoryCount = ac.autoCaptainLogHistoryCount ?? 0;
+
+        // Private-message (DM) ignore list: bots the AI will NOT auto-reply to.
+        aichatIgnoreBots = Array.isArray(ac.ignorePrivateBots)
+          ? ac.ignorePrivateBots.filter((b) => typeof b === "string")
+          : [];
+        // Load available bots for the ignore dropdown.
+        try {
+          const botsRes = await fetch("/api/chat-bots").then((r) => r.json());
+          aichatAvailableBots = Array.isArray(botsRes?.bots) ? botsRes.bots : [];
+        } catch (e) {
+          console.warn("Failed to load bot list for AI chat ignore list:", e);
+          aichatAvailableBots = [];
+        }
 
         const inputStyle = `style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;width:100%;box-sizing:border-box"`;
         const textareaStyle = `style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;width:100%;box-sizing:border-box;min-height:150px;font-family:monospace;font-size:12px;white-space:pre-wrap"`;
@@ -23078,13 +23093,28 @@ function renderAiChatSettings(panel) {
          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
            <input type="checkbox" id="set-aichat-respondToBattleMessages" ${respondToBattleMessages ? "checked" : ""}>
            <span style="font-size:12px;color:var(--text)">Respond to battle messages</span>
-         </label>
-      </div>
-    </div>
+          </label>
+       </div>
+     </div>
 
-    <div class="setting-row">
-      <div>
-        <div class="setting-label">Customs Response Chance</div>
+     <div class="setting-row">
+       <div>
+         <div class="setting-label">Ignore Private Messages (DMs) from Bots</div>
+         <div class="setting-hint">Bots in this list will NOT auto-reply to DMs/private messages. Every other bot will still respond when AI is enabled.</div>
+       </div>
+       <div style="display:flex;flex-direction:column;gap:8px;">
+         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+           <select id="set-aichat-ignore-bot" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 8px;min-width:220px;box-sizing:border-box"><option value="">Select a bot...</option></select>
+           <button type="button" id="btn-aichat-ignore-add" onclick="addAichatIgnoreBot()" style="background:var(--accent,#4c90f5);color:#fff;border:none;border-radius:4px;padding:6px 14px;cursor:pointer;font-size:13px;">Add Bot</button>
+         </div>
+         <div id="aichat-ignore-list" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+         <div id="aichat-ignore-empty" style="font-size:12px;color:var(--text-dim);margin-top:4px;">No bots ignored.</div>
+       </div>
+     </div>
+
+     <div class="setting-row">
+       <div>
+         <div class="setting-label">Customs Response Chance</div>
         <div class="setting-hint">1 in X chance to respond to customs agents. Higher number = less frequent responses. Set to 1 to always respond.</div>
       </div>
       <input type="number" id="set-aichat-customsResponseChance" min="1" max="1000" value="${customsResponseChance}" style="width:80px">
@@ -23186,6 +23216,47 @@ function renderAiChatSettings(panel) {
         <button class="primary" onclick="saveAiChatSettings()">Save Settings</button>
       </div>
     `;
+      renderAichatIgnoreChips();
+      }
+
+      function renderAichatIgnoreChips() {
+        const container = document.getElementById("aichat-ignore-list");
+        const empty = document.getElementById("aichat-ignore-empty");
+        const select = document.getElementById("set-aichat-ignore-bot");
+        if (!container) return;
+        const chipsHtml = aichatIgnoreBots
+          .map(
+            (b) =>
+              `<span class="ignore-chip" style="background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:2px 8px;font-size:12px;display:flex;align-items:center;gap:6px;">${esc(b)} <button type="button" class="btn-remove-ignore" data-bot="${esc(b)}" style="background:transparent;border:none;color:var(--text-dim);cursor:pointer;font-size:14px;padding:0 2px;line-height:1;">&times;</button></span>`
+          )
+          .join("");
+        container.innerHTML = chipsHtml;
+        if (empty) empty.style.display = aichatIgnoreBots.length ? "none" : "block";
+        if (select) {
+          const options = aichatAvailableBots
+            .filter((b) => !aichatIgnoreBots.includes(b))
+            .map((b) => `<option value="${esc(b)}">${esc(b)}</option>`)
+            .join("");
+          select.innerHTML = `<option value="">Select a bot...</option>${options}`;
+        }
+        container.querySelectorAll(".btn-remove-ignore").forEach((btn) => {
+          btn.addEventListener("click", () => removeAichatIgnoreBot(btn.dataset.bot));
+        });
+      }
+
+      function addAichatIgnoreBot() {
+        const select = document.getElementById("set-aichat-ignore-bot");
+        const bot = select ? select.value : "";
+        if (!bot) return;
+        if (!aichatIgnoreBots.includes(bot)) {
+          aichatIgnoreBots.push(bot);
+          renderAichatIgnoreChips();
+        }
+      }
+
+      function removeAichatIgnoreBot(bot) {
+        aichatIgnoreBots = aichatIgnoreBots.filter((b) => b !== bot);
+        renderAichatIgnoreChips();
       }
 
       function saveAiChatSettings() {
@@ -23227,6 +23298,7 @@ respondToMentions: document.getElementById(
           personality: document
             .getElementById("set-aichat-personality")
             .value.trim(),
+          ignorePrivateBots: aichatIgnoreBots,
           lockDurationSec:
             parseInt(
               document.getElementById("set-aichat-lockDurationSec").value,

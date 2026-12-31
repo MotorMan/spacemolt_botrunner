@@ -225,9 +225,11 @@ function getAiChatSettings(): {
    respondToCustoms: boolean;
    customsResponseChance: number; // 1 in X chance to respond
    karenModeChance: number; // 1 in X chance for Karen mode (0 = disabled)
-   respondToBattleMessages: boolean; // Whether to respond to battle messages
-   personality: string;
-   lockDurationSec: number;
+    respondToBattleMessages: boolean; // Whether to respond to battle messages
+    personality: string;
+    lockDurationSec: number;
+    /** Bot usernames whose DMs/private messages the AI will NOT auto-reply to. */
+    ignorePrivateBots: string[];
    conversationCooldownSec: number;
    factionChatRoundsLimit: number; // Max rounds of AI responses in faction chat (0 = unlimited)
    llmTimeoutSec: number; // Timeout for LLM API calls in seconds
@@ -279,6 +281,9 @@ return {
       respondToBattleMessages: (s.respondToBattleMessages as boolean) ?? true,
       personality: (s.personality as string) || DEFAULT_PERSONALITY,
       lockDurationSec: (s.lockDurationSec as number) || 60,
+      ignorePrivateBots: Array.isArray(s.ignorePrivateBots)
+        ? (s.ignorePrivateBots as unknown[]).filter((b): b is string => typeof b === "string")
+        : [],
       conversationCooldownSec: (s.conversationCooldownSec as number) ?? 15,
       factionChatRoundsLimit: (s.factionChatRoundsLimit as number) ?? 5,
       llmTimeoutSec: (s.llmTimeoutSec as number) ?? 900,
@@ -956,6 +961,12 @@ private async runLoop(): Promise<void> {
       }
 
       this.logFn("ai_chat_debug", `Private message to ${receivingBot} from ${msg.sender}`);
+
+      // Skip bots whose DMs are opted out of AI auto-replies
+      if (settings.ignorePrivateBots?.includes(receivingBot)) {
+        this.logFn("ai_chat_debug", `Ignoring private message to ${receivingBot} (bot is in DM ignore list)`);
+        return;
+      }
 
       // For bot-to-bot private messages, use faction chat rounds limit
       const bots = AiChatService.getBots();

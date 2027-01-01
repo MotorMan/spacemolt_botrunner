@@ -8608,6 +8608,13 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
     `POI Ambush mode: waiting at ${safePoi} in ${ambushSystem}; looting at ${lootPoi || "(none configured)"}.`,
   );
 
+  await bot.refreshCargo();
+  const startupCargoPct = bot.cargoMax > 0 ? (bot.cargo / bot.cargoMax) * 100 : 0;
+  if (startSettings.ambushCargoFullPct > 0 && startupCargoPct >= startSettings.ambushCargoFullPct) {
+    ctx.log("system", `POI Ambush: cargo ${Math.round(startupCargoPct)}% full on startup — returning home to deposit + resupply`);
+    await returnToHomeAndResupply(ctx, startSettings);
+  }
+
   let lastDeathCheck = 0;
   let lastProbe = 0;
   let lastFuelCheck = 0;

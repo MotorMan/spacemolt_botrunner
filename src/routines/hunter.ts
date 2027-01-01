@@ -8608,10 +8608,46 @@ async function* poiAmbushRoutine(ctx: RoutineContext): AsyncGenerator<string, vo
     `POI Ambush mode: waiting at ${safePoi} in ${ambushSystem}; looting at ${lootPoi || "(none configured)"}.`,
   );
 
+  await bot.refreshShip();
   await bot.refreshCargo();
+  await bot.refreshStatus(true);
+
+  // Startup supply check: bank loot and resupply before waiting at the safe POI
+  // so the hunter never leaves with an empty hold or missing essentials.
   const startupCargoPct = bot.cargoMax > 0 ? (bot.cargo / bot.cargoMax) * 100 : 0;
-  if (startSettings.ambushCargoFullPct > 0 && startupCargoPct >= startSettings.ambushCargoFullPct) {
-    ctx.log("system", `POI Ambush: cargo ${Math.round(startupCargoPct)}% full on startup — returning home to deposit + resupply`);
+  const startupCargoFull = startSettings.ambushCargoFullPct > 0 && startupCargoPct >= startSettings.ambushCargoFullPct;
+  const inv = bot.inventory || [];
+  const hasShieldCharges = inv.some((i) => {
+    const id = (i.itemId || "").toLowerCase();
+    return id.includes("shield") && id.includes("charge") && (i.quantity || 0) > 0;
+  });
+  const hasRepairKits = inv.some(
+    (i) => (i.itemId || "").toLowerCase().includes("repair_kit") && (i.quantity || 0) > 0,
+  );
+  const startupNoConsumables = !hasShieldCharges && !hasRepairKits;
+  const fuelCellCount = countFuelCellsInInventory(inv);
+  const startupLowFuelCells =
+    startSettings.returnHomeOnFuelCellsRemaining > 0 &&
+    fuelCellCount <= startSettings.returnHomeOnFuelCellsRemaining;
+  const startupHasAmmo = await ensureAmmoLoaded(
+    ctx,
+    startSettings.ammoThreshold,
+    startSettings.maxReloadAttempts,
+    startSettings.ammoReloadAbsoluteThreshold,
+    startSettings.ammoReloadPercentThreshold,
+  );
+  const startupNoAmmo = !startupHasAmmo && !startSettings.meatShield;
+
+  if (startupCargoFull || startupNoConsumables || startupLowFuelCells || startupNoAmmo) {
+    if (startupNoAmmo) {
+      ctx.log("system", "POI Ambush: no ammo aboard on startup — returning home to resupply");
+    } else if (startupNoConsumables) {
+      ctx.log("system", "POI Ambush: no shield charges / repair kits aboard on startup — returning home to resupply");
+    } else if (startupLowFuelCells) {
+      ctx.log("system", `POI Ambush: only ${fuelCellCount} fuel cell(s) remaining ≤ threshold ${startSettings.returnHomeOnFuelCellsRemaining} on startup — returning home to deposit and resupply`);
+    } else {
+      ctx.log("system", `POI Ambush: cargo ${Math.round(startupCargoPct)}% full on startup — returning home to deposit + resupply`);
+    }
     await returnToHomeAndResupply(ctx, startSettings);
   }
 

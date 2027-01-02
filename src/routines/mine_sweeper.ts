@@ -631,6 +631,7 @@ export const mineSweeperRoutine: Routine = async function* (ctx: RoutineContext)
   
   let poiIndex = 0;
   let pois: string[] = [];
+  let sweepStartIndex = 0;
   let currentSystemIndex = 0;
   let currentPatrolSystems: string[] = [];
   
@@ -650,6 +651,7 @@ export const mineSweeperRoutine: Routine = async function* (ctx: RoutineContext)
         currentSystemIndex = 0;
         pois = [];
         poiIndex = 0;
+        sweepStartIndex = 0;
         ctx.log("mine_sweeper", `Patrol profile updated: "${settings.activePatrolProfile}" with ${currentPatrolSystems.length} systems`);
       }
     } else {
@@ -672,6 +674,7 @@ export const mineSweeperRoutine: Routine = async function* (ctx: RoutineContext)
       yield "return_home";
       await returnHomeAndResupply(ctx, settings);
       poiIndex = 0;
+      sweepStartIndex = 0;
       continue;
     }
     
@@ -681,7 +684,8 @@ export const mineSweeperRoutine: Routine = async function* (ctx: RoutineContext)
       yield "return_home";
       await returnHomeAndResupply(ctx, settings);
       poiIndex = 0;
-        continue;
+      sweepStartIndex = 0;
+      continue;
     }
     
     // Determine target system
@@ -732,12 +736,14 @@ if (pois.length === 0) {
         }
       }
     
-      // Start scanning from the POI we landed on, not index 0
+      // Start scanning from the POI we landed on, wrapping around to cover all POIs
       await bot.refreshLocation();
       const currentPoi = bot.poi;
+      sweepStartIndex = 0;
       if (currentPoi) {
         const idx = pois.indexOf(currentPoi);
         if (idx >= 0) {
+          sweepStartIndex = idx;
           poiIndex = idx;
           ctx.log("mine_sweeper", `Landed at ${currentPoi} — starting scan from POI ${poiIndex + 1}/${pois.length}`);
         }
@@ -747,6 +753,15 @@ if (pois.length === 0) {
     }
     
     if (poiIndex >= pois.length) {
+      if (sweepStartIndex > 0) {
+        // Wrapped past the end — scan the POIs before the one we landed on
+        pois = pois.slice(0, sweepStartIndex);
+        poiIndex = 0;
+        sweepStartIndex = 0;
+        ctx.log("mine_sweeper", `Wrapped in ${targetSystem} — ${pois.length} unscanned POI(s) remaining`);
+        await ctx.sleep(settings.scanIntervalMs);
+        continue;
+      }
       ctx.log("mine_sweeper", `Completed full POI sweep in ${targetSystem} — moving to next system`);
       poiIndex = 0;
       pois = [];
@@ -800,6 +815,7 @@ if (pois.length === 0) {
       yield "return_home";
       await returnHomeAndResupply(ctx, settings);
       poiIndex = 0;
+      sweepStartIndex = 0;
         continue;
     }
     
